@@ -1,5 +1,9 @@
 package cn.iocoder.yudao.module.system.service.oauth2;
 
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.module.system.service.tenant.TenantService;
+import jakarta.annotation.Resource;
+import org.springframework.beans.factory.annotation.Value;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
@@ -62,6 +66,11 @@ public class DingTalkOAuthService {
             "local value = redis.call('GET', KEYS[1]); "
                     + "if value then redis.call('DEL', KEYS[1]); end; "
                     + "return value;", String.class);
+
+    @Value("${yudao.tenant.enable:false}")
+    private boolean tenantEnabled;
+    @Resource
+    private TenantService tenantService;
 
     private final DingTalkOAuthProperties properties;
     private final SocialUserMapper socialUserMapper;
@@ -130,12 +139,31 @@ public class DingTalkOAuthService {
         String nickname = userInfo.get("nick").asText();
         String avatar = userInfo.has("avatarUrl") ? userInfo.get("avatarUrl").asText() : null;
 
-        // 3. 查 social_user 并绑定
+        if (tenantEnabled) {
+            var accounts = socialUserBindMapper.selectDingTalkLoginAccounts(
+                    SocialTypeEnum.DINGTALK.getType(), UserTypeEnum.ADMIN.getValue(), openid, unionid);
+            if (accounts.size() != 1 || accounts.get(0).getTenantId() == null
+                    || accounts.get(0).getTenantId() <= 0) {
+                throw exception(AUTH_THIRD_LOGIN_NOT_BIND);
+            }
+            AdminUserDO account = accounts.get(0);
+            tenantService.validTenant(account.getTenantId());
+            return TenantUtils.execute(account.getTenantId(),
+                    () -> {
+                        AuthLoginRespVO result = loginBoundUser(account.getId());
+                        result.setTenantId(account.getTenantId());
+                        return result;
+                    });
+        }
+
         Long userId = resolveUserId(openid, unionid, nickname, avatar);
         if (userId == null) {
             throw exception(AUTH_THIRD_LOGIN_NOT_BIND);
         }
+        return loginBoundUser(userId);
+    }
 
+    private AuthLoginRespVO loginBoundUser(Long userId) {
         // 4. 校验本地账户状态。此前钉钉 OAuth 会绕过该校验，导致停用账户仍可登录。
         AdminUserDO user = adminUserMapper.selectById(userId);
         if (user == null) {

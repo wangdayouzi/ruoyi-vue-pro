@@ -52,6 +52,7 @@ services:
     environment:
       TZ: Asia/Shanghai
       SPRING_PROFILES_ACTIVE: prod
+      YUDAO_TENANT_ENABLE: "true"
       JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1024m -Dspring.profiles.active=prod -Duser.timezone=Asia/Shanghai -Djava.security.egd=file:/dev/./urandom -XX:+UseG1GC}
       DB_HOST: ${DB_HOST:-172.17.0.1}
       DB_PORT: ${DB_PORT:-5432}

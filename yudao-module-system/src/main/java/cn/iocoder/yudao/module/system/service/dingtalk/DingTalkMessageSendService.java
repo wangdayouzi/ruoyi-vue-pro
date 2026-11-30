@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.system.service.dingtalk;
 
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.module.system.api.dingtalk.DingTalkMessageSendApi;
 import cn.iocoder.yudao.module.system.api.dingtalk.dto.*;
@@ -44,6 +45,7 @@ public class DingTalkMessageSendService implements DingTalkMessageSendApi {
     /** 日志独立提交，不能因业务事务回滚而丢失已发送记录。调用方应在事务提交后调用。 */
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @TenantIgnore
     public List<DingTalkMessageSendResultDTO> send(DingTalkMessageSendReqDTO req) {
         if (!properties.isEnabled()) throw invalidParamException("钉钉集成未开启");
         String robotCode = properties.getEffectiveRobotCode();

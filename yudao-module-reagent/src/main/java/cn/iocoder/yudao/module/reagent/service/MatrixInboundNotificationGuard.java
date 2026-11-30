@@ -28,7 +28,7 @@ public class MatrixInboundNotificationGuard implements DingTalkNotificationGuard
         } catch (NumberFormatException exception) {
             return false;
         }
-        MatrixInboundDO row = mapper.selectByTenantId(tenantId(), id);
+        MatrixInboundDO row = mapper.selectByTenantId(SHARED_DATA_TENANT_ID, id);
         if (row == null || !Boolean.TRUE.equals(row.getUrgent()) || !version.equals(row.getVersion())
                 || MatrixInboundStatusEnum.INBOUND.getValue() == row.getInboundStatus()) return false;
 

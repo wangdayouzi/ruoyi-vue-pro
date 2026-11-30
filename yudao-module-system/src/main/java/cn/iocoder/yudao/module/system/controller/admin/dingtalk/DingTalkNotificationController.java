@@ -20,21 +20,21 @@ import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUti
 public class DingTalkNotificationController {
     private final DingTalkNotificationManageService service;
     @GetMapping("/page")
-    @PreAuthorize("@ss.hasPermission('system:dingtalk-notification:query')")
+    @PreAuthorize("@ss.hasRole('super_admin') and @ss.hasPermission('system:dingtalk-notification:query')")
     public CommonResult<PageResult<DingTalkNotificationManageService.Notice>> page(@Valid DingTalkQueuePageReqVO req) { return success(service.page(req)); }
     @GetMapping("/get")
-    @PreAuthorize("@ss.hasPermission('system:dingtalk-notification:query')")
+    @PreAuthorize("@ss.hasRole('super_admin') and @ss.hasPermission('system:dingtalk-notification:query')")
     public CommonResult<DingTalkNotificationManageService.Notice> get(@RequestParam long id) { return success(service.get(id)); }
     @GetMapping("/detail")
-    @PreAuthorize("@ss.hasPermission('system:dingtalk-notification:query')")
+    @PreAuthorize("@ss.hasRole('super_admin') and @ss.hasPermission('system:dingtalk-notification:query')")
     public CommonResult<DingTalkNotificationManageService.NoticeDetail> detail(@RequestParam long id) {
         return success(service.getDetail(id));
     }
     public record Operation(@Positive long id,@NotBlank @Size(max=500) String reason,boolean confirmedNotReceived) {}
     @PostMapping("/cancel")
-    @PreAuthorize("@ss.hasPermission('system:dingtalk-notification:manage')")
+    @PreAuthorize("@ss.hasRole('super_admin') and @ss.hasPermission('system:dingtalk-notification:manage')")
     public CommonResult<Boolean> cancel(@Valid @RequestBody Operation req) { service.cancel(req.id(),getLoginUserId(),req.reason()); return success(true); }
     @PostMapping("/resend")
-    @PreAuthorize("@ss.hasPermission('system:dingtalk-notification:manage')")
+    @PreAuthorize("@ss.hasRole('super_admin') and @ss.hasPermission('system:dingtalk-notification:manage')")
     public CommonResult<Boolean> resend(@Valid @RequestBody Operation req) { service.resend(req.id(),getLoginUserId(),req.reason(),req.confirmedNotReceived()); return success(true); }
 }

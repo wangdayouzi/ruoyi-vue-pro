@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.system.service.dingtalk;
 
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.system.dal.dataobject.dept.DeptDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.dingtalk.DingTalkMessageTemplateDO;
@@ -20,9 +21,11 @@ public class DingTalkRecipientResolver {
     private final cn.iocoder.yudao.module.system.api.dingtalk.DingTalkNotificationRecipientApi recipients;
     private final DingTalkUserIdentityService identities;
 
+    @TenantIgnore
     public List<DeptDO> departmentOptions() {
         return depts.selectList(new LambdaQueryWrapperX<DeptDO>().eq(DeptDO::getStatus,0).orderByAsc(DeptDO::getSort,DeptDO::getId));
     }
+    @TenantIgnore
     public void validateDepartments(List<Long> ids) {
         for(Long id:ids) {
             var dept=depts.selectById(id);
@@ -33,6 +36,7 @@ public class DingTalkRecipientResolver {
         return recipients.resolve(template.getDefaultUserIds(), template.getDefaultDeptIds(),
                 Boolean.TRUE.equals(template.getIncludeChildDepts()));
     }
+    @TenantIgnore
     public List<Long> resolve(DingTalkMessageTemplateDO template) {
         var ids = resolveAccounts(template);
         if(ids.isEmpty()) return List.of();

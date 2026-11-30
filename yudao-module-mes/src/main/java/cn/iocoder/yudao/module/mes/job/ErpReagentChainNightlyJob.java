@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.mes.job;
 
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.quartz.core.handler.JobHandler;
 import cn.iocoder.yudao.module.mes.service.wm.erp.ErpPushService;
@@ -64,13 +65,17 @@ public class ErpReagentChainNightlyJob implements JobHandler {
         String reagentParam = full ? "full:" + keywords : keywords;
         log.info("[erpReagentChainNightlyJob] 触发，full={}，erpSync窗口={}，关键词={}", full, window, keywords);
         // 1) 老库 → staging（窗口由 erpSync 解析：N / N:offset / begin~end；变更检测：data_hash 变化 → 置 pushed=0）
-        String step1 = erpSyncService.sync(window);
-        // 2) staging → master（推 pushed=0 的行）
-        String step2 = erpPushService.push(1000);
-        // 3) master → reagent_base_flat（增量水位；full: 前缀=全量+停用缺失）
-        String step3 = reagentBaseFlatSyncService.sync(reagentParam);
-        log.info("[erpReagentChainNightlyJob] 完成");
-        return "链式同步完成（full=" + full + ", erpSync窗口=" + window + "）：\n1) " + step1 + "\n2) " + step2 + "\n3) " + step3;
+        String syncWindow = window;
+        // ERP imports feed the legacy shared reagent source data.
+        return TenantUtils.execute(TenantUtils.GLOBAL_TENANT_ID, () -> {
+            String step1 = erpSyncService.sync(syncWindow);
+            // 2) staging → master（推 pushed=0 的行）
+            String step2 = erpPushService.push(1000);
+            // 3) master → reagent_base_flat（增量水位；full: 前缀=全量+停用缺失）
+            String step3 = reagentBaseFlatSyncService.sync(reagentParam);
+            log.info("[erpReagentChainNightlyJob] 完成");
+            return "链式同步完成（full=" + full + ", erpSync窗口=" + syncWindow + "）：\n1) " + step1 + "\n2) " + step2 + "\n3) " + step3;
+        });
     }
 
 }

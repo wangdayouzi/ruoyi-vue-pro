@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.bpm.framework.flowable.core.enums.BpmTaskCandidat
 import cn.iocoder.yudao.module.bpm.framework.flowable.core.enums.BpmnModelConstants;
 import cn.iocoder.yudao.module.bpm.framework.flowable.core.util.BpmnModelUtils;
 import cn.iocoder.yudao.module.bpm.service.task.BpmProcessInstanceService;
+import cn.iocoder.yudao.module.bpm.service.definition.BpmProcessDefinitionService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import org.flowable.bpmn.model.BpmnModel;
@@ -51,6 +52,8 @@ public class BpmTaskCandidateInvokerTest extends BaseMockitoUnitTest {
     private AdminUserApi adminUserApi;
     @Mock
     private BpmProcessInstanceService processInstanceService;
+    @Mock
+    private BpmProcessDefinitionService processDefinitionService;
 
     @Spy
     private BpmTaskCandidateStrategy userStrategy;
@@ -75,6 +78,8 @@ public class BpmTaskCandidateInvokerTest extends BaseMockitoUnitTest {
     @Test
     public void testCalculateUsersByTask_some() {
         try (MockedStatic<SpringUtil> springUtilMockedStatic = mockStatic(SpringUtil.class)) {
+            springUtilMockedStatic.when(() -> SpringUtil.getBean(BpmProcessDefinitionService.class))
+                    .thenReturn(processDefinitionService);
             // 准备参数
             String param = "1,2";
             DelegateExecution execution = mock(DelegateExecution.class);
@@ -117,6 +122,8 @@ public class BpmTaskCandidateInvokerTest extends BaseMockitoUnitTest {
     @Test
     public void testCalculateUsersByTask_none() {
         try (MockedStatic<SpringUtil> springUtilMockedStatic = mockStatic(SpringUtil.class)) {
+            springUtilMockedStatic.when(() -> SpringUtil.getBean(BpmProcessDefinitionService.class))
+                    .thenReturn(processDefinitionService);
             // 准备参数
             String param = "1,2";
             DelegateExecution execution = mock(DelegateExecution.class);

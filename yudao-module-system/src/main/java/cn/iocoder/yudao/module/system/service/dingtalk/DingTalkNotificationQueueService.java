@@ -1,7 +1,6 @@
 package cn.iocoder.yudao.module.system.service.dingtalk;
 
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
-import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.system.api.dingtalk.*;
 import cn.iocoder.yudao.module.system.api.dingtalk.dto.*;
@@ -26,7 +25,7 @@ public class DingTalkNotificationQueueService implements DingTalkNotificationQue
     private final List<DingTalkNotificationGuard> guards;
     private final PlatformTransactionManager transactionManager;
     @jakarta.annotation.Resource private DingTalkNotificationRecipientApi recipients;
-    private long tenant() { return Objects.requireNonNullElse(TenantContextHolder.getTenantId(),1L); }
+    private long tenant() { return 1L; }
     @Override
     @org.springframework.transaction.annotation.Transactional(rollbackFor=Exception.class)
     public void enqueuePlan(DingTalkNotificationPlanReqDTO plan,java.util.function.Predicate<Long> eligible) {

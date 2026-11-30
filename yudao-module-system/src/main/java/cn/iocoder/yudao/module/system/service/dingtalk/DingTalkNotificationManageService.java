@@ -2,12 +2,10 @@ package cn.iocoder.yudao.module.system.service.dingtalk;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
-import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.system.api.dingtalk.DingTalkNotificationGuard;
 import cn.iocoder.yudao.module.system.api.dingtalk.dto.DingTalkMessageSendReqDTO;
 import cn.iocoder.yudao.module.system.controller.admin.dingtalk.vo.DingTalkQueuePageReqVO;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,9 +22,7 @@ public class DingTalkNotificationManageService {
     @jakarta.annotation.Resource
     private DingTalkTemplateRenderer renderer;
     private final List<DingTalkNotificationGuard> guards;
-    @Value("${yudao.tenant.enable:true}")
-    private boolean tenantEnabled = true;
-    private long tenant() { return Objects.requireNonNullElse(TenantContextHolder.getTenantId(),1L); }
+    private long tenant() { return 1L; }
     public record Notice(long id,String requestId,String businessId,long userId,String userName,
                          String templateCode,int status,LocalDateTime sendAfter,LocalDateTime expiresAt,
                          String errorMessage,LocalDateTime createTime,Long retryOf,int retryNo,
@@ -46,8 +42,7 @@ public class DingTalkNotificationManageService {
                 rs.getString("operation_reason"),req.getParams());
     }
     private String from() {
-        return " FROM system_dingtalk_notification_queue q LEFT JOIN system_users u ON u.id=q.user_id AND u.deleted=0 "
-                + (tenantEnabled ? "AND u.tenant_id=q.tenant_id " : "");
+        return " FROM system_dingtalk_notification_queue q LEFT JOIN system_users u ON u.id=q.user_id AND u.deleted=0 ";
     }
     public PageResult<Notice> page(DingTalkQueuePageReqVO req) {
         String where=" WHERE q.tenant_id=?";

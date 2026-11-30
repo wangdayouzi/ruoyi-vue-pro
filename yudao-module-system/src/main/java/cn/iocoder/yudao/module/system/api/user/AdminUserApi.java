@@ -24,6 +24,9 @@ public interface AdminUserApi {
      */
     AdminUserRespDTO getUser(Long id);
 
+    /** Resolve the owner of a known user ID for a shared background job. */
+    Long getUserTenantId(Long id);
+
     /**
      * 通过手机号查询用户
      *

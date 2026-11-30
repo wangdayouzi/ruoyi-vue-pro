@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.bpm.framework.flowable.core.candidate;
 
+import cn.iocoder.yudao.module.bpm.service.definition.BpmProcessDefinitionService;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.lang.Assert;
 import cn.hutool.core.util.ObjectUtil;
@@ -90,6 +92,15 @@ public class BpmTaskCandidateInvoker {
      */
     @DataPermission(enable = false) // 忽略数据权限，避免因为过滤，导致找不到候选人
     public Set<Long> calculateUsersByTask(DelegateExecution execution) {
+        var definition = SpringUtil.getBean(BpmProcessDefinitionService.class)
+                .getProcessDefinition(execution.getProcessDefinitionId());
+        if (definition != null && BpmProcessDefinitionService.SHARED_REAGENT_PROCESS_KEY.equals(definition.getKey())) {
+            return TenantUtils.executeIgnore(() -> calculateTaskCandidates(execution));
+        }
+        return calculateTaskCandidates(execution);
+    }
+
+    private Set<Long> calculateTaskCandidates(DelegateExecution execution) {
         // 注意：解决极端情况下，Flowable 异步调用，导致租户 id 丢失的情况
         // 例如说，SIMPLE 延迟器在 trigger 的时候！！！
         return FlowableUtils.execute(execution.getTenantId(), () -> {

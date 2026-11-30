@@ -41,8 +41,9 @@ public class ThirdPartySyncJob implements JobHandler {
         StringBuilder result = new StringBuilder();
         for (ThirdPartySyncStrategy strategy : strategies) {
             try {
-                syncService.sync(strategy);
-                result.append(strategy.getSocialType()).append(":OK; ");
+                // sync() 返回本轮结果（完成/跳过/失败 + 数量），直接写进定时任务日志，避免“跳过了却记成 OK”
+                String detail = syncService.sync(strategy);
+                result.append(strategy.getSocialType()).append(":").append(detail).append("; ");
             } catch (Exception e) {
                 log.error("[ThirdPartySyncJob] [{}] 同步异常", strategy.getSocialType(), e);
                 result.append(strategy.getSocialType()).append(":ERR(").append(e.getMessage()).append("); ");

@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.reagent.service;
 
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -226,7 +227,7 @@ public class ReagentApplyServiceImpl implements ReagentApplyService {
             return "";
         }
         try {
-            AdminUserRespDTO user = adminUserApi.getUser(Long.parseLong(creator));
+            AdminUserRespDTO user = TenantUtils.executeIgnore(() -> adminUserApi.getUser(Long.parseLong(creator)));
             if (user != null) {
                 return StrUtil.blankToDefault(user.getNickname(), creator);
             }

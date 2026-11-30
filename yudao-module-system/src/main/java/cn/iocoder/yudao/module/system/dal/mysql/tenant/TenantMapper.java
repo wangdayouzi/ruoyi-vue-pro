@@ -41,7 +41,10 @@ public interface TenantMapper extends BaseMapperX<TenantDO> {
     }
 
     default List<TenantDO> selectListByStatus(Integer status) {
-        return selectList(TenantDO::getStatus, status);
+        // 显式按租户编号降序（即新建的租户在前），保证登录页租户下拉框的展示顺序稳定
+        return selectList(new LambdaQueryWrapperX<TenantDO>()
+                .eq(TenantDO::getStatus, status)
+                .orderByDesc(TenantDO::getId));
     }
 
 }

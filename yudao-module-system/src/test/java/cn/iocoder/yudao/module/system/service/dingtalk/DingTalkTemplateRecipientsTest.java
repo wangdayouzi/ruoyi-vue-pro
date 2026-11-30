@@ -34,10 +34,16 @@ class DingTalkTemplateRecipientsTest {
         reset(mapper); req.setDefaultUserIds(List.of()); service.save(req,false);
         verify(mapper).insert(data.capture()); assertEquals(List.of(),data.getValue().getDefaultUserIds());
     }
-    @Test void unboundOrDisabledEmployeesCannotBeSavedAsDefaultReceivers() {
+    @Test void unboundEnabledEmployeeCanBeSavedAsDefaultReceiver() {
         req.setDefaultUserIds(List.of(10L));
         when(users.selectById(10L)).thenReturn(AdminUserDO.builder().id(10L).status(0).nickname("甲").build());
-        assertThrows(ServiceException.class,()->service.save(req,false));
+        assertDoesNotThrow(() -> service.save(req, false));
+        var data = ArgumentCaptor.forClass(DingTalkMessageTemplateDO.class);
+        verify(mapper).insert(data.capture());
+        assertEquals(List.of(10L), data.getValue().getDefaultUserIds());
+    }
+    @Test void disabledEmployeeCannotBeSavedAsDefaultReceiver() {
+        req.setDefaultUserIds(List.of(10L));
         when(users.selectById(10L)).thenReturn(AdminUserDO.builder().id(10L).status(1).nickname("甲").dingTalkUserId("ding10").build());
         assertThrows(ServiceException.class,()->service.save(req,false));
         verify(mapper,never()).insert(any(DingTalkMessageTemplateDO.class));

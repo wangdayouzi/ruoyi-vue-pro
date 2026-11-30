@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.system.api.user;
 
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -38,6 +39,14 @@ public class AdminUserApiImpl implements AdminUserApi {
     public AdminUserRespDTO getUser(Long id) {
         AdminUserDO user = userService.getUser(id);
         return BeanUtils.toBean(user, AdminUserRespDTO.class);
+    }
+
+    @Override
+    @TenantIgnore
+    @DataPermission(enable = false)
+    public Long getUserTenantId(Long id) {
+        AdminUserDO user = userService.getUser(id);
+        return user == null ? null : user.getTenantId();
     }
 
     @Override

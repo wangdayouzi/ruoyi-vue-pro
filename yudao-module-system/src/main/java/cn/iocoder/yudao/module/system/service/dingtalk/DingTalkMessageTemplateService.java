@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.system.service.dingtalk;
 
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.system.controller.admin.dingtalk.vo.*;
@@ -23,6 +24,7 @@ public class DingTalkMessageTemplateService {
     private final DingTalkTemplateParameterService parameters;
     @jakarta.annotation.Resource private DingTalkRecipientResolver recipientResolver;
 
+    @TenantIgnore
     public Long save(DingTalkTemplateSaveReqVO req, boolean update) {
         if (update) require(req.getId());
         var params = renderer.validate(req.getMessageType(), req.getContent());
@@ -30,7 +32,7 @@ public class DingTalkMessageTemplateService {
         var existing = mapper.selectByCode(req.getCode());
         if (existing != null && (!update || !existing.getId().equals(req.getId()))) throw invalidParamException("模板编码已存在");
         var data = BeanUtils.toBean(req, DingTalkMessageTemplateDO.class);
-        data.setTenantId(java.util.Objects.requireNonNullElse(cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId(),1L));
+        data.setTenantId(1L);
         List<Long> receivers = req.getDefaultUserIds() == null ? List.of() : req.getDefaultUserIds().stream().distinct().toList();
         for (Long id : receivers) {
             var user = users.selectById(id);
@@ -53,7 +55,7 @@ public class DingTalkMessageTemplateService {
         if (id == null) throw invalidParamException("模板编号不能为空");
         var data = mapper.selectById(id);
         if (data == null) throw invalidParamException("钉钉消息模板不存在");
-        if (!java.util.Objects.equals(data.getTenantId(),java.util.Objects.requireNonNullElse(cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId(),1L)))
+        if (!java.util.Objects.equals(data.getTenantId(),1L))
             throw invalidParamException("钉钉消息模板不属于当前配置范围");
         return data;
     }
@@ -63,6 +65,7 @@ public class DingTalkMessageTemplateService {
     public List<DepartmentOption> departmentOptions() {
         return recipientResolver.departmentOptions().stream().map(d -> new DepartmentOption(d.getId(),d.getParentId(),d.getName())).toList();
     }
+    @TenantIgnore
     public List<ReceiverOption> receiverOptions() {
         var enabledUsers = users.selectListByStatus(0);
         var bound = identities.boundUserIds(enabledUsers);

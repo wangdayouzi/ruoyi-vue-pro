@@ -1,6 +1,5 @@
 package cn.iocoder.yudao.module.reagent.service;
 
-import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.reagent.dal.dataobject.MatrixInboundDO;
 import cn.iocoder.yudao.module.reagent.enums.MatrixInboundStatusEnum;
 import java.time.*;
@@ -16,10 +15,7 @@ final class MatrixInboundSupport {
 
     private MatrixInboundSupport() {}
 
-    static long tenantId() {
-        // 本系统关闭多租户时没有请求租户上下文；沿用系统通知模块的内部默认值。
-        return Objects.requireNonNullElse(TenantContextHolder.getTenantId(), 1L);
-    }
+    static final long SHARED_DATA_TENANT_ID = 1L;
     static LocalDateTime now() {
         return LocalDateTime.now(ZONE);
     }

@@ -86,54 +86,83 @@ public class ThirdPartySyncService {
     private String defaultRoleCode;
 
     /**
+     * 通讯录完整同步后，是否自动停用钉钉中已不存在的账号（默认开启，出问题可配置 false 关闭）
+     *
+     * 停用前会按 userid 向钉钉复核 60121：人仍存在（含调岗到另一个租户的部门）或复核失败，都会保留账号。
+     */
+    @Value("${yudao.sync.dingtalk.auto-disable:true}")
+    private boolean dingTalkAutoDisable;
+
+    /**
      * 执行同步
      * 部门、用户各自独立事务，一方失败不影响另一方
+     *
+     * @return 本轮同步结果的简短说明，会写入定时任务的执行日志，便于区分“跳过 / 失败 / 完成”
      */
-    public void sync(ThirdPartySyncStrategy strategy) {
+    public String sync(ThirdPartySyncStrategy strategy) {
         Integer socialType = strategy.getSocialType();
         SocialTypeEnum typeEnum = SocialTypeEnum.valueOfType(socialType);
         log.info("[sync][{}] 开始", typeEnum);
 
+        if (strategy instanceof DingTalkSyncStrategy dingTalk && !dingTalk.shouldSyncCurrentTenant()) {
+            log.info("[sync][DINGTALK] 当前租户未配置通讯录同步范围，跳过");
+            return "跳过：当前租户未配置通讯录同步范围";
+        }
         SocialClientDO client = buildClientFromJustAuth(socialType);
         if (client == null) {
             log.warn("[sync][{}] justauth.type 未配置，跳过", typeEnum);
-            return;
+            return "跳过：justauth.type 未配置";
         }
         if (!strategy.validate(client)) {
             log.warn("[sync][{}] 验证失败，跳过", typeEnum);
-            return;
+            return "跳过：钉钉客户端验证失败";
         }
 
         // 先拉取部门（只调一次 API），再各自独立事务同步
         List<ThirdPartyDeptDTO> deptList;
         boolean departmentsComplete = false;
+        Set<String> otherDeptIds = Set.of();
         try {
             if (strategy instanceof DingTalkSyncStrategy dingTalk) {
                 DingTalkSyncStrategy.DepartmentFetchResult result = dingTalk.fetchDepartmentsWithResult(client);
                 departmentsComplete = result.complete();
+                otherDeptIds = result.otherDeptIds();
                 deptList = transactionTemplate.execute(status -> syncDepts(result.departments(), socialType));
             } else {
                 deptList = transactionTemplate.execute(status -> syncDepts(strategy, client, socialType));
             }
         } catch (Exception e) {
             log.error("[sync][{}] 部门同步失败", typeEnum, e);
-            return;
+            return "失败：部门同步异常(" + e.getClass().getSimpleName() + ")";
         }
-        log.info("[sync][{}] 部门同步完成，获得 {} 个部门，开始用户同步", typeEnum,
-                deptList != null ? deptList.size() : 0);
+        // 部门为空时用户同步没有意义，这里区分“拉取不完整”和“确实没有部门”，并写入定时任务日志
+        if (CollUtil.isEmpty(deptList)) {
+            if (!departmentsComplete) {
+                log.error("[sync][{}] 通讯录部门拉取不完整，本轮跳过部门与用户同步，请检查钉钉接口限流/网络/权限", typeEnum);
+                return "跳过：通讯录部门拉取不完整";
+            }
+            log.info("[sync][{}] 无部门数据", typeEnum);
+            return "完成：无部门数据";
+        }
+        log.info("[sync][{}] 部门同步完成，获得 {} 个部门，开始用户同步", typeEnum, deptList.size());
 
         final List<ThirdPartyDeptDTO> syncedDeptList = deptList;
         final boolean directoryComplete = departmentsComplete;
+        final Set<String> otherCompanyDepartments = otherDeptIds;
+        UserSyncResult userResult;
         try {
-            transactionTemplate.execute(status -> {
-                syncUsers(strategy, client, socialType, syncedDeptList, directoryComplete);
-                return null;
-            });
+            userResult = transactionTemplate.execute(status ->
+                    syncUsers(strategy, client, socialType, syncedDeptList, directoryComplete, otherCompanyDepartments));
         } catch (Exception e) {
             log.error("[sync][{}] 用户同步失败", typeEnum, e);
+            return "失败：用户同步异常(" + e.getClass().getSimpleName() + ")";
         }
 
         log.info("[sync][{}] 完成", typeEnum);
+        int userCount = userResult != null ? userResult.userCount() : 0;
+        boolean usersComplete = userResult == null || userResult.complete();
+        return "完成：部门 " + deptList.size() + " 个，用户 " + userCount + " 个"
+                + (usersComplete ? "" : "（用户拉取不完整）");
     }
 
     /**
@@ -175,6 +204,14 @@ public class ThirdPartySyncService {
 
         // 预先收集已有的映射
         List<DeptDO> existingDepts = deptMapper.selectList();
+        Long parentDeptId = syncParentDeptId;
+        if (SocialTypeEnum.DINGTALK.getType().equals(socialType) && DingTalkSyncStrategy.isShanghaiTenant()) {
+            DeptDO root = deptMapper.selectByParentIdAndName(0L, "上海");
+            if (root == null || StrUtil.isNotBlank(root.getSourceDeptId())) {
+                throw new IllegalStateException("上海租户缺少上海主部门，请先执行租户初始化");
+            }
+            parentDeptId = root.getId();
+        }
         for (DeptDO d : existingDepts) {
             if (StrUtil.isNotBlank(d.getSourceDeptId())) {
                 sourceDeptMap.put(d.getSourceDeptId(), d);
@@ -188,7 +225,7 @@ public class ThirdPartySyncService {
                 existing.setName(dto.getName());
                 existing.setSort(dto.getSort());
                 // 父部门：查找第三方父部门映射到的本地部门ID
-                resolveParentId(existing, dto.getSourceParentId(), sourceDeptMap);
+                resolveParentId(existing, dto.getSourceParentId(), sourceDeptMap, parentDeptId);
                 deptMapper.updateById(existing);
                 sourceDeptMap.put(dto.getSourceDeptId(), existing);
             } else {
@@ -199,7 +236,7 @@ public class ThirdPartySyncService {
                 newDept.setSourceType(socialType);
                 newDept.setSourceDeptId(dto.getSourceDeptId());
                 newDept.setStatus(0); // 正常
-                resolveParentId(newDept, dto.getSourceParentId(), sourceDeptMap);
+                resolveParentId(newDept, dto.getSourceParentId(), sourceDeptMap, parentDeptId);
                 deptMapper.insert(newDept);
                 sourceDeptMap.put(dto.getSourceDeptId(), newDept);
                 log.info("[sync][{}] 新增部门: name={}, sourceDeptId={}, localId={}, createTime={}",
@@ -215,30 +252,32 @@ public class ThirdPartySyncService {
     /**
      * 解析父部门：将第三方 parentId 映射为本地 deptId
      */
-    private void resolveParentId(DeptDO dept, String sourceParentId, Map<String, DeptDO> sourceDeptMap) {
+    private void resolveParentId(DeptDO dept, String sourceParentId, Map<String, DeptDO> sourceDeptMap,
+                                 Long parentDeptId) {
         // 钉钉根部门(0/1) → 映射到配置的本地父部门
         if (StrUtil.isBlank(sourceParentId) || "0".equals(sourceParentId) || "1".equals(sourceParentId)) {
-            dept.setParentId(syncParentDeptId);
+            dept.setParentId(parentDeptId);
             return;
         }
         DeptDO parent = sourceDeptMap.get(sourceParentId);
         if (parent != null) {
             dept.setParentId(parent.getId());
         } else {
-            dept.setParentId(syncParentDeptId); // 兜底挂到配置的父部门
+            dept.setParentId(parentDeptId); // 兜底挂到配置的父部门
         }
     }
 
     /**
      * 同步用户
      */
-    private void syncUsers(ThirdPartySyncStrategy strategy, SocialClientDO client,
-                            Integer socialType, List<ThirdPartyDeptDTO> deptList, boolean departmentsComplete) {
+    private UserSyncResult syncUsers(ThirdPartySyncStrategy strategy, SocialClientDO client,
+                            Integer socialType, List<ThirdPartyDeptDTO> deptList, boolean departmentsComplete, Set<String> otherDeptIds) {
         // 优先使用带 deptList 的重载（避免重复拉取部门）
         List<ThirdPartyUserDTO> userList;
-        boolean usersComplete = false;
+        // 非钉钉策略没有完整性校验，按完整处理
+        boolean usersComplete = true;
         if (strategy instanceof DingTalkSyncStrategy dts) {
-            DingTalkSyncStrategy.UserFetchResult result = dts.fetchUsersWithResult(client, deptList);
+            DingTalkSyncStrategy.UserFetchResult result = dts.fetchUsersWithResult(client, deptList, otherDeptIds);
             userList = result.users();
             usersComplete = result.complete();
         } else {
@@ -247,12 +286,15 @@ public class ThirdPartySyncService {
 
         if (CollUtil.isEmpty(userList)) {
             log.info("[sync][{}] 无用户数据", SocialTypeEnum.valueOfType(socialType));
-            return;
+            return new UserSyncResult(0, usersComplete);
         }
         log.info("[sync][{}] 拉取到 {} 个用户, 开始写入", SocialTypeEnum.valueOfType(socialType), userList.size());
 
         RoleDO defaultRole = StrUtil.isBlank(defaultRoleCode) ? null : roleMapper.selectByCode(defaultRoleCode);
+        boolean provisionUsers = !(strategy instanceof DingTalkSyncStrategy dingTalk)
+                || dingTalk.shouldProvisionUsers();
         int skippedWithoutRole = 0;
+        int skippedWithoutBinding = 0;
 
         // 预加载现有 sourceDeptId → DeptDO 映射
         Map<String, DeptDO> sourceDeptMap = new HashMap<>();
@@ -271,6 +313,11 @@ public class ThirdPartySyncService {
                 socialUser = socialUserMapper.selectByTypeAndOpenid(socialType, openid);
             }
 
+            if (socialUser == null && !provisionUsers) {
+                skippedWithoutBinding++;
+                continue;
+            }
+
             if (socialUser != null) {
                 // 2. 已有 social_user → 查绑定
                 SocialUserBindDO bind = socialUserBindMapper.selectByUserTypeAndSocialUserId(2, socialUser.getId());
@@ -279,6 +326,10 @@ public class ThirdPartySyncService {
                     // 绑定有效 → 更新用户信息
                     updateSystemUser(bind.getUserId(), dto, sourceDeptMap, socialType);
                 } else {
+                    if (!provisionUsers) {
+                        skippedWithoutBinding++;
+                        continue;
+                    }
                     if (defaultRole == null) {
                         skippedWithoutRole++;
                         continue;
@@ -316,19 +367,37 @@ public class ThirdPartySyncService {
             }
         }
 
+        if (skippedWithoutBinding > 0) {
+            log.info("[sync][DINGTALK] 由管理员开通账号并由用户自行绑定，已跳过 {} 个未绑定人员", skippedWithoutBinding);
+        }
         if (skippedWithoutRole > 0) {
             log.warn("[sync][{}] 同步默认角色不存在，roleCode={}，跳过 {} 个待创建账号",
                     SocialTypeEnum.valueOfType(socialType), defaultRoleCode, skippedWithoutRole);
         }
         if (strategy instanceof DingTalkSyncStrategy dingTalk) {
-            if (departmentsComplete && usersComplete) {
+            if (!dingTalkAutoDisable) {
+                log.info("[sync][DINGTALK] 已关闭自动停用（yudao.sync.dingtalk.auto-disable=false），本轮不停用缺失账号");
+            } else if (departmentsComplete && usersComplete) {
+                // 按部门范围同步时也允许停用：停用依据是 isUserNotFound 按 userid 向钉钉复核 60121，
+                // 与本轮同步范围无关——人还在钉钉（含调到另一个租户的部门）不会被停用，复核失败也会保留账号。
                 disableMissingDingTalkUsers(dingTalk, client, userList);
             } else {
                 log.warn("[sync][DINGTALK] 通讯录拉取不完整，跳过自动停用");
             }
+            // 用户拉取不完整时，本轮结果可能缺人（缺的人不会更新、也不会被停用），单独记一条 error 便于排查
+            if (!usersComplete) {
+                log.error("[sync][DINGTALK] 通讯录用户拉取不完整，本轮仅处理 {} 个用户，可能缺少部分部门的人员，请检查钉钉接口限流/网络",
+                        userList.size());
+            }
         }
         log.info("[sync][{}] 用户同步完成，共 {} 条", SocialTypeEnum.valueOfType(socialType), userList.size());
+        return new UserSyncResult(userList.size(), usersComplete);
     }
+
+    /**
+     * 用户同步结果：已处理人数 + 拉取是否完整（不完整时定时任务日志会标注）
+     */
+    private record UserSyncResult(int userCount, boolean complete) {}
 
     private void disableMissingDingTalkUsers(DingTalkSyncStrategy strategy, SocialClientDO client,
                                             List<ThirdPartyUserDTO> userList) {

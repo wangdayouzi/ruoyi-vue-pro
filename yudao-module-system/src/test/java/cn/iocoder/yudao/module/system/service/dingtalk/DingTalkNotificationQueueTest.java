@@ -65,16 +65,24 @@ class DingTalkNotificationQueueTest {
         assertEquals(4,jdbc.queryForObject("SELECT count(*) FROM system_dingtalk_notification_queue",Integer.class));
         assertThrows(RuntimeException.class,()->management().resend(id(),42L,"超出次数",true));
     }
-    @Test void managementCannotReadCancelOrRetryOtherTenants() {
+    @Test void authorizedManagementUsesSharedQueueAndExcludesLegacyTenantRows() {
         service.enqueue(request(),LocalDateTime.now().plusHours(1),null,null);
         long original=id();
+        var legacy = request();
+        legacy.setRequestId("legacy-tenant-row");
+        service.enqueue(legacy, LocalDateTime.now().plusHours(1), null, null);
+        long legacyId = id();
+        jdbc.update("UPDATE system_dingtalk_notification_queue SET tenant_id=2 WHERE id=?", legacyId);
         cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(2L);
-        assertThrows(RuntimeException.class,()->management().get(original));
-        assertThrows(RuntimeException.class,()->management().cancel(original,42L,"取消"));
-        assertThrows(RuntimeException.class,()->management().resend(original,42L,"重发",true));
+        assertEquals(original, management().get(original).id());
+        assertThrows(RuntimeException.class,()->management().get(legacyId));
+        assertThrows(RuntimeException.class,()->management().cancel(legacyId,42L,"取消"));
+        assertThrows(RuntimeException.class,()->management().resend(legacyId,42L,"重发",true));
         var req=new cn.iocoder.yudao.module.system.controller.admin.dingtalk.vo.DingTalkQueuePageReqVO();
-        assertEquals(0,management().page(req).getTotal());
-        assertEquals(0,status());
+        assertEquals(1,management().page(req).getTotal());
+        management().cancel(original,42L,"取消");
+        assertEquals(5,jdbc.queryForObject("SELECT status FROM system_dingtalk_notification_queue WHERE id=?", Integer.class, original));
+        assertEquals(0,jdbc.queryForObject("SELECT status FROM system_dingtalk_notification_queue WHERE id=?", Integer.class, legacyId));
     }
     @Test void cancellationAndResendCheckStateAndExpiry() {
         service.enqueue(request(),LocalDateTime.now().minusMinutes(2),LocalDateTime.now().minusMinutes(1),null);
@@ -154,7 +162,7 @@ class DingTalkNotificationQueueTest {
         assertEquals(1,service.cancelPending("test:1","deadline"));
         assertEquals(0,jdbc.queryForObject("SELECT status FROM system_dingtalk_notification_queue WHERE request_id='queue-test-1'",Integer.class));
         cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(2L);
-        assertFalse(service.exists("test:1","deadline",null));
+        assertTrue(service.exists("test:1","deadline",null));
         assertEquals(0,service.cancelPending("test:1","deadline"));
     }
     @Test void queueInsertionRollsBackWithBusinessTransaction() {

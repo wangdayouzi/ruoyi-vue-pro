@@ -348,13 +348,38 @@ yudao:
     unit-test-enable: false # 是否生成单元测试
     import-enable: false # 是否生成 Excel 导入接口
   tenant: # 多租户相关配置项
-    enable: false
+    enable: true
     ignore-urls:
+      - /admin-api/system/auth/dingtalk/authorize-url
+      - /admin-api/system/auth/dingtalk/callback
       - /jmreport/* # 积木报表，无法携带租户编号
     ignore-visit-urls:
       - /admin-api/system/user/profile/**
       - /admin-api/system/auth/**
     ignore-tables:
+      - mes_pm_po
+      - mes_pm_inbound
+      - mes_pm_inbound_line
+      - reagent_apply
+      - reagent_apply_item
+      - reagent_shipment
+      - reagent_shipment_item
+      - reagent_base_flat
+      - reagent_clinical
+      - reagent_item
+      - reagent_label_printer
+      - reagent_label_template
+      - reagent_label_print_job
+      - sample_loan
+      - sample_urgent
+      - sample_urgent_log
+      - sample_urgent_plan
+      - system_dingtalk_message_template
+      - system_dingtalk_message_log
+      - reagent_matrix_inbound
+      - reagent_matrix_inbound_log
+      - reagent_matrix_inbound_counter
+      - reagent_matrix_bas_history
     ignore-caches:
       - user_role_ids
       - permission_menu_ids

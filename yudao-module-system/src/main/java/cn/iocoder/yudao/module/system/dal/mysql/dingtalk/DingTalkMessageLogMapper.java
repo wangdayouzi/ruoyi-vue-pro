@@ -11,12 +11,12 @@ import org.apache.ibatis.annotations.Mapper;
 public interface DingTalkMessageLogMapper extends BaseMapperX<DingTalkMessageLogDO> {
     default DingTalkMessageLogDO selectByRequestAndUser(String requestId, Long userId) {
         return selectOne(new LambdaQueryWrapperX<DingTalkMessageLogDO>()
-                .eq(DingTalkMessageLogDO::getTenantId,java.util.Objects.requireNonNullElse(cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId(),1L))
+                .eq(DingTalkMessageLogDO::getTenantId,1L)
                 .eq(DingTalkMessageLogDO::getRequestId, requestId).eq(DingTalkMessageLogDO::getUserId, userId));
     }
     default PageResult<DingTalkMessageLogDO> selectPage(DingTalkLogPageReqVO req) {
         return selectPage(req, new LambdaQueryWrapperX<DingTalkMessageLogDO>()
-                .eq(DingTalkMessageLogDO::getTenantId,java.util.Objects.requireNonNullElse(cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId(),1L))
+                .eq(DingTalkMessageLogDO::getTenantId,1L)
                 .likeIfPresent(DingTalkMessageLogDO::getTemplateCode, req.getTemplateCode())
                 .eqIfPresent(DingTalkMessageLogDO::getRequestId, req.getRequestId())
                 .eqIfPresent(DingTalkMessageLogDO::getUserId, req.getUserId())

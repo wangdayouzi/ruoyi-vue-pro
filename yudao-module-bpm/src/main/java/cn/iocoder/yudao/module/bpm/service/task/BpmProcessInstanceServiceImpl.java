@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.bpm.service.task;
 
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.collection.ListUtil;
 import cn.hutool.core.convert.Convert;
@@ -890,6 +891,11 @@ public class BpmProcessInstanceServiceImpl implements BpmProcessInstanceService 
             ProcessDefinition definition = processDefinitionService
                     .getActiveProcessDefinition(createReqDTO.getProcessDefinitionKey());
             // 发起流程
+            if (BpmProcessDefinitionService.SHARED_REAGENT_PROCESS_KEY.equals(createReqDTO.getProcessDefinitionKey())) {
+                return TenantUtils.executeIgnore(() -> createProcessInstance0(userId, definition,
+                        createReqDTO.getVariables(), createReqDTO.getBusinessKey(),
+                        createReqDTO.getStartUserSelectAssignees()));
+            }
             return createProcessInstance0(userId, definition, createReqDTO.getVariables(),
                     createReqDTO.getBusinessKey(),
                     createReqDTO.getStartUserSelectAssignees());

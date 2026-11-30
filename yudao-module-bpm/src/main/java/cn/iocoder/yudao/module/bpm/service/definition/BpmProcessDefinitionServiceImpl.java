@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.bpm.service.definition;
 
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
@@ -88,6 +89,11 @@ public class BpmProcessDefinitionServiceImpl implements BpmProcessDefinitionServ
 
     @Override
     public ProcessDefinition getActiveProcessDefinition(String key) {
+        if (SHARED_REAGENT_PROCESS_KEY.equals(key)) {
+            return repositoryService.createProcessDefinitionQuery()
+                    .processDefinitionWithoutTenantId()
+                    .processDefinitionKey(key).active().latestVersion().singleResult();
+        }
         return repositoryService.createProcessDefinitionQuery()
                 .processDefinitionTenantId(FlowableUtils.getTenantId())
                 .processDefinitionKey(key).active().singleResult();
@@ -210,12 +216,29 @@ public class BpmProcessDefinitionServiceImpl implements BpmProcessDefinitionServ
 
     @Override
     public BpmProcessDefinitionInfoDO getProcessDefinitionInfo(String id) {
+        var definition = getProcessDefinition(id);
+        if (definition != null && SHARED_REAGENT_PROCESS_KEY.equals(definition.getKey())) {
+            return TenantUtils.executeIgnore(() -> processDefinitionMapper.selectByProcessDefinitionId(id));
+        }
         return processDefinitionMapper.selectByProcessDefinitionId(id);
     }
 
     @Override
     public List<BpmProcessDefinitionInfoDO> getProcessDefinitionInfoList(Collection<String> ids) {
-        return processDefinitionMapper.selectListByProcessDefinitionIds(ids);
+        var result = new java.util.ArrayList<>(processDefinitionMapper.selectListByProcessDefinitionIds(ids));
+        var knownIds = result.stream().map(BpmProcessDefinitionInfoDO::getProcessDefinitionId)
+                .collect(java.util.stream.Collectors.toSet());
+        var missingIds = new java.util.HashSet<>(ids);
+        missingIds.removeAll(knownIds);
+        if (!missingIds.isEmpty()) {
+            var sharedIds = getProcessDefinitionList(missingIds).stream()
+                    .filter(definition -> SHARED_REAGENT_PROCESS_KEY.equals(definition.getKey()))
+                    .map(ProcessDefinition::getId).toList();
+            if (!sharedIds.isEmpty()) {
+                result.addAll(TenantUtils.executeIgnore(() -> processDefinitionMapper.selectListByProcessDefinitionIds(sharedIds)));
+            }
+        }
+        return result;
     }
 
     @Override

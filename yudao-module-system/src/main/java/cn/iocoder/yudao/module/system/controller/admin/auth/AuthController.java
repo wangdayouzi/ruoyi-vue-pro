@@ -214,15 +214,16 @@ public class AuthController {
         String targetPath = dingTalkOAuthService.parseRedirectFromState(state, redirect);
         try {
             AuthLoginRespVO loginResp = dingTalkOAuthService.handleCallback(authCode);
+            String tenantQuery = loginResp.getTenantId() == null ? "" : "&tenantId=" + loginResp.getTenantId();
             if (Boolean.TRUE.equals(loginResp.getPasswordSetupRequired())) {
                 response.sendRedirect(dingTalkOAuthService.getFrontendUrl() + targetPath
-                        + "?passwordSetupRequired=true&passwordSetupToken=" + loginResp.getPasswordSetupToken());
+                        + "?passwordSetupRequired=true&passwordSetupToken=" + loginResp.getPasswordSetupToken() + tenantQuery);
                 return;
             }
             response.sendRedirect(dingTalkOAuthService.getFrontendUrl() + targetPath
                     + "?token=" + loginResp.getAccessToken()
                     + "&refreshToken=" + loginResp.getRefreshToken()
-                    + "&expiresTime=" + loginResp.getExpiresTime());
+                    + "&expiresTime=" + loginResp.getExpiresTime() + tenantQuery);
         } catch (Exception e) {
             log.error("[DingTalkOAuth] 登录失败", e);
             // 失败时必须落到登录页：根路由需要登录态，会被路由守卫再次重定向而丢失错误信息。

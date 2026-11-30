@@ -1,7 +1,5 @@
 package cn.iocoder.yudao.module.reagent.service;
 
-import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
-import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.infra.api.config.ConfigApi;
 import cn.iocoder.yudao.module.reagent.dal.dataobject.*;
 import cn.iocoder.yudao.module.reagent.dal.mysql.*;
@@ -57,8 +55,7 @@ public class SampleUrgentNotifier {
     public void onEvent(SampleUrgentNoticeEvent event) {
         // 业务最终写入完成后、事务提交前登记通知，待发队列与业务原子提交；真实发送由统一任务执行。
         // 加入原事务，数据库异常向调用方传播，避免业务保存成功但队列缺失。
-        Long noticeTenantId = event.tenantId() == null ? 1L : event.tenantId();
-        TenantUtils.execute(noticeTenantId, () -> notifyEvent(event));
+        notifyEvent(event);
     }
 
     void notifyEvent(SampleUrgentNoticeEvent event) {
@@ -145,7 +142,7 @@ public class SampleUrgentNotifier {
     private static String time(LocalDateTime date) {
         return date==null?"—":date.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
     }
-    String key(String suffix) { return "reagent.sample-urgent.dingtalk."+Objects.requireNonNullElse(TenantContextHolder.getTenantId(),1L)+"."+suffix; }
+    String key(String suffix) { return "reagent.sample-urgent.dingtalk.1."+suffix; }
     String setting(String suffix) { return config.getConfigValueByKey(key(suffix)); }
     static String clip(String value,int max) {
         if(value==null || value.isBlank()) return "未填写";

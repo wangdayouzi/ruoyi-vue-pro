@@ -26,6 +26,8 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
  */
 public interface BpmProcessDefinitionService {
 
+    String SHARED_REAGENT_PROCESS_KEY = "reagent-apply";
+
     /**
      * 获得流程定义分页
      *

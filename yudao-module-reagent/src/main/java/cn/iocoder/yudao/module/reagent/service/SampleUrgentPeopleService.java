@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.reagent.service;
 
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.SampleUrgentSaveReqVO;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
@@ -24,6 +25,7 @@ public class SampleUrgentPeopleService {
     boolean administratorEligible(Long id) {
         return permissions.hasAnyPermissions(id,"reagent:sample-urgent:query") && permissions.hasAnyPermissions(id,"reagent:sample-urgent:handle");
     }
+    @TenantIgnore
     public Options options() {
         var enabled=users.getUserListByStatus(0);
         var depts=departments.getEnabledDeptList();
@@ -31,6 +33,7 @@ public class SampleUrgentPeopleService {
                 enabled.stream().filter(u->administratorEligible(u.getId())).map(u->new Person(u.getId(),u.getNickname())).toList(),
                 depts.stream().map(d->new Department(d.getId(),d.getParentId(),d.getName())).toList());
     }
+    @TenantIgnore
     public void prepare(SampleUrgentSaveReqVO req) {
         req.setAppointmentUserIds(distinct(req.getAppointmentUserIds()));
         req.setNoticeUserIds(distinct(req.getNoticeUserIds())); req.setNoticeDeptIds(distinct(req.getNoticeDeptIds()));
@@ -47,6 +50,7 @@ public class SampleUrgentPeopleService {
         req.setContacts(req.getAppointmentUserIds().stream().map(id->names.get(id).getNickname()).collect(Collectors.joining("、")));
         if(req.getContacts().length()>300) throw invalidParamException("预约人姓名总长度超过300字，请减少选择人数");
     }
+    @TenantIgnore
     public String noticeNames(List<Long> userIds,List<Long> deptIds) {
         List<String> labels=new ArrayList<>();
         var userMap=users.getUserMap(distinct(userIds));
@@ -56,6 +60,7 @@ public class SampleUrgentPeopleService {
         return String.join("、",labels);
     }
     /** 部门展开和有效账号处理由通用通知模块负责，此处只保留样品管理员资格。 */
+    @TenantIgnore
     public Set<Long> administrators(List<Long> userIds,List<Long> deptIds) {
         return recipients.resolve(userIds,deptIds,true).stream().filter(this::administratorEligible)
                 .collect(Collectors.toCollection(LinkedHashSet::new));

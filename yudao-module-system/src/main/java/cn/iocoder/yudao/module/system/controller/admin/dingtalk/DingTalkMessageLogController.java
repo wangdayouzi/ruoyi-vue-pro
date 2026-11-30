@@ -19,10 +19,10 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 public class DingTalkMessageLogController {
     private final DingTalkMessageLogMapper mapper;
     @GetMapping("/page")
-    @PreAuthorize("@ss.hasPermission('system:dingtalk-log:query')")
+    @PreAuthorize("@ss.hasRole('super_admin') and @ss.hasPermission('system:dingtalk-log:query')")
     public CommonResult<PageResult<DingTalkMessageLogDO>> page(@Valid DingTalkLogPageReqVO req) { return success(mapper.selectPage(req)); }
     @GetMapping("/get")
-    @PreAuthorize("@ss.hasPermission('system:dingtalk-log:query')")
+    @PreAuthorize("@ss.hasRole('super_admin') and @ss.hasPermission('system:dingtalk-log:query')")
     public CommonResult<DingTalkMessageLogDO> get(@RequestParam Long id) {
         var log = mapper.selectById(id);
         if (log == null) throw invalidParamException("钉钉发送记录不存在");

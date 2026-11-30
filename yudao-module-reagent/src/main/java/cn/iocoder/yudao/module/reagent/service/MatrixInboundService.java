@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.reagent.service;
 
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.*;
@@ -42,15 +43,15 @@ public class MatrixInboundService {
     }
 
     public List<String> listBasOptions(String keyword) {
-        return mapper.selectBasOptions(tenantId(), keyword == null ? "" : keyword.trim());
+        return mapper.selectBasOptions(SHARED_DATA_TENANT_ID, keyword == null ? "" : keyword.trim());
     }
 
     public PageResult<MatrixInboundRespVO> page(MatrixInboundPageReqVO filter) {
         validateFilter(filter);
-        PageResult<MatrixInboundDO> result = mapper.page(filter, tenantId(), getLoginUserId(), now().toLocalDate());
+        PageResult<MatrixInboundDO> result = mapper.page(filter, SHARED_DATA_TENANT_ID, getLoginUserId(), now().toLocalDate());
         var submitterIds = result.getList().stream().map(MatrixInboundDO::getApplicantId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
-        var submitters = users.getUserMap(submitterIds);
+        var submitters = TenantUtils.executeIgnore(() -> users.getUserMap(submitterIds));
         var records = result.getList().stream().map(row -> {
             MatrixInboundRespVO record = response(row);
             var submitter = row.getApplicantId() == null ? null : submitters.get(row.getApplicantId());
@@ -61,18 +62,18 @@ public class MatrixInboundService {
     }
 
     public MatrixInboundRespVO get(Long id) {
-        return response(requireRecord(mapper.selectByTenantId(tenantId(), id)));
+        return response(requireRecord(mapper.selectByTenantId(SHARED_DATA_TENANT_ID, id)));
     }
 
     public List<MatrixInboundLogRespVO> logs(Long id) {
         get(id);
-        return logs.selectByInbound(tenantId(), id).stream()
+        return logs.selectByInbound(SHARED_DATA_TENANT_ID, id).stream()
                 .map(row -> BeanUtils.toBean(row, MatrixInboundLogRespVO.class)).toList();
     }
 
     @Transactional(rollbackFor = Exception.class)
     public MatrixInboundRespVO create(@Valid MatrixInboundCreateReqVO input) {
-        long currentTenant = tenantId();
+        long currentTenant = SHARED_DATA_TENANT_ID;
         Long userId = getLoginUserId();
         String names = appointmentNames(input.appointmentUserIds());
         LocalDateTime current = now();
@@ -135,7 +136,7 @@ public class MatrixInboundService {
         MatrixInboundDO row = locked(id, version);
         requireEditor(row);
         ensureEditable(row);
-        if (mapper.deleteCurrent(tenantId(), id, version, getLoginUserId(), now()) != 1) staleRecord();
+        if (mapper.deleteCurrent(SHARED_DATA_TENANT_ID, id, version, getLoginUserId(), now()) != 1) staleRecord();
         // 逻辑删除保留编号和请求标识，避免后续重试或清理时重复使用已发 BAS。
         notifier.deleted(row);
     }
@@ -183,7 +184,7 @@ public class MatrixInboundService {
                 || (filter.getResult() != null && !"all".equals(filter.getResult()))
                 || (filter.getView() != null && !"all".equals(filter.getView()));
         List<MatrixBasNumber> history = reservationFilter ? List.of()
-                : mapper.selectHistoricalBas(tenantId(), text(filter.getSite()), text(filter.getMatrixKind()),
+                : mapper.selectHistoricalBas(SHARED_DATA_TENANT_ID, text(filter.getSite()), text(filter.getMatrixKind()),
                         text(filter.getBasNo()).trim().toUpperCase(Locale.ROOT));
         long distinctCount = Stream.concat(
                 appointments.stream().map(row -> new MatrixBasNumber(row.getSite(), row.getMatrixKind(), row.getBasNo())),
@@ -194,13 +195,13 @@ public class MatrixInboundService {
 
     private List<MatrixInboundDO> exportRows(MatrixInboundPageReqVO filter, boolean basOrder) {
         validateFilter(filter);
-        List<MatrixInboundDO> rows = mapper.export(filter, tenantId(), getLoginUserId(), now().toLocalDate(), basOrder);
+        List<MatrixInboundDO> rows = mapper.export(filter, SHARED_DATA_TENANT_ID, getLoginUserId(), now().toLocalDate(), basOrder);
         if (rows.size() > EXPORT_LIMIT) throw invalidParamException("导出最多支持五万条记录，请缩小筛选范围");
         return rows;
     }
 
     private MatrixInboundDO locked(Long id, Integer version) {
-        MatrixInboundDO row = requireRecord(mapper.lock(tenantId(), id));
+        MatrixInboundDO row = requireRecord(mapper.lock(SHARED_DATA_TENANT_ID, id));
         if (!Objects.equals(row.getVersion(), version)) staleRecord();
         return row;
     }
@@ -230,8 +231,10 @@ public class MatrixInboundService {
     private String appointmentNames(List<Long> ids) {
         if (ids == null || ids.isEmpty() || ids.size() > 20 || new HashSet<>(ids).size() != ids.size())
             throw invalidParamException("请选择 1 至 20 位不重复的预约人");
-        users.validateUserList(ids);
-        var people = users.getUserMap(ids);
+        var people = TenantUtils.executeIgnore(() -> {
+            users.validateUserList(ids);
+            return users.getUserMap(ids);
+        });
         String names = ids.stream().map(id -> {
             var person = people.get(id);
             if (person == null || person.getNickname() == null) throw invalidParamException("预约人不存在");

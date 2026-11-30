@@ -49,11 +49,11 @@ mkdir -p /home/yudao-test/{redis/data,uploadfile,logs/server,yudao-server,yudao-
 | `ruoyi-vue-pro/script/docker-test/docker-compose.yml` | `/home/yudao-test/docker-compose.yml` |
 | `ruoyi-vue-pro/script/docker-test/yudao-ui-admin/nginx.conf` | `/home/yudao-test/yudao-ui-admin/nginx.conf` |
 | `yudao-server/target/yudao-server.jar` | `/home/yudao-test/yudao-server/yudao-server.jar` |
-| `yudao-ui-admin-vue3-xn/dist/*` | `/home/yudao-test/yudao-ui-admin/dist/` |
+| `yudao-ui-admin-vue3-xn/dist-test/*` | `/home/yudao-test/yudao-ui-admin/dist/` |
 | `yudao-ui-admin-uniapp/dist/build/h5/*` | `/home/yudao-test/yudao-ui-uniapp/dist/build/h5/` |
 
 > 管理后台前端产物可直接复用生产同一套 `dist`（API 由 nginx 代理决定，前端不写死）。
-> 手机端使用 `pnpm build:h5:prod` 构建，产物通过测试环境的 `/h5/` 提供，接口由测试 Nginx 代理到测试后端。OnlyOffice 使用独立 `yudao-test-onlyoffice` 容器，浏览器入口为 `https://cms.accurantbio.com:8081/onlyoffice`，不需要新增公网端口。
+> 管理后台使用 `pnpm build:test`。本轮非知识库多租户迁移沿用服务器现有 H5 文件。OnlyOffice 使用独立 `yudao-test-onlyoffice` 容器，浏览器入口为 `https://cms.accurantbio.com:8081/onlyoffice`，不需要新增公网端口。
 
 ## 3. 核对 `.env`（服务器上）
 

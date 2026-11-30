@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.system.service.dingtalk;
 
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.module.system.api.dingtalk.DingTalkNotificationRecipientApi;
 import cn.iocoder.yudao.module.system.api.dept.DeptApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
@@ -12,6 +13,7 @@ import java.util.*;
 public class DingTalkNotificationRecipientService implements DingTalkNotificationRecipientApi {
     private final AdminUserApi users;
     private final DeptApi departments;
+    @TenantIgnore
     @Override public List<Long> resolve(List<Long> userIds,List<Long> deptIds,boolean includeChildDepts) {
         Set<Long> candidates=new LinkedHashSet<>(userIds==null?List.of():userIds);
         Set<Long> selected=new LinkedHashSet<>(deptIds==null?List.of():deptIds);

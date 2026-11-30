@@ -122,7 +122,10 @@ public class BpmTaskServiceImpl implements BpmTaskService {
                 .taskAssignee(String.valueOf(userId)) // 分配给自己
                 .active()
                 .includeProcessVariables()
+                .or()
                 .taskTenantId(FlowableUtils.getTenantId())
+                .processDefinitionKey(BpmProcessDefinitionService.SHARED_REAGENT_PROCESS_KEY)
+                .endOr()
                 .orderByTaskCreateTime().desc(); // 创建时间倒序
         if (StrUtil.isNotBlank(pageVO.getName())) {
             taskQuery.taskNameLike("%" + pageVO.getName() + "%");
