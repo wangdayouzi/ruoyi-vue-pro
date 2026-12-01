@@ -400,10 +400,18 @@ public class GlobalExceptionHandler {
         errorLog.setTraceId(TracerUtils.getTraceId());
         errorLog.setApplicationName(applicationName);
         errorLog.setRequestUrl(request.getRequestURI());
-        Map<String, Object> requestParams = MapUtil.<String, Object>builder()
-                .put("query", ServletUtils.getParamMap(request))
-                .put("body", ServletUtils.getBody(request)).build();
-        errorLog.setRequestParams(JsonUtils.toJsonString(requestParams));
+        Object handler = request.getAttribute(
+                cn.iocoder.yudao.framework.apilog.core.interceptor.ApiAccessLogInterceptor.ATTRIBUTE_HANDLER_METHOD);
+        var logPolicy = handler instanceof org.springframework.web.method.HandlerMethod method
+                ? method.getMethodAnnotation(cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog.class) : null;
+        if (logPolicy == null || logPolicy.enable() && logPolicy.requestEnable()) {
+            Map<String, Object> requestParams = MapUtil.<String, Object>builder()
+                    .put("query", ServletUtils.getParamMap(request))
+                    .put("body", ServletUtils.getBody(request)).build();
+            errorLog.setRequestParams(JsonUtils.toJsonString(requestParams));
+        } else {
+            errorLog.setRequestParams("{}");
+        }
         errorLog.setRequestMethod(request.getMethod());
         errorLog.setUserAgent(ServletUtils.getUserAgent(request));
         errorLog.setUserIp(ServletUtils.getClientIP(request));

@@ -1,0 +1,493 @@
+package cn.iocoder.yudao.module.kb.node;
+
+import cn.iocoder.yudao.framework.common.exception.ErrorCode;
+import cn.iocoder.yudao.module.kb.auth.KbAuthorization;
+import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
+import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Grant;
+import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
+import cn.iocoder.yudao.module.kb.auth.KbAuthorization.SubjectType;
+import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Visibility;
+import cn.iocoder.yudao.module.kb.framework.KbStore;
+import cn.iocoder.yudao.module.kb.node.KbNodeStore.AclMode;
+import cn.iocoder.yudao.module.kb.node.KbNodeStore.Node;
+import cn.iocoder.yudao.module.kb.node.KbNodeStore.NodeType;
+import cn.iocoder.yudao.module.kb.space.KbSpaceService;
+import cn.iocoder.yudao.module.kb.space.KbSpaceService.GrantInput;
+import cn.iocoder.yudao.module.kb.space.KbSpaceService.SpaceView;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
+import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.NOT_FOUND;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+
+@Service
+@RequiredArgsConstructor
+public class KbNodeService {
+
+    private static final ErrorCode CONFLICT = new ErrorCode(409, "内容位置或权限已变化，请刷新后重试");
+    private static final long PUBLIC_DEFAULT = Action.DISCOVER.bit() | Action.VIEW.bit() | Action.PREVIEW.bit();
+
+    private final KbNodeStore nodes;
+    private final KbStore store;
+    private final KbSpaceService spaces;
+
+    public record Create(@Positive long spaceId, @Positive Long parentId, @NotBlank @Size(max = 255) String title,
+                         @NotNull UUID requestId) {
+    }
+
+    public record Rename(@Positive long revision, @NotBlank @Size(max = 255) String title) {
+    }
+
+    public record Move(@Positive long revision, @Positive long spaceId, @Positive Long parentId) {
+    }
+
+    public record UpdateAcl(@Positive long revision, @NotNull AclMode mode,
+                            @Size(max = 500) List<@NotNull @Valid GrantInput> grants,
+                            boolean retainVisitor) {
+        public UpdateAcl(long revision, AclMode mode, List<GrantInput> grants) {
+            this(revision, mode, grants, false);
+        }
+    }
+
+    public record NodeView(long id, long spaceId, Long parentId, NodeType type, String title, AclMode aclMode,
+                           long revision, Set<Action> actions) {
+    }
+
+    public record TreeView(Set<Action> rootActions, List<NodeView> nodes) {
+    }
+
+    public record AclView(AclMode mode, Long inheritsFrom, List<GrantInput> grants) {
+    }
+
+    public record MoveSpace(long id, String name) {
+    }
+
+    private record Tree(SpaceView space, Map<Long, Node> items, Map<Long, List<Grant>> grants,
+                        List<Grant> defaults, Instant now, Principal actor, Set<Long> sharedDrafts) {
+        long union(List<Grant> entries) {
+            return entries.stream().filter(grant -> KbAuthorization.matches(actor, grant, now))
+                    .mapToLong(Grant::actions).reduce(0, (left, right) -> left | right);
+        }
+
+        long rootActions() {
+            long cap = Action.mask(space.actions());
+            return defaults == null ? cap : cap & union(defaults);
+        }
+
+        List<Node> path(long id) {
+            return path(id, false);
+        }
+
+        List<Node> path(long id, boolean includeRecycled) {
+            var path = new ArrayDeque<Node>();
+            var visited = new HashSet<Long>();
+            Long cursor = id;
+            while (cursor != null && visited.add(cursor)) {
+                Node node = items.get(cursor);
+                if (node == null || !includeRecycled && node.recycledAt() != null
+                        || node.draft() && node.createdBy() != actor.userId() && !sharedDrafts.contains(node.id())) {
+                    return List.of();
+                }
+                path.addFirst(node);
+                cursor = node.parentId();
+            }
+            return cursor == null ? List.copyOf(path) : List.of();
+        }
+
+        long actions(long nodeId) {
+            return actions(nodeId, false);
+        }
+
+        long actions(long nodeId, boolean includeRecycled) {
+            List<Node> path = path(nodeId, includeRecycled);
+            long result = rootActions();
+            long cap = Action.mask(space.actions());
+            if (path.isEmpty() || !has(result, Action.VIEW)) {
+                return 0;
+            }
+            for (Node node : path) {
+                if (node.aclMode() == AclMode.EXPLICIT) {
+                    result = cap & union(grants.getOrDefault(node.id(), List.of()));
+                }
+                if (!has(result, Action.VIEW)) {
+                    return 0;
+                }
+            }
+            return result;
+        }
+
+        Long inheritedFrom(long nodeId) {
+            List<Node> path = path(nodeId);
+            for (int index = path.size() - 2; index >= 0; index--) {
+                Node ancestor = path.get(index);
+                if (ancestor.aclMode() == AclMode.EXPLICIT) {
+                    return ancestor.id();
+                }
+            }
+            return null;
+        }
+    }
+
+    public TreeView tree(Principal actor, long spaceId) {
+        Tree tree = treeFor(actor, spaceId);
+        return new TreeView(Action.fromMask(tree.rootActions()), tree.items().values().stream()
+                .map(node -> view(node, tree.actions(node.id()))).filter(Objects::nonNull)
+                .sorted(java.util.Comparator.comparing(NodeView::type).reversed()
+                        .thenComparing(NodeView::title).thenComparingLong(NodeView::id)).toList());
+    }
+
+    public NodeView get(Principal actor, long id) {
+        Node node = located(id);
+        Tree tree = treeFor(actor, node.spaceId());
+        return view(tree.items().get(id), requireAction(tree, id, Action.VIEW));
+    }
+
+    public Node require(Principal actor, long id, Action action) {
+        Node node = located(id);
+        Tree tree = treeFor(actor, node.spaceId());
+        requireAction(tree, id, action);
+        return tree.items().get(id);
+    }
+
+    public Node requireLocked(Principal actor, long id, Action action) {
+        Tree tree = lockedTree(actor, id);
+        requireAction(tree, id, action);
+        return tree.items().get(id);
+    }
+
+    public void requireDestination(Principal actor, long spaceId, Long parentId, Action action) {
+        requirePlacement(treeFor(actor, spaceId), parentId, action);
+    }
+
+    public Set<Long> manageableRecycledNodes(Principal actor, long spaceId) {
+        Tree tree = treeFor(actor, spaceId);
+        return tree.items().values().stream().filter(node -> node.recycledAt() != null)
+                .filter(node -> has(tree.actions(node.id(), true), Action.DELETE))
+                .map(Node::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    public List<MoveSpace> moveSpaces(Principal actor, long id) {
+        Node node = require(actor, id, Action.MOVE);
+        SpaceView source = spaces.get(actor, node.spaceId());
+        return spaces.list(actor).stream().filter(target -> target.id() == source.id()
+                        || target.orgId() == source.orgId() && actor.organizations().contains(source.orgId()))
+                .map(target -> new MoveSpace(target.id(), target.name())).toList();
+    }
+
+    /** Create a folder under the live, authorized target. Documents use the same internal insertion path. */
+    @Transactional(rollbackFor = Exception.class)
+    public long createFolder(Principal actor, Create input) {
+        return createNode(actor, input, NodeType.FOLDER);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public long createNode(Principal actor, Create input, NodeType type) {
+        lockSpace(input.spaceId());
+        Tree tree = treeFor(actor, input.spaceId());
+        requirePlacement(tree, input.parentId(), Action.UPLOAD);
+        Node previous = nodes.findRequest(input.spaceId(), actor.userId(), input.requestId());
+        if (previous != null) {
+            if (!Objects.equals(previous.parentId(), input.parentId()) || previous.type() != type
+                    || !previous.title().equals(input.title().trim())) {
+                throw exception(CONFLICT);
+            }
+            requireAction(tree, previous.id(), Action.VIEW);
+            return previous.id();
+        }
+        try {
+            long id = nodes.insert(input.spaceId(), input.parentId(), type, input.title().trim(), actor.userId(), input.requestId());
+            audit(actor, input.spaceId(), id, "NODE_CREATED");
+            return id;
+        } catch (DuplicateKeyException conflict) {
+            throw invalidParamException("此目录已有同名文件夹");
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void rename(Principal actor, long id, Rename input) {
+        Tree tree = lockedTree(actor, id);
+        Node node = requireVersion(tree, id, input.revision(), Action.EDIT);
+        if (node.type() != NodeType.FOLDER) {
+            throw invalidParamException("请通过文档编辑保存标题");
+        }
+        try {
+            nodes.rename(node.id(), input.title().trim());
+        } catch (DuplicateKeyException conflict) {
+            throw invalidParamException("此目录已有同名文件夹");
+        }
+        audit(actor, node.spaceId(), id, "NODE_RENAMED");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void move(Principal actor, long id, Move input) {
+        Node initial = located(id);
+        long sourceId = initial.spaceId();
+        long targetId = input.spaceId();
+        lockSpace(Math.min(sourceId, targetId));
+        if (sourceId != targetId) {
+            lockSpace(Math.max(sourceId, targetId));
+        }
+        Tree source = treeFor(actor, sourceId);
+        Node node = requireVersion(source, id, input.revision(), Action.MOVE);
+        Tree target = sourceId == targetId ? source : treeFor(actor, targetId);
+        requirePlacement(target, input.parentId(), Action.MOVE);
+        if (sourceId != targetId && (source.space().orgId() != target.space().orgId()
+                || !actor.organizations().contains(source.space().orgId()))) {
+            throw invalidParamException("不允许跨知识库或跨组织移动");
+        }
+        Set<Long> descendants = descendants(source, id);
+        if (input.parentId() != null && (input.parentId() == id || descendants.contains(input.parentId()))) {
+            throw invalidParamException("不能移动到自身或下级节点");
+        }
+        if (sourceId != targetId) {
+            Set<Long> subtree = new HashSet<>(descendants);
+            subtree.add(node.id());
+            validateCrossSpaceGrants(source, target, subtree);
+        }
+        descendants.stream().filter(child -> source.items().get(child).recycledAt() == null)
+                .forEach(child -> requireAction(source, child, Action.MOVE));
+        try {
+            nodes.move(node.id(), targetId, input.parentId(), sourceId == targetId ? List.of() : descendants);
+        } catch (DuplicateKeyException conflict) {
+            throw invalidParamException("目标目录存在同名文件夹或冲突的创建记录");
+        } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
+            if (conflict.getMostSpecificCause().getMessage().contains("kb_target_attribute_conflict")) {
+                throw invalidParamException("目标库的属性类型、选项或必填项与移动内容不兼容");
+            }
+            throw conflict;
+        }
+        audit(actor, sourceId, id, "NODE_MOVED");
+        if (sourceId != targetId) {
+            audit(actor, targetId, id, "NODE_MOVED_IN");
+        }
+    }
+
+    private void validateCrossSpaceGrants(Tree source, Tree target, Set<Long> subtree) {
+        if (target.space().visibility() == Visibility.INTERNAL) {
+            return;
+        }
+        Set<Grant> admitted = new HashSet<>(store.grants(target.space().id()).stream()
+                .filter(grant -> has(grant.actions(), Action.DISCOVER)
+                        && (grant.expiresAt() == null || grant.expiresAt().isAfter(target.now()))).toList());
+        List<Long> conflicts = subtree.stream().filter(id -> source.grants().getOrDefault(id, List.of()).stream()
+                .anyMatch(grant -> admitted.stream().noneMatch(targetGrant ->
+                        grant.subjectType() == targetGrant.subjectType() && grant.subjectId() == targetGrant.subjectId()
+                                && (!grant.includeDescendants() || targetGrant.includeDescendants())))).sorted().toList();
+        if (!conflicts.isEmpty()) {
+            throw invalidParamException("目标库无法接纳显式授权，先处理节点 {}", conflicts);
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void recycle(Principal actor, long id, long revision) {
+        Tree tree = lockedTree(actor, id);
+        Node node = requireVersion(tree, id, revision, Action.DELETE);
+        Set<Long> subtree = descendants(tree, id);
+        subtree.stream().filter(child -> tree.items().get(child).recycledAt() == null)
+                .forEach(child -> requireAction(tree, child, Action.DELETE));
+        subtree.add(id);
+        nodes.recycle(id, subtree);
+        audit(actor, node.spaceId(), id, "NODE_RECYCLED");
+    }
+
+    public AclView acl(Principal actor, long id) {
+        Node node = located(id);
+        Tree tree = treeFor(actor, node.spaceId());
+        requireAction(tree, id, Action.GRANT);
+        Long inheritedFrom = tree.inheritedFrom(id);
+        List<Grant> grants = node.aclMode() == AclMode.EXPLICIT ? tree.grants().getOrDefault(id, List.of())
+                : inheritedAcl(tree, inheritedFrom);
+        return new AclView(node.aclMode(), inheritedFrom, grantInputs(grants));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateAcl(Principal actor, long id, UpdateAcl input) {
+        Tree tree = lockedTree(actor, id);
+        Node node = requireVersion(tree, id, input.revision(), Action.GRANT);
+        List<Grant> grants;
+        if (input.mode() == AclMode.INHERIT) {
+            if (input.grants() != null && !input.grants().isEmpty()) {
+                throw invalidParamException("恢复继承时不能保存独立权限");
+            }
+            grants = List.of();
+        } else if (input.grants() == null && node.aclMode() == AclMode.INHERIT) {
+            grants = inheritedAcl(tree, tree.inheritedFrom(id));
+        } else if (input.grants() != null) {
+            grants = spaces.validateNodeGrants(input.grants());
+            assertDelegable(grants, tree.actions(id));
+            if (input.retainVisitor()) {
+                List<Grant> source = node.aclMode() == AclMode.INHERIT
+                        ? inheritedAcl(tree, tree.inheritedFrom(id))
+                        : tree.grants().getOrDefault(id, List.of());
+                grants = new ArrayList<>(grants);
+                grants.addAll(source.stream().filter(grant -> grant.subjectType() == SubjectType.SPACE_VISITOR).toList());
+            }
+        } else {
+            throw invalidParamException("请提交节点授权");
+        }
+        nodes.replaceAcl(id, input.mode(), grants);
+        audit(actor, node.spaceId(), id, "NODE_ACL_UPDATED");
+    }
+
+    public List<GrantInput> defaultAcl(Principal actor, long spaceId) {
+        Tree tree = treeFor(actor, spaceId);
+        if (!tree.space().canManage()) {
+            throw exception(FORBIDDEN);
+        }
+        return grantInputs(inheritedAcl(tree, null));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void setDefaultAcl(Principal actor, long spaceId, long revision, List<GrantInput> input) {
+        lockSpace(spaceId);
+        Tree tree = treeFor(actor, spaceId);
+        if (!tree.space().canManage()) {
+            throw exception(FORBIDDEN);
+        }
+        if (tree.space().revision() != revision) {
+            throw exception(CONFLICT);
+        }
+        List<Grant> grants = spaces.validateNodeGrants(input);
+        assertDelegable(grants, Action.mask(tree.space().actions()));
+        nodes.replaceDefaultAcl(spaceId, grants);
+        store.audit(actor.userId(), auditOrg(actor), spaceId, "SPACE_DEFAULT_ACL_UPDATED");
+    }
+
+    private List<Grant> inheritedAcl(Tree tree, Long inheritsFrom) {
+        if (inheritsFrom != null) {
+            return tree.grants().getOrDefault(inheritsFrom, List.of());
+        }
+        if (tree.defaults() != null) {
+            return tree.defaults();
+        }
+        var grants = new ArrayList<>(store.grants(tree.space().id()));
+        if (tree.space().visibility() == Visibility.INTERNAL) {
+            grants.add(new Grant(SubjectType.SPACE_VISITOR, 0, false, PUBLIC_DEFAULT, null));
+        }
+        return grants;
+    }
+
+    private List<GrantInput> grantInputs(List<Grant> grants) {
+        return grants.stream().map(grant -> new GrantInput(grant.subjectType(), grant.subjectId(),
+                grant.includeDescendants(), Action.fromMask(grant.actions()), grant.expiresAt())).toList();
+    }
+
+    private void assertDelegable(List<Grant> grants, long allowed) {
+        if (grants.stream().anyMatch(grant -> (grant.actions() & ~allowed) != 0)) {
+            throw invalidParamException("不能授予超出自身的权限");
+        }
+    }
+
+    private Tree treeFor(Principal actor, long spaceId) {
+        SpaceView space = spaces.get(actor, spaceId);
+        var items = nodes.list(spaceId).stream().collect(Collectors.toMap(Node::id, node -> node));
+        var entries = nodes.listGrants(spaceId).stream().collect(Collectors.groupingBy(KbNodeStore.NodeGrant::nodeId,
+                Collectors.mapping(KbNodeStore.NodeGrant::grant, Collectors.toList())));
+        return new Tree(space, items, entries, nodes.defaults(spaceId), Instant.now(), actor,
+                new HashSet<>(nodes.sharedDrafts(spaceId, actor.userId())));
+    }
+
+    private Tree lockedTree(Principal actor, long id) {
+        Node initial = located(id);
+        lockSpace(initial.spaceId());
+        return treeFor(actor, initial.spaceId());
+    }
+
+    private void lockSpace(long id) {
+        KbStore.Space space = store.space(id, true);
+        if (space == null) {
+            throw exception(NOT_FOUND);
+        }
+        if (store.organizations().stream().noneMatch(org -> org.id() == space.orgId())) {
+            throw exception(FORBIDDEN);
+        }
+    }
+
+    private Node located(long id) {
+        Node node = nodes.find(id);
+        if (node == null || node.recycledAt() != null) {
+            throw exception(NOT_FOUND);
+        }
+        return node;
+    }
+
+    private Node requireVersion(Tree tree, long id, long revision, Action action) {
+        requireAction(tree, id, action);
+        Node node = tree.items().get(id);
+        if (node.revision() != revision) {
+            throw exception(CONFLICT);
+        }
+        return node;
+    }
+
+    private long requireAction(Tree tree, long id, Action action) {
+        long allowed = tree.actions(id);
+        if (!has(allowed, Action.VIEW)) {
+            throw exception(NOT_FOUND);
+        }
+        if (!has(allowed, action)) {
+            throw exception(FORBIDDEN);
+        }
+        return allowed;
+    }
+
+    private void requirePlacement(Tree tree, Long id, Action action) {
+        if (id != null) {
+            requireAction(tree, id, action);
+        } else if (!has(tree.rootActions(), Action.VIEW) || !has(tree.rootActions(), action)) {
+            throw exception(FORBIDDEN);
+        }
+    }
+
+    private Set<Long> descendants(Tree tree, long rootId) {
+        Map<Long, List<Node>> children = tree.items().values().stream().filter(node -> node.parentId() != null)
+                .collect(Collectors.groupingBy(Node::parentId));
+        Set<Long> descendants = new HashSet<>();
+        var pending = new ArrayDeque<Node>(children.getOrDefault(rootId, List.of()));
+        while (!pending.isEmpty()) {
+            Node node = pending.removeFirst();
+            if (descendants.add(node.id())) {
+                pending.addAll(children.getOrDefault(node.id(), List.of()));
+            }
+        }
+        return descendants;
+    }
+
+    private NodeView view(Node node, long actions) {
+        return node == null || !has(actions, Action.VIEW) ? null : new NodeView(node.id(), node.spaceId(), node.parentId(),
+                node.type(), node.title(), node.aclMode(), node.revision(), Action.fromMask(actions));
+    }
+
+    private static boolean has(long actions, Action action) {
+        return (actions & action.bit()) != 0;
+    }
+
+    private Long auditOrg(Principal actor) {
+        return actor.organizations().size() == 1 ? actor.organizations().iterator().next() : null;
+    }
+
+    private void audit(Principal actor, long spaceId, long nodeId, String action) {
+        store.auditNode(actor.userId(), auditOrg(actor), spaceId, nodeId, action);
+    }
+}

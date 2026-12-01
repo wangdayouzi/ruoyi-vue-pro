@@ -291,7 +291,13 @@ yudao:
 
 --- #################### 芋道相关配置 ####################
 
+kb:
+  search:
+    index: ${KB_SEARCH_INDEX:kb-document-v1}
+
 yudao:
+  kb:
+    search-cron: "${KB_SEARCH_CRON:*/15 * * * * *}"
   opensearch:
     url: ${pms.knowledge.search.url:}
     username: ${pms.knowledge.search.username:}
@@ -332,11 +338,11 @@ yudao:
       topic: ${spring.application.name}-websocket # 消息发送的 Kafka Topic
       consumer-group: ${spring.application.name}-websocket-consumer # 消息发送的 Kafka Consumer Group
   swagger:
-    title: 芋道快速开发平台
+    title: 熙宁管理系统
     description: 提供管理后台、用户 App 的所有功能
     version: ${yudao.info.version}
     url: ${yudao.web.admin-ui.url}
-    email: xingyu4j@vip.qq.com
+    email: dayou.wang@accurantbio.com
     license: MIT
     license-url: https://gitee.com/zhijiantianya/ruoyi-vue-pro/blob/master/LICENSE
   codegen:

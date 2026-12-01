@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.reagent.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.*;
 import cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentLabelPrintJobDO;
 import cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentLabelPrinterDO;
@@ -72,8 +73,11 @@ public class ReagentLabelPrintJobController {
 
     /**
      * 代理请求使用机器凭证自行鉴权；该接口 PermitAll 仅绕过用户登录，绝不代表匿名可执行。
+     * 代理运行在现场 Windows 上，不带 tenant-id 请求头；打印机、模板、任务表都在 yudao.tenant.ignore-tables 中，
+     * 因此这里必须 @TenantIgnore，否则会被 TenantSecurityWebFilter 以「请求的租户标识未传递」拦成 400，心跳写不进库。
      */
     @PermitAll
+    @TenantIgnore
     @PostMapping("/agent/heartbeat")
     @Operation(summary = "标签代理心跳")
     @ApiAccessLog(enable = false) // 高频探活，不写入 API 访问日志
@@ -84,6 +88,7 @@ public class ReagentLabelPrintJobController {
     }
 
     @PermitAll
+    @TenantIgnore
     @PostMapping("/agent/recover")
     @Operation(summary = "标签代理启动后的未完成任务恢复")
     public CommonResult<Boolean> recover(@RequestParam String agentCode,
@@ -93,6 +98,7 @@ public class ReagentLabelPrintJobController {
     }
 
     @PermitAll
+    @TenantIgnore
     @PostMapping("/agent/claim")
     @Operation(summary = "标签代理领取下一条打印任务")
     @ApiAccessLog(enable = false) // 高频轮询领取任务，不写入 API 访问日志
@@ -102,6 +108,7 @@ public class ReagentLabelPrintJobController {
     }
 
     @PermitAll
+    @TenantIgnore
     @PostMapping("/agent/result")
     @Operation(summary = "标签代理回传打印结果")
     public CommonResult<Boolean> result(@RequestParam String agentCode,

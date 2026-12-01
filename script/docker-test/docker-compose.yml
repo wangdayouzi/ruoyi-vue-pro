@@ -86,6 +86,7 @@ services:
       REDIS_HOST: ${REDIS_HOST:-yudao-test-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      KB_SEARCH_INDEX: ${KB_SEARCH_INDEX:-kb-test-document-v1}
       YUDAO_OPENSEARCH_URL: https://opensearch:9200
       YUDAO_OPENSEARCH_USERNAME: pms_search
       YUDAO_OPENSEARCH_PASSWORD: ${YUDAO_OPENSEARCH_PASSWORD:?请在测试 .env 设置测试 OpenSearch 密码}

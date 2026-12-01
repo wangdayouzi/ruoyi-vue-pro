@@ -43,9 +43,15 @@ public class ApiAccessLogInterceptor implements HandlerInterceptor {
 
         // 打印 request 日志
         if (!SpringUtils.isProd()) {
-            Map<String, String> queryString = ServletUtils.getParamMap(request);
-            String requestBody = ServletUtils.getBody(request);
-            if (CollUtil.isEmpty(queryString) && StrUtil.isEmpty(requestBody)) {
+            var policy = handlerMethod == null ? null : handlerMethod.getMethodAnnotation(
+                    cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog.class);
+            Map<String, String> queryString = policy == null || policy.enable() && policy.requestEnable()
+                    ? ServletUtils.getParamMap(request) : java.util.Map.of();
+            String requestBody = policy == null || policy.enable() && policy.requestEnable()
+                    ? ServletUtils.getBody(request) : null;
+            if (policy != null && (!policy.enable() || !policy.requestEnable())) {
+                log.info("[preHandle][开始请求 URL({})]", request.getRequestURI());
+            } else if (CollUtil.isEmpty(queryString) && StrUtil.isEmpty(requestBody)) {
                 log.info("[preHandle][开始请求 URL({}) 无参数]", request.getRequestURI());
             } else {
                 log.info("[preHandle][开始请求 URL({}) 参数({})]", request.getRequestURI(),

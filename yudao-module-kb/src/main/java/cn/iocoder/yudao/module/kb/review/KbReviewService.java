@@ -1,0 +1,230 @@
+package cn.iocoder.yudao.module.kb.review;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
+import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
+import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
+import cn.iocoder.yudao.module.kb.content.KbDocumentStore;
+import cn.iocoder.yudao.module.kb.framework.KbStore;
+import cn.iocoder.yudao.module.kb.node.KbNodeService;
+import cn.iocoder.yudao.module.kb.node.KbNodeStore;
+import cn.iocoder.yudao.module.kb.node.KbNodeStore.Node;
+import cn.iocoder.yudao.module.kb.node.KbNodeStore.NodeType;
+import cn.iocoder.yudao.module.kb.space.KbSpaceService;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
+import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.NOT_FOUND;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+
+@Service
+@RequiredArgsConstructor
+public class KbReviewService {
+
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
+    private final JdbcTemplate jdbc;
+    private final KbNodeService nodes;
+    private final KbNodeStore nodeStore;
+    private final KbDocumentStore documents;
+    private final KbSpaceService spaces;
+    private final KbStore store;
+    private final KbIdentityService identity;
+
+    public enum Result { VALID, PENDING, REPLACED, ABOLISHED }
+
+    public record Rule(long id, Long folderId, int intervalMonths, int remindDays, boolean enabled, long revision) {
+    }
+
+    public record RuleInput(@Positive Long folderId, @Min(1) @Max(120) int intervalMonths,
+                            @Min(0) @Max(365) int remindDays, boolean enabled) {
+    }
+
+    public record Submit(@NotNull Result result, @Size(max = 2000) String remark) {
+    }
+
+    public record Review(long id, Result result, String remark, long reviewedBy, LocalDate reviewedOn) {
+    }
+
+    public record Summary(long nodeId, String title, String number, Result status, LocalDate dueDate,
+                          boolean overdue, boolean reminding, Long ruleId, Long ruleRevision) {
+    }
+
+    public List<Rule> listRules(Principal actor, long spaceId) {
+        checkAdmin(actor, spaceId);
+        return rules(spaceId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void saveRule(Principal actor, long spaceId, RuleInput input) {
+        if (store.space(spaceId, true) == null) throw exception(NOT_FOUND);
+        checkAdmin(actor, spaceId);
+        if (input.folderId() != null) {
+            Node folder = nodes.require(actor, input.folderId(), Action.VIEW);
+            if (folder.spaceId() != spaceId || folder.parentId() != null || folder.type() != NodeType.FOLDER) {
+                throw invalidParamException("仅能在本库一级目录设置覆盖规则");
+            }
+        }
+        jdbc.update("""
+                INSERT INTO kb_review_rule(space_id,folder_id,interval_months,remind_days,enabled) VALUES (?,?,?,?,?)
+                ON CONFLICT (space_id,(COALESCE(folder_id,0))) DO UPDATE
+                SET interval_months=EXCLUDED.interval_months,remind_days=EXCLUDED.remind_days,
+                    enabled=EXCLUDED.enabled,revision=kb_review_rule.revision+1
+                """, spaceId, input.folderId(), input.intervalMonths(), input.remindDays(), input.enabled());
+        store.audit(actor.userId(), auditOrg(actor), spaceId, "REVIEW_RULE_UPDATED");
+    }
+
+    public Summary summary(Principal actor, long nodeId) {
+        return summarize(publishedNode(actor, nodeId, Action.VIEW), LocalDate.now(BUSINESS_ZONE));
+    }
+
+    public List<Review> history(Principal actor, long nodeId) {
+        publishedNode(actor, nodeId, Action.VIEW);
+        return records(nodeId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void submit(Principal actor, long nodeId, Submit input) {
+        Node node = nodes.requireLocked(actor, nodeId, Action.EDIT);
+        if (node.draft() || node.type() != NodeType.DOCUMENT) throw exception(NOT_FOUND);
+        jdbc.update("""
+                INSERT INTO kb_review_record(node_id,result,remark,reviewed_by,reviewed_on) VALUES (?,?,?,?,?)
+                """, nodeId, input.result().name(), input.remark() == null ? "" : input.remark().trim(),
+                actor.userId(), LocalDate.now(BUSINESS_ZONE));
+        documents.index(nodeId);
+        store.auditNode(actor.userId(), auditOrg(actor), node.spaceId(), nodeId, "DOCUMENT_REVIEW_SUBMITTED");
+    }
+
+    public List<Summary> workbench(Principal actor, Long spaceId, boolean onlyDue) {
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        List<Long> scope = spaceId == null ? List.copyOf(spaces.readableSpaceIds(actor)) : List.of(spaceId);
+        List<Summary> rows = new ArrayList<>();
+        for (long current : scope) {
+            for (var view : nodes.tree(actor, current).nodes()) {
+                if (view.type() != NodeType.DOCUMENT) continue;
+                Node node = nodeStore.find(view.id());
+                if (node == null || node.draft() || node.recycledAt() != null) continue;
+                Summary summary = summarize(node, today);
+                if (summary != null && (!onlyDue || summary.overdue() || summary.reminding())) rows.add(summary);
+            }
+        }
+        return rows.stream().sorted(Comparator.comparing(Summary::dueDate,
+                Comparator.nullsLast(Comparator.naturalOrder())).thenComparingLong(Summary::nodeId)).toList();
+    }
+
+    @Scheduled(cron = "${yudao.kb.review-cron:-}", zone = "Asia/Shanghai")
+    public void generateReminders() {
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        List<Long> published = jdbc.queryForList("""
+                SELECT n.id FROM kb_node n JOIN kb_document d ON d.node_id=n.id
+                WHERE n.recycled_at IS NULL AND NOT n.draft AND d.published_at IS NOT NULL
+                """, Long.class);
+        for (long nodeId : published) {
+            Node node = nodeStore.find(nodeId);
+            if (node == null) continue;
+            try {
+                var actor = identity.resolve(node.createdBy());
+                publishedNode(actor, nodeId, Action.VIEW);
+                Summary summary = summarize(node, today);
+                if (summary != null && summary.reminding()) {
+                    jdbc.update("""
+                            INSERT INTO kb_review_reminder(node_id,rule_id,rule_revision,due_date,recipient_id)
+                            VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING
+                            """, nodeId, summary.ruleId(), summary.ruleRevision(), summary.dueDate(), actor.userId());
+                }
+            } catch (ServiceException noAccess) {
+                // Removed or disabled recipients must not receive a reminder.
+            }
+        }
+    }
+
+    public List<Summary> reminders(Principal actor, long spaceId) {
+        spaces.get(actor, spaceId);
+        record Reminder(long nodeId, long ruleId, long ruleRevision, LocalDate dueDate) {
+        }
+        var pending = jdbc.query("""
+                SELECT r.node_id,r.rule_id,r.rule_revision,r.due_date
+                FROM kb_review_reminder r JOIN kb_node n ON n.id=r.node_id
+                WHERE r.recipient_id=? AND n.space_id=? AND n.recycled_at IS NULL AND NOT n.draft
+                ORDER BY r.due_date,r.node_id
+                """, (row, index) -> new Reminder(row.getLong(1), row.getLong(2), row.getLong(3),
+                row.getObject(4, LocalDate.class)), actor.userId(), spaceId);
+        if (pending.isEmpty()) return List.of();
+        var ownReminders = new java.util.HashSet<>(pending);
+        return workbench(actor, spaceId, true).stream().filter(Summary::reminding)
+                .filter(item -> ownReminders.contains(new Reminder(item.nodeId(), item.ruleId(),
+                        item.ruleRevision(), item.dueDate()))).toList();
+    }
+
+    private Summary summarize(Node node, LocalDate today) {
+        KbDocumentStore.Document document = documents.document(node.id());
+        if (document == null || document.publishedAt() == null) return null;
+        List<Review> records = records(node.id());
+        Result result = records.isEmpty() ? null : records.get(0).result();
+        long root = rootFolder(node);
+        List<Rule> rules = rules(node.spaceId());
+        Rule rule = rules.stream().filter(item -> item.folderId() != null && item.folderId() == root)
+                .findFirst().orElseGet(() -> rules.stream().filter(item -> item.folderId() == null).findFirst().orElse(null));
+        LocalDate due = null;
+        if (rule != null && rule.enabled() && result != Result.REPLACED && result != Result.ABOLISHED) {
+            LocalDate base = records.stream().filter(review -> review.result() == Result.VALID).map(Review::reviewedOn)
+                    .findFirst().orElse(document.publishedAt().atZone(BUSINESS_ZONE).toLocalDate());
+            due = base.plusMonths(rule.intervalMonths());
+        }
+        return new Summary(node.id(), node.title(), document.number(), result, due, due != null && due.isBefore(today),
+                due != null && !today.isBefore(due.minusDays(rule.remindDays())),
+                rule == null ? null : rule.id(), rule == null ? null : rule.revision());
+    }
+
+    private Node publishedNode(Principal actor, long id, Action action) {
+        Node node = nodes.require(actor, id, action);
+        if (node.draft() || node.type() != NodeType.DOCUMENT) throw exception(NOT_FOUND);
+        return node;
+    }
+
+    private List<Rule> rules(long spaceId) {
+        return jdbc.query("SELECT * FROM kb_review_rule WHERE space_id=? ORDER BY folder_id NULLS FIRST",
+                (row, index) -> new Rule(row.getLong("id"), row.getObject("folder_id", Long.class),
+                        row.getInt("interval_months"), row.getInt("remind_days"), row.getBoolean("enabled"),
+                        row.getLong("revision")), spaceId);
+    }
+
+    private List<Review> records(long nodeId) {
+        return jdbc.query("SELECT * FROM kb_review_record WHERE node_id=? ORDER BY id DESC",
+                (row, index) -> new Review(row.getLong("id"), Result.valueOf(row.getString("result")),
+                        row.getString("remark"), row.getLong("reviewed_by"), row.getObject("reviewed_on", LocalDate.class)),
+                nodeId);
+    }
+
+    private long rootFolder(Node node) {
+        while (node.parentId() != null) {
+            Node parent = nodeStore.find(node.parentId());
+            if (parent == null || parent.spaceId() != node.spaceId()) throw exception(NOT_FOUND);
+            node = parent;
+        }
+        return node.type() == NodeType.FOLDER ? node.id() : -1;
+    }
+
+    private void checkAdmin(Principal actor, long spaceId) {
+        if (!spaces.get(actor, spaceId).canManage()) throw exception(FORBIDDEN);
+    }
+
+    private Long auditOrg(Principal actor) {
+        return actor.organizations().size() == 1 ? actor.organizations().iterator().next() : null;
+    }
+}

@@ -4,7 +4,7 @@ if [[ "${1:-}" == shared-pms-role ]]; then
   curl --fail-with-body --silent --show-error --max-time 30 \
     --cacert /ca.pem --cert /admin.pem --key /admin-key.pem \
     -H 'Content-Type: application/json' -X PUT \
-    --data-binary '{"cluster_permissions":["cluster_composite_ops"],"index_permissions":[{"index_patterns":["pms-kb-v1-*","pms-test-kb-v1-*"],"allowed_actions":["indices_all"]}]}' \
+    --data-binary '{"cluster_permissions":["cluster_composite_ops"],"index_permissions":[{"index_patterns":["pms-kb-v1-*","pms-test-kb-v1-*","kb-document-*","kb-test-document-*"],"allowed_actions":["indices_all"]}]}' \
     https://opensearch:9200/_plugins/_security/api/roles/pms_kb_index
   printf '\n'
   exit 0

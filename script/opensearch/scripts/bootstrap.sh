@@ -32,7 +32,7 @@ _meta:
 pms_kb_index:
   cluster_permissions: [cluster_composite_ops]
   index_permissions:
-    - index_patterns: ['pms-kb-v1-*', 'pms-test-kb-v1-*']
+    - index_patterns: ['pms-kb-v1-*', 'pms-test-kb-v1-*', 'kb-document-*', 'kb-test-document-*']
       allowed_actions: [indices_all]
 EOF
 cat > /security-config/roles_mapping.yml <<'EOF'

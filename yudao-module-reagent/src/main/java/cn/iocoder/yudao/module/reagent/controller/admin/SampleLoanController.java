@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.reagent.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.SampleLoanCreateReqVO;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.SampleLoanPageReqVO;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.SampleLoanOptionRespVO;
@@ -188,9 +189,14 @@ public class SampleLoanController {
         return success(BeanUtils.toBean(pageResult, SampleLoanRespVO.class));
     }
 
+    /**
+     * 宁波看板以无登录方式轮询，请求不带 tenant-id；领用台账本身是两地共享数据，
+     * 因此这里 @TenantIgnore，否则开启多租户后会被租户过滤器拦成 400，大屏一直空白。
+     */
     @GetMapping("/screen-list")
     @Operation(summary = "获取宁波大屏可领用记录")
     @PermitAll
+    @TenantIgnore
     public CommonResult<List<SampleLoanRespVO>> getBorrowingSampleLoanList(
             @RequestParam("location") @NotBlank String location) {
         return success(BeanUtils.toBean(sampleLoanService.getBorrowingSampleLoanList(location), SampleLoanRespVO.class));

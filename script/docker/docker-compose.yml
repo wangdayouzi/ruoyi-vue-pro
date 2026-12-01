@@ -71,6 +71,9 @@ services:
       YANGBEN_DB_USERNAME: ${YANGBEN_DB_USERNAME:-yangben_com}
       YANGBEN_DB_PASSWORD: ${YANGBEN_DB_PASSWORD:-Dt6cz5r2FtaMFSMN}
       REDIS_HOST: ${REDIS_HOST:-yudao-redis}
+      YUDAO_KB_PRIVATE_STORAGE: /data/yudao/kb-private
+      YUDAO_KB_RETIRE_LEGACY: ${YUDAO_KB_RETIRE_LEGACY:-false}
+      KB_SEARCH_INDEX: ${KB_SEARCH_INDEX:-kb-document-v1}
       YUDAO_OPENSEARCH_URL: ${YUDAO_OPENSEARCH_URL-https://opensearch:9200}
       YUDAO_OPENSEARCH_USERNAME: ${YUDAO_OPENSEARCH_USERNAME:-pms_search}
       YUDAO_OPENSEARCH_PASSWORD: ${YUDAO_OPENSEARCH_PASSWORD:-}
@@ -89,6 +92,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - ./kb-private:/data/yudao/kb-private
       - ./uploadfile:/data/yudao/uploadfile
       - ./logs/server:/root/logs
     command: java ${JAVA_OPTS} -jar /app.jar

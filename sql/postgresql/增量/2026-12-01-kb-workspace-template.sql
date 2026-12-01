@@ -1,0 +1,7 @@
+BEGIN;
+ALTER TABLE kb_template ADD COLUMN IF NOT EXISTS description varchar(500) NOT NULL DEFAULT '';
+ALTER TABLE kb_template ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE kb_template ADD COLUMN IF NOT EXISTS sort_order integer NOT NULL DEFAULT 0;
+ALTER TABLE kb_template ADD COLUMN IF NOT EXISTS cover varchar(20) NOT NULL DEFAULT 'BLUE'
+    CHECK (cover IN ('BLUE','GREEN','AMBER','SLATE'));
+COMMIT;

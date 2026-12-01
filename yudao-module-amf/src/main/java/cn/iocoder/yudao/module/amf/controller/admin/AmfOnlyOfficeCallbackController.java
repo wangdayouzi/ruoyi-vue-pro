@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.amf.controller.admin;
 
+import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.module.amf.service.AmfOnlyOfficeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -18,9 +19,14 @@ import java.util.Map;
 /**
  * OnlyOffice 回调接口
  *
+ * <p>OnlyOffice 文档服务直接回调 / 拉取文件，请求不带 tenant-id 请求头；类上加 @TenantIgnore，
+ * 框架会把 callback / download 两个 URL 自动加入忽略租户列表，否则开启多租户后会被
+ * TenantSecurityWebFilter 以「请求的租户标识未传递」拦成 400。
+ *
  * @author yudao
  */
 @Tag(name = "管理后台 - OnlyOffice 回调（无需权限校验）")
+@TenantIgnore
 @RestController
 @RequestMapping("/amf/onlyoffice")
 @Slf4j
