@@ -18,11 +18,13 @@ import org.jsoup.Jsoup;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.springframework.util.FileSystemUtils;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -70,15 +72,14 @@ public class KbArchiveService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public byte[] export(Principal actor, long spaceId, boolean history) throws IOException {
+    public void export(Principal actor, long spaceId, boolean history, Path target) throws IOException {
         authorize(actor, spaceId);
         var visible = nodes.tree(actor, spaceId).nodes();
         if (visible.size() > MAX_NODES) throw invalidParamException("归档超出 1000 个节点");
         var entries = new LinkedHashMap<Long, Entry>();
         var names = new LinkedHashMap<String, String>();
         long[] size = {0};
-        var target = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(target)) {
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(target))) {
             for (var node : visible) {
                 if (node.type() == NodeType.FOLDER) {
                     entries.put(node.id(), new Entry(node.id(), node.parentId(), node.title(), node.type(),
@@ -133,29 +134,36 @@ public class KbArchiveService {
             zip.write(manifest);
             zip.closeEntry();
         }
-        if (target.size() > MAX_SIZE) throw invalidParamException("归档超过 95 MB");
+        if (Files.size(target) > MAX_SIZE) throw invalidParamException("归档超过 95 MB");
         long count = entries.values().stream().filter(entry -> entry.type() == NodeType.DOCUMENT).count();
         boolean exportedHistory = entries.values().stream().anyMatch(entry -> entry.revisions().size() > 1);
         audit.audit(actor.userId(), actorOrganization(actor), spaceId,
                 "ARCHIVE_EXPORTED_" + count + "_NODES_" + entries.size() + (exportedHistory ? "_HISTORY" : "_CURRENT"));
-        return target.toByteArray();
     }
 
     @Transactional(rollbackFor = Exception.class)
     public int importArchive(Principal actor, long spaceId, Long parentId, InputStream input) throws IOException {
         authorize(actor, spaceId);
         nodes.requireDestination(actor, spaceId, parentId, Action.UPLOAD);
-        Map<String, byte[]> files;
+        Path staging = Files.createTempDirectory("kb-import-");
         try {
-            files = read(input);
+            return importEntries(actor, spaceId, parentId, read(input, staging));
         } catch (java.util.zip.ZipException malformed) {
             throw invalidParamException("知识库归档 ZIP 无效");
+        } finally {
+            FileSystemUtils.deleteRecursively(staging);
         }
-        byte[] descriptor = files.remove("manifest.json");
-        if (descriptor == null) throw invalidParamException("不支持的知识库归档格式");
+    }
+
+    private int importEntries(Principal actor, long spaceId, Long parentId, Map<String, Path> files)
+            throws IOException {
+        Path descriptor = files.remove("manifest.json");
+        if (descriptor == null) {
+            throw invalidParamException("归档缺少清单，请选择由新版知识库导出的 ZIP");
+        }
         Manifest manifest;
         try {
-            manifest = json.readValue(descriptor, Manifest.class);
+            manifest = json.readValue(descriptor.toFile(), Manifest.class);
         } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
             throw invalidParamException("知识库归档清单无效");
         }
@@ -208,7 +216,7 @@ public class KbArchiveService {
     }
 
     private long importDocument(Principal actor, long spaceId, Long parent, Entry item,
-                                Map<String, String> names, Map<String, byte[]> entries) throws IOException {
+                                Map<String, String> names, Map<String, Path> entries) throws IOException {
         Map<String, UUID> staged = new LinkedHashMap<>();
         long id = 0;
         for (int index = 0; index < item.revisions().size(); index++) {
@@ -252,11 +260,13 @@ public class KbArchiveService {
     }
 
     private UUID stage(Principal actor, long spaceId, Long parent, String ref, Map<String, String> names,
-                       Map<String, byte[]> entries, Map<String, UUID> staged) throws IOException {
+                       Map<String, Path> entries, Map<String, UUID> staged) throws IOException {
         if (!entries.containsKey(ref) || names.get(ref) == null) throw invalidParamException("归档附件缺失");
         UUID id = staged.get(ref);
         if (id != null) return id;
-        id = documents.stage(actor, spaceId, parent, names.get(ref), new ByteArrayInputStream(entries.get(ref))).id();
+        try (InputStream input = Files.newInputStream(entries.get(ref))) {
+            id = documents.stage(actor, spaceId, parent, names.get(ref), input).id();
+        }
         staged.put(ref, id);
         return id;
     }
@@ -274,25 +284,35 @@ public class KbArchiveService {
         return ref;
     }
 
-    private Map<String, byte[]> read(InputStream input) throws IOException {
-        Map<String, byte[]> result = new LinkedHashMap<>();
+    private Map<String, Path> read(InputStream input, Path staging) throws IOException {
+        Map<String, Path> result = new LinkedHashMap<>();
         long[] used = {0};
         try (var zip = new ZipInputStream(input)) {
+            boolean filesDirectorySeen = false;
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName();
-                if (result.size() >= MAX_ENTRIES || result.containsKey(name) || entry.isDirectory()
-                        || !("manifest.json".equals(name) || name.matches("files/[a-f0-9-]{36}"))) {
-                    throw invalidParamException("归档条目无效");
+                if (entry.isDirectory() && "files/".equals(name) && !filesDirectorySeen) {
+                    filesDirectorySeen = true;
+                    if (zip.read() != -1) throw invalidParamException("归档目录条目包含数据");
+                    continue;
                 }
-                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-                byte[] bytes = new byte[8192];
-                int size;
-                while ((size = zip.read(bytes)) != -1) {
-                    addSize(used, size);
-                    buffer.write(bytes, 0, size);
+                if (entry.isDirectory() || !("manifest.json".equals(name) || name.matches("files/[a-f0-9-]{36}"))) {
+                    throw invalidParamException("仅支持新版知识库导出的归档 ZIP，普通压缩包请解压后选择本地文件夹导入");
                 }
-                result.put(name, buffer.toByteArray());
+                if (result.size() >= MAX_ENTRIES || result.containsKey(name)) {
+                    throw invalidParamException("归档条目重复或数量超限");
+                }
+                Path target = staging.resolve(Integer.toString(result.size()));
+                try (OutputStream output = Files.newOutputStream(target)) {
+                    byte[] bytes = new byte[8192];
+                    int size;
+                    while ((size = zip.read(bytes)) != -1) {
+                        addSize(used, size);
+                        output.write(bytes, 0, size);
+                    }
+                }
+                result.put(name, target);
             }
         }
         return result;

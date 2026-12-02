@@ -32,8 +32,10 @@ public class KbPersonalController {
     public CommonResult<PageResult<KbPersonalService.Item>> page(
             @RequestParam Kind kind, @RequestParam(required = false) ItemType type,
             @RequestParam(defaultValue = "1") @Min(1) int pageNo,
-            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int pageSize) {
-        return success(personal.page(actor(), kind, type, pageNo, pageSize));
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int pageSize,
+            @RequestParam(required = false) Long spaceId,
+            @RequestParam(required = false) String keyword) {
+        return success(personal.page(actor(), kind, type, pageNo, pageSize, spaceId, keyword));
     }
 
     @GetMapping("/favorite")

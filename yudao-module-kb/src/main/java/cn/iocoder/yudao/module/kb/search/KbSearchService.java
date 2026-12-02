@@ -1,15 +1,15 @@
 package cn.iocoder.yudao.module.kb.search;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.kb.attribute.KbAttributeService;
-import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.content.KbDocumentStore;
+import cn.iocoder.yudao.module.kb.content.KbDocumentStore.DocumentType;
 import cn.iocoder.yudao.module.kb.content.KbPrivateFiles;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.node.KbNodeService;
 import cn.iocoder.yudao.module.kb.node.KbNodeStore;
-import cn.iocoder.yudao.module.kb.node.KbNodeStore.NodeType;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -18,7 +18,9 @@ import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.tika.Tika;
+import org.apache.tika.io.TikaInputStream;
 import org.apache.tika.metadata.Metadata;
+import org.apache.tika.metadata.TikaCoreProperties;
 import org.jsoup.Jsoup;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -28,9 +30,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -88,55 +88,87 @@ public class KbSearchService {
                              String type, long creatorUserId, java.time.OffsetDateTime updatedAt) {
     }
 
-    public PageResult<Result> search(Principal actor, Query query) {
-        Set<Long> spaceIds = spaces.readableSpaceIds(actor);
-        if (query.spaceId() != null) {
-            if (!spaceIds.contains(query.spaceId())) return new PageResult<>(List.of(), 0L);
-            spaceIds = Set.of(query.spaceId());
-        }
-        if (spaceIds.isEmpty()) return new PageResult<>(List.of(), 0L);
-        List<KbSearchIndex.Match> indexMatches = searchIndex.search(query.keyword(), spaceIds);
-        List<Candidate> candidates;
-        try {
-            candidates = candidates(spaceIds, query, true, indexMatches);
-        } catch (org.springframework.dao.DataAccessException unavailable) {
-            log.warn("知识库搜索投影不可用，使用标题与编号查询");
-            candidates = candidates(spaceIds, query, false, List.of());
-        }
-        Map<Long, Set<Long>> visible = new HashMap<>();
-        List<Result> page = new ArrayList<>();
-        long total = 0;
-        int offset = (query.pageNo() - 1) * query.pageSize();
-        for (Candidate candidate : candidates) {
-            Set<Long> ids = visible.computeIfAbsent(candidate.spaceId(), space -> nodes.tree(actor, space).nodes().stream()
-                    .filter(node -> node.type() == NodeType.DOCUMENT && node.actions().contains(Action.VIEW))
-                    .map(KbNodeService.NodeView::id).collect(java.util.stream.Collectors.toSet()));
-            if (!ids.contains(candidate.id())) continue;
-            if (total >= offset && page.size() < query.pageSize()) {
-                var version = documents.version(candidate.id(), candidate.versionNo());
-                String body = version == null || version.body() == null ? "" : Jsoup.parse(version.body()).text();
-                page.add(new Result(candidate.id(), candidate.spaceId(), candidate.title(), candidate.number(),
-                        excerpt(body, query.keyword()), attributes.labels(candidate.id()), candidate.reviewStatus(),
-                        candidate.type(), candidate.creatorUserId(), candidate.updatedAt(), attributes.values(candidate.id())));
-            }
-            total++;
-        }
-        return new PageResult<>(page, total);
+    private record CandidatePage(List<Candidate> rows, long total) {
     }
 
-    private List<Candidate> candidates(Set<Long> spaces, Query query, boolean indexed, List<KbSearchIndex.Match> indexMatches) {
+    public PageResult<Result> search(Principal actor, Query query) {
+        Map<Long, List<Long>> visibleIds = readableNodes(actor, query.spaceId());
+        if (visibleIds.isEmpty()) return new PageResult<>(List.of(), 0L);
+        String visible = JsonUtils.toJsonString(visibleIds);
+        Set<Long> visibleSpaces = visibleIds.keySet();
+        List<KbSearchIndex.Match> indexMatches = searchIndex.search(query.keyword(), visibleSpaces);
+        CandidatePage candidates;
+        try {
+            candidates = candidates(visibleSpaces, visible, query, true, indexMatches);
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            log.warn("知识库搜索投影不可用，使用标题、编号和文件名查询");
+            candidates = candidates(visibleSpaces, visible, query, false, List.of());
+        }
+        List<Result> page = new ArrayList<>();
+        for (Candidate candidate : candidates.rows()) {
+            var version = documents.version(candidate.id(), candidate.versionNo());
+            String body = version == null || version.body() == null ? "" : Jsoup.parse(version.body()).text();
+            page.add(new Result(candidate.id(), candidate.spaceId(), candidate.title(), candidate.number(),
+                    excerpt(body, query.keyword()), attributes.labels(candidate.id()), candidate.reviewStatus(),
+                    candidate.type(), candidate.creatorUserId(), candidate.updatedAt(), attributes.values(candidate.id())));
+        }
+        return new PageResult<>(page, candidates.total());
+    }
+
+    public List<String> searchLabels(Principal actor, Long selectedSpace) {
+        Map<Long, List<Long>> visible = readableNodes(actor, selectedSpace);
+        if (visible.isEmpty()) return List.of();
+        return jdbc.queryForList("""
+                SELECT DISTINCT l.name
+                FROM jsonb_each(CAST(? AS jsonb)) permitted(space_id, node_ids)
+                CROSS JOIN LATERAL jsonb_array_elements_text(permitted.node_ids) AS ids(id)
+                JOIN kb_node n ON n.id=CAST(ids.id AS bigint) AND n.space_id=CAST(permitted.space_id AS bigint)
+                JOIN kb_document d ON d.node_id=n.id AND d.published_at IS NOT NULL
+                JOIN kb_document_label dl ON dl.node_id=n.id
+                JOIN kb_label l ON l.id=dl.label_id AND l.space_id=n.space_id
+                WHERE n.recycled_at IS NULL AND NOT n.draft
+                ORDER BY l.name
+                """, String.class, JsonUtils.toJsonString(visible));
+    }
+
+    private Map<Long, List<Long>> readableNodes(Principal actor, Long selectedSpace) {
+        Set<Long> spaceIds = spaces.readableSpaceIds(actor);
+        if (selectedSpace != null) {
+            if (!spaceIds.contains(selectedSpace)) return Map.of();
+            spaceIds = Set.of(selectedSpace);
+        }
+        if (spaceIds.isEmpty()) return Map.of();
+        Map<Long, List<Long>> visibleIds = new LinkedHashMap<>();
+        for (long spaceId : spaceIds) {
+            List<Long> ids = nodes.visibleDocumentIds(actor, spaceId);
+            if (!ids.isEmpty()) {
+                visibleIds.put(spaceId, ids);
+            }
+        }
+        return visibleIds;
+    }
+
+    private CandidatePage candidates(Set<Long> spaces, String visible, Query query, boolean indexed,
+                                     List<KbSearchIndex.Match> indexMatches) {
         String where = """
-                SELECT n.id,n.space_id,n.title,d.number,d.version_no,r.result,d.document_type,n.created_by,v.edited_at
                 FROM kb_node n JOIN kb_document d ON d.node_id=n.id
                 JOIN kb_document_version v ON v.node_id=d.node_id AND v.version_no=d.version_no
+                LEFT JOIN kb_attachment f ON f.id=v.attachment_id AND f.space_id=n.space_id
+                    AND f.bound_node_id=n.id AND d.document_type='FILE'
                 LEFT JOIN LATERAL (
                     SELECT result FROM kb_review_record WHERE node_id=n.id ORDER BY id DESC LIMIT 1
                 ) r ON true
                 WHERE n.space_id IN (:spaces) AND n.recycled_at IS NULL AND NOT n.draft
                   AND d.published_at IS NOT NULL
+                  AND (n.space_id,n.id) IN (
+                      SELECT CAST(visible.space_id AS bigint),CAST(ids.id AS bigint)
+                      FROM jsonb_each(CAST(:visible AS jsonb)) visible(space_id, document_ids)
+                      CROSS JOIN LATERAL jsonb_array_elements_text(visible.document_ids) ids(id)
+                  )
                 """;
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("spaces", spaces);
+        params.put("visible", visible);
         if (query.documentCode() != null && !query.documentCode().isBlank()) {
             where += " AND strpos(lower(COALESCE(d.number,'')),lower(:code))>0";
             params.put("code", query.documentCode().strip());
@@ -154,7 +186,8 @@ public class KbSearchService {
             params.put("updatedTo", query.updatedTo());
         }
         if (query.keyword() != null && !query.keyword().isBlank()) {
-            where += " AND (lower(n.title) LIKE :keyword ESCAPE '!' OR lower(COALESCE(d.number,'')) LIKE :keyword ESCAPE '!'";
+            where += " AND (lower(n.title) LIKE :keyword ESCAPE '!' OR lower(COALESCE(d.number,'')) LIKE :keyword ESCAPE '!'"
+                    + " OR lower(COALESCE(f.filename,'')) LIKE :keyword ESCAPE '!'";
             if (!indexMatches.isEmpty()) {
                 where += """
                         OR EXISTS(SELECT 1
@@ -165,7 +198,7 @@ public class KbSearchService {
                                 AND e.node_id=hits.id AND e.event_id=hits."eventId"
                             WHERE hits.id=n.id AND hits.version=d.version_no AND e.space_id=n.space_id)
                         """;
-                params.put("indexMatches", cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(indexMatches));
+                params.put("indexMatches", JsonUtils.toJsonString(indexMatches));
             }
             if (indexed) {
                 where += """
@@ -215,16 +248,33 @@ public class KbSearchService {
             where += " AND COALESCE(r.result,'UNREVIEWED')=:status";
             params.put("status", query.reviewStatus());
         }
-        return namedJdbc.query(where + " ORDER BY d.published_at DESC,n.id DESC", params,
-                (row, index) -> new Candidate(row.getLong(1), row.getLong(2), row.getString(3),
-                        row.getString(4), row.getLong(5), row.getString(6), row.getString(7),
-                        row.getLong(8), row.getObject(9, java.time.OffsetDateTime.class)));
+        params.put("limit", query.pageSize());
+        params.put("offset", (query.pageNo() - 1L) * query.pageSize());
+        String pageSql = "SELECT n.id,n.space_id,n.title,d.number,d.version_no,r.result,d.document_type,"
+                + "n.created_by,v.edited_at,count(*) OVER() AS match_count " + where
+                + " ORDER BY d.published_at DESC,n.id DESC LIMIT :limit OFFSET :offset";
+        CandidatePage page = namedJdbc.query(pageSql, params, rows -> {
+            List<Candidate> matches = new ArrayList<>();
+            long total = 0;
+            while (rows.next()) {
+                total = rows.getLong("match_count");
+                matches.add(new Candidate(rows.getLong(1), rows.getLong(2), rows.getString(3),
+                        rows.getString(4), rows.getLong(5), rows.getString(6), rows.getString(7),
+                        rows.getLong(8), rows.getObject(9, java.time.OffsetDateTime.class)));
+            }
+            return new CandidatePage(matches, total);
+        });
+        if (page.rows().isEmpty() && query.pageNo() > 1) {
+            Long total = namedJdbc.queryForObject("SELECT count(*) " + where, params, Long.class);
+            return new CandidatePage(List.of(), total == null ? 0 : total);
+        }
+        return page;
     }
 
     private Map<String, String> attributeFilters(Query query) {
         Map<String, String> filters = new LinkedHashMap<>();
         if (query.attributeFilters() != null && !query.attributeFilters().isBlank()) {
-            var parsed = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObjectQuietly(query.attributeFilters(),
+            var parsed = JsonUtils.parseObjectQuietly(query.attributeFilters(),
                     new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {});
             if (parsed == null) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("属性筛选格式无效");
@@ -254,10 +304,10 @@ public class KbSearchService {
 
     private static String multiSelectQuery(String value) {
         var values = value.startsWith("[")
-                ? cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObjectQuietly(value,
+                ? JsonUtils.parseObjectQuietly(value,
                         new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {})
                 : null;
-        return cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(
+        return JsonUtils.toJsonString(
                 values == null || values.isEmpty() ? List.of(value) : values);
     }
 
@@ -351,7 +401,8 @@ public class KbSearchService {
             return null;
         }
         var version = documents.version(id, document.versionNo());
-        String body = version.body() == null ? extracted(version.attachmentId()) : Jsoup.parse(version.body()).text();
+        String body = document.type() == DocumentType.FILE ? extracted(version.attachmentId())
+                : version.body() == null ? "" : Jsoup.parse(version.body()).text();
         String text = String.join("\n", node.title(), document.number() == null ? "" : document.number(), body,
                 String.join(" ", attributes.labels(id)), String.join(" ", attributes.values(id).values()));
         String normalizedText = text.toLowerCase(Locale.ROOT);
@@ -368,8 +419,10 @@ public class KbSearchService {
     private String extracted(java.util.UUID id) {
         var file = id == null ? null : documents.attachment(id, false);
         if (file == null || file.sizeBytes() > MAX_INDEXED_FILE_SIZE) return "";
-        try (var input = Files.newInputStream(files.path(id))) {
-            return tika.parseToString(input, new Metadata(), MAX_FILE_TEXT);
+        try (var input = TikaInputStream.get(files.path(id))) {
+            Metadata metadata = new Metadata();
+            metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, file.filename());
+            return tika.parseToString(input, metadata, MAX_FILE_TEXT);
         } catch (Exception failure) {
             log.debug("知识库附件未提取正文，错误类型={}", failure.getClass().getSimpleName());
             return "";

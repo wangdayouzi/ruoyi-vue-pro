@@ -22,6 +22,8 @@ public final class SecureDiskFormModels {
         private String status = "ALL";
     }
 
+    public record SiteInfo(String site, String siteName, String numberPrefix, boolean templateReady) {}
+
     public record Settings(List<Map<String, Object>> rules, List<Map<String, Object>> numbering) {}
 
     public record IssueExport(List<List<String>> columns, List<List<Object>> rows) {}
@@ -32,13 +34,9 @@ public final class SecureDiskFormModels {
                        @NotBlank @Size(max = 128) String instrument, @NotBlank @Size(max = 512) String path,
                        @NotEmpty @Size(max = 11) List<@NotBlank String> permissions, boolean enabled) {}
 
-    public record Account(@Positive long userId,
-                          @NotBlank @Pattern(regexp = "[a-zA-Z0-9._@-]{1,100}") String nasAccount,
-                          @Size(max = 100) String domainAccount) {}
-
     public record VoidInput(@Positive long id, @NotBlank @Size(max = 200) String reason) {}
 
-    public record ConfirmationPreview(int year, int version, int nextSequence) {}
+    public record ConfirmationPreview(int year, int version, int nextSequence, String numberPrefix) {}
 
     public record ConfirmationRequest(@Positive long id, @Min(2000) @Max(9999) int year,
                                       @Min(1) @Max(999999999) int expectedSequence,

@@ -79,7 +79,7 @@ public class KbDocumentService {
 
     public record DocumentView(KbNodeService.NodeView node, DocumentType type, long versionNo, String number,
                                Instant publishedAt, String body, AttachmentView attachment,
-                               boolean canManageDraftCollaborators) {
+                               boolean canManageDraftCollaborators, long creatorId, String creatorName, Instant createdAt) {
     }
 
     public record VersionView(long versionNo, String title, String body, AttachmentView attachment,
@@ -201,11 +201,13 @@ public class KbDocumentService {
         var node = nodes.get(actor, id);
         Document document = requireDocument(id, null);
         Version version = requireVersion(id, document.versionNo());
-        var storedNode = document.publishedAt() == null ? nodeStore.find(id) : null;
-        boolean canManageDraft = storedNode != null && storedNode.draft() && storedNode.createdBy() == actor.userId()
+        var storedNode = nodeStore.find(id);
+        if (storedNode == null) throw exception(NOT_FOUND);
+        boolean canManageDraft = document.publishedAt() == null && storedNode.draft() && storedNode.createdBy() == actor.userId()
                 && node.actions().contains(Action.GRANT);
         return new DocumentView(node, document.type(), document.versionNo(), document.number(), document.publishedAt(),
-                version.body(), viewAttachment(version.attachmentId()), canManageDraft);
+                version.body(), viewAttachment(version.attachmentId()), canManageDraft, storedNode.createdBy(),
+                identity.displayName(storedNode.createdBy()), storedNode.createdAt());
     }
 
     public List<KbDocumentStore.VersionHeader> versions(Principal actor, long id) {

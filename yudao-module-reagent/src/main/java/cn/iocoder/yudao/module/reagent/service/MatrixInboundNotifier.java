@@ -54,7 +54,6 @@ public class MatrixInboundNotifier {
     }
 
     private void sendReservation(MatrixInboundDO row, String event, String action) {
-        if ("SHANGHAI".equals(row.getSite()) && !Boolean.TRUE.equals(row.getUrgent())) return;
         String template = templateCode(row.getSite());
         enqueue(row, template, audience(template), "matrix-inbound:" + row.getId(),
                 "matrix-inbound:" + row.getId() + event, action, now(), null, null);

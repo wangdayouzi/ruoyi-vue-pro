@@ -13,7 +13,6 @@ import cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentBaseFlatDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
-import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -71,16 +70,7 @@ public interface ReagentBaseFlatMapper extends BaseMapperX<ReagentBaseFlatDO> {
         return CollUtil.isEmpty(list) ? null : list.get(0);
     }
 
-    /** 最新同步时间（增量水位；表空返回 null） */
-    default LocalDateTime selectMaxSyncTime() {
-        List<ReagentBaseFlatDO> list = selectList(new LambdaQueryWrapperX<ReagentBaseFlatDO>()
-                .select(ReagentBaseFlatDO::getSyncTime)
-                .orderByDesc(ReagentBaseFlatDO::getSyncTime)
-                .last("LIMIT 1"));
-        return CollUtil.isNotEmpty(list) ? list.get(0).getSyncTime() : null;
-    }
-
-    /** 停用非本次同步批次的正常行（全量同步：源缺失/作废 → 标停用） */
-    int disableMissingBatch(@Param("batch") Long batch);
+    /** 全量同步时，停用快照中存在但未命中本次分类条件的记录。 */
+    int disableExcludedSnapshotLines(@Param("batch") Long batch);
 
 }

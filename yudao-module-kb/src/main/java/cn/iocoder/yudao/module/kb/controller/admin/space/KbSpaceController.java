@@ -109,6 +109,17 @@ public class KbSpaceController {
         return success(spaces.administrators(actor(), id));
     }
 
+    public record AdministratorOption(long id, String name) {
+    }
+
+    @GetMapping("/administrator-options")
+    @PreAuthorize("@ss.hasPermission('kb:space:admin')")
+    public CommonResult<List<AdministratorOption>> administratorOptions(@RequestParam long id) {
+        var admins = spaces.administrators(actor(), id);
+        var names = identity.displayNames(admins);
+        return success(admins.stream().map(userId -> new AdministratorOption(userId, names.get(userId))).toList());
+    }
+
     @PutMapping("/administrators")
     @PreAuthorize("@ss.hasPermission('kb:space:admin')")
     public CommonResult<Boolean> replaceAdministrators(@RequestParam long id,

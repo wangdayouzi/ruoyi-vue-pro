@@ -11,7 +11,6 @@ import org.springframework.stereotype.Component;
  *
  * <p>触发：基础设施-定时任务 新增任务，Handler 名称选 reagentBaseFlatSyncJob，手动触发或配 cron。
  * Handler 参数（必填）：试剂分类关键词，逗号/顿号/分号/空格分隔，如 "试剂,标准品"；只同步分类名命中这些关键词（含子孙）的入库单明细；为空会报错提示。
- * 数据：正式库 mes_pm_inbound_line → 分类名命中关键词+子孙过滤 → 清洗（货号/过期）→ reagent_base_flat（按 src_line_id 幂等 upsert）。
  *
  * @author yudao
  */

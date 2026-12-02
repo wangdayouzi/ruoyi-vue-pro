@@ -35,6 +35,11 @@ public class KbPersonalService {
     }
 
     public PageResult<Item> page(Principal actor, Kind kind, ItemType type, int pageNo, int pageSize) {
+        return page(actor, kind, type, pageNo, pageSize, null, null);
+    }
+
+    public PageResult<Item> page(Principal actor, Kind kind, ItemType type, int pageNo, int pageSize,
+                                Long spaceId, String keyword) {
         var visibleSpaces = spaces.list(actor).stream().filter(space -> space.actions().contains(Action.VIEW))
                 .collect(Collectors.toMap(KbSpaceService.SpaceView::id, Function.identity()));
         Map<Long, Map<Long, KbNodeService.NodeView>> visibleNodes = new HashMap<>();
@@ -42,6 +47,7 @@ public class KbPersonalService {
         long total = 0;
         long offset = (long) (pageNo - 1) * pageSize;
         for (var row : records.list(actor.userId(), kind)) {
+            if (spaceId != null && spaceId != row.spaceId()) continue;
             var space = visibleSpaces.get(row.spaceId());
             if (space == null) continue;
             Item item;
@@ -54,6 +60,8 @@ public class KbPersonalService {
                 item = new Item(node.id(), node.spaceId(), ItemType.valueOf(node.type().name()), node.title(), row.time());
             }
             if (type != null && item.type() != type) continue;
+            if (keyword != null && !item.title().toLowerCase(java.util.Locale.ROOT)
+                    .contains(keyword.trim().toLowerCase(java.util.Locale.ROOT))) continue;
             if (total++ >= offset && page.size() < pageSize) page.add(item);
         }
         return new PageResult<>(page, total);

@@ -68,7 +68,9 @@ grep -E '^(DB_NAME|SLAVE_DB_NAME|STG_PM_DB_NAME|REDIS_HOST|REDIS_PORT)=' .env
 
 ## 4. 启动（务必在测试目录内执行）
 
-更新到使用 OpenSearch 的后端前，先完成下方的 [OpenSearch 部署说明的测试接入步骤](../../deploy/opensearch/README.md#先接入测试环境)，准备测试网络、CA 和数据库增量。
+更新到使用 OpenSearch 的后端前，先完成下方的 [OpenSearch 部署说明的测试接入步骤](../opensearch/README.md#先接入测试环境)，准备测试网络、CA 和数据库增量。
+
+新版知识库索引固定为 `kb-test-document-v1`，服务账号使用现有的 `pms_search`。更新部署目录中的 Compose 后，用 `docker compose --env-file .env up -d --no-deps --force-recreate server` 让容器加载索引配置。通过 `docker compose --env-file .env exec -T server printenv KB_SEARCH_INDEX YUDAO_OPENSEARCH_USERNAME` 核对实际值。若对应索引仍返回 403，按 OpenSearch 部署说明核对服务账号角色。
 
 ```bash
 cd /home/yudao-test

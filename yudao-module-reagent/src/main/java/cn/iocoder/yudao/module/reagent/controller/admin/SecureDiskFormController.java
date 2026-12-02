@@ -31,6 +31,12 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 public class SecureDiskFormController {
     private final SecureDiskFormService service;
 
+    @GetMapping("/site")
+    @PreAuthorize("@ss.hasAnyPermissions('form:secure-disk:apply','form:secure-disk:manage')")
+    public CommonResult<SiteInfo> site() {
+        return success(service.siteInfo());
+    }
+
     @GetMapping("/rules")
     @PreAuthorize("@ss.hasPermission('form:secure-disk:apply')")
     public CommonResult<?> rules() {
@@ -59,18 +65,6 @@ public class SecureDiskFormController {
     @PreAuthorize("@ss.hasPermission('form:secure-disk:apply')")
     public CommonResult<?> identity() {
         return success(service.identity());
-    }
-
-    @GetMapping("/account-people")
-    @PreAuthorize("@ss.hasPermission('form:secure-disk:manage')")
-    public CommonResult<?> findAccountPeople(@RequestParam(defaultValue = "") @Size(max = 80) String query) {
-        return success(service.findAccountPeople(query));
-    }
-
-    @PostMapping("/account")
-    @PreAuthorize("@ss.hasPermission('form:secure-disk:manage')")
-    public CommonResult<Boolean> bindAccount(@Valid @RequestBody Account input) {
-        return success(service.bindAccount(input));
     }
 
     @PostMapping("/template")

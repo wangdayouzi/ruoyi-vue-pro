@@ -58,10 +58,10 @@ public class KbReviewService {
     public record Submit(@NotNull Result result, @Size(max = 2000) String remark) {
     }
 
-    public record Review(long id, Result result, String remark, long reviewedBy, LocalDate reviewedOn) {
+    public record Review(long id, Result result, String remark, long reviewedBy, LocalDate reviewedOn, String reviewerName) {
     }
 
-    public record Summary(long nodeId, String title, String number, Result status, LocalDate dueDate,
+    public record Summary(long nodeId, long spaceId, String title, String number, Result status, LocalDate dueDate,
                           boolean overdue, boolean reminding, Long ruleId, Long ruleRevision) {
     }
 
@@ -100,6 +100,10 @@ public class KbReviewService {
 
     @Transactional(rollbackFor = Exception.class)
     public void submit(Principal actor, long nodeId, Submit input) {
+        if ((input.result() == Result.REPLACED || input.result() == Result.ABOLISHED)
+                && (input.remark() == null || input.remark().isBlank())) {
+            throw invalidParamException("替代或作废需要填写原因");
+        }
         Node node = nodes.requireLocked(actor, nodeId, Action.EDIT);
         if (node.draft() || node.type() != NodeType.DOCUMENT) throw exception(NOT_FOUND);
         jdbc.update("""
@@ -186,7 +190,7 @@ public class KbReviewService {
                     .findFirst().orElse(document.publishedAt().atZone(BUSINESS_ZONE).toLocalDate());
             due = base.plusMonths(rule.intervalMonths());
         }
-        return new Summary(node.id(), node.title(), document.number(), result, due, due != null && due.isBefore(today),
+        return new Summary(node.id(), node.spaceId(), node.title(), document.number(), result, due, due != null && due.isBefore(today),
                 due != null && !today.isBefore(due.minusDays(rule.remindDays())),
                 rule == null ? null : rule.id(), rule == null ? null : rule.revision());
     }
@@ -205,9 +209,14 @@ public class KbReviewService {
     }
 
     private List<Review> records(long nodeId) {
-        return jdbc.query("SELECT * FROM kb_review_record WHERE node_id=? ORDER BY id DESC",
+        return jdbc.query("""
+                SELECT r.*,COALESCE(u.nickname,CAST(r.reviewed_by AS text)) AS reviewer_name
+                FROM kb_review_record r LEFT JOIN system_users u ON u.id=r.reviewed_by
+                WHERE r.node_id=? ORDER BY r.id DESC
+                """,
                 (row, index) -> new Review(row.getLong("id"), Result.valueOf(row.getString("result")),
-                        row.getString("remark"), row.getLong("reviewed_by"), row.getObject("reviewed_on", LocalDate.class)),
+                        row.getString("remark"), row.getLong("reviewed_by"), row.getObject("reviewed_on", LocalDate.class),
+                        row.getString("reviewer_name")),
                 nodeId);
     }
 

@@ -7,6 +7,7 @@ import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.SecureDiskFormModels.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import cn.iocoder.yudao.module.reagent.dal.pg.SecureDiskFormRepository;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.*;
 
+import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUser;
 import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId;
 
 @Service
@@ -26,6 +28,21 @@ import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUti
 public class SecureDiskFormService {
     private final SecureDiskFormRepository repository;
     private final SecureDiskPdfRenderer pdfRenderer;
+
+    @Value("${yudao.tenant.enable:true}")
+    private boolean tenantEnabled;
+
+    public SiteInfo siteInfo() {
+        long tenant = contextTenant();
+        var rows = tenantEnabled ? repository.findSite(tenant) : List.<Map<String, Object>>of();
+        if (tenantEnabled && rows.isEmpty()) {
+            throw invalid("当前租户尚未配置安全盘站点，请联系管理员");
+        }
+        String site = rows.isEmpty() ? "SHANGHAI" : (String) rows.get(0).get("site");
+        String prefix = rows.isEmpty() ? "SD-A" : (String) rows.get(0).get("number_prefix");
+        boolean shanghai = "SHANGHAI".equals(site);
+        return new SiteInfo(site, shanghai ? "上海" : "宁波", prefix, shanghai || repository.hasTemplate(tenant));
+    }
 
     public List<Map<String, Object>> rules() {
         return withPermissions(repository.findEnabledRules(tenant()));
@@ -78,48 +95,40 @@ public class SecureDiskFormService {
     }
 
     public Map<String, Object> identity() {
-        var applicant = currentApplicant();
-        applicant.put("effective_nas_account", effectiveNasAccount(applicant));
-        return applicant;
+        long tenant = tenant();
+        var loginUser = getLoginUser();
+        var identity = new LinkedHashMap<>(currentApplicant());
+        identity.put("can_select_self", !tenantEnabled || Objects.equals(loginUser.getTenantId(), tenant));
+        return identity;
     }
 
     private Map<String, Object> currentApplicant() {
-        return people(getLoginUserId(), "", false).stream().findFirst()
+        var loginUser = getLoginUser();
+        if (loginUser == null || (tenantEnabled && loginUser.getTenantId() == null)) {
+            throw invalid("当前登录账号不可用，请重新登录");
+        }
+        Long identityTenant = tenantEnabled ? loginUser.getTenantId() : null;
+        return repository.findPerson(identityTenant, loginUser.getId()).stream().findFirst()
                 .orElseThrow(() -> invalid("当前登录账号不可用，请重新登录"));
     }
 
-    private static String effectiveNasAccount(Map<String, Object> applicant) {
-        String boundAccount = Objects.toString(applicant.get("nas_account"), "").strip();
-        return boundAccount.isEmpty() ? Objects.toString(applicant.get("username"), "") : boundAccount;
-    }
-
-    public List<Map<String, Object>> findAccountPeople(String query) {
-        return people(null, query.strip(), false);
-    }
-
-    private List<Map<String, Object>> people(Long userId, String query, boolean boundOnly) {
-        return repository.findPeople(tenant(), TenantContextHolder.getTenantId(), userId, boundOnly, query);
-    }
-
-    public boolean bindAccount(Account input) {
-        if (people(input.userId(), "", false).isEmpty()) {
-            throw invalid("人员不存在或已禁用");
-        }
-        repository.saveAccount(tenant(), input.userId(), input.nasAccount(), input.domainAccount());
-        return true;
+    private List<Map<String, Object>> person(long userId) {
+        Long tenant = tenantEnabled ? tenant() : null;
+        return repository.findPerson(tenant, userId);
     }
 
     public boolean upload(MultipartFile file) {
         if (file.isEmpty() || file.getSize() > 2_000_000) {
             throw invalid("请选择不超过 2 MB 的 DOCX 模板");
         }
+        SiteInfo site = siteInfo();
         try {
             byte[] bytes = file.getBytes();
-            pdfRenderer.render(bytes, "SH25BAS0664", "sample", "MSD-002", "sample path", List.of("R1"));
-            repository.saveTemplate(tenant(), bytes);
+            renderForSite(site, bytes, "TEST001", "sample", "MSD-002", "sample path", List.of("R1"));
+            repository.saveTemplate(contextTenant(), bytes);
             return true;
         } catch (Exception ex) {
-            throw invalid("模板无法生成 PDF，请检查 上海原版 DOCX 及必需的占位符");
+            throw invalid("模板无法生成 PDF，请检查当前站点的 DOCX 模板及必需的占位符");
         }
     }
 
@@ -142,18 +151,18 @@ public class SecureDiskFormService {
         var applicant = currentApplicant();
         var participantIds = new LinkedHashSet<>(input.participantIds());
         List<String> participantNames = new ArrayList<>();
-        Set<String> nasAccounts = new LinkedHashSet<>();
+        Set<String> usernames = new LinkedHashSet<>();
         for (Long participantId : participantIds) {
-            var matches = people(participantId, "", false);
+            var matches = person(participantId);
             if (matches.isEmpty()) {
                 throw invalid("所选预约人已停用或不存在，请重新选择");
             }
             var participant = matches.get(0);
             participantNames.add(personName(participant));
-            nasAccounts.add(effectiveNasAccount(participant));
+            usernames.add(Objects.toString(participant.get("username"), ""));
         }
-        String accounts = String.join(",", nasAccounts);
-        if (accounts.length() > 200 || nasAccounts.contains("")) {
+        String accounts = String.join(",", usernames);
+        if (accounts.length() > 200 || usernames.contains("")) {
             throw invalid("预约人的账号为空或合计长度超过表单限制，请检查人员");
         }
         Set<Long> ids = new LinkedHashSet<>(input.ruleIds());
@@ -231,13 +240,25 @@ public class SecureDiskFormService {
 
     private byte[] renderPdf(long tenant, String project, String accounts, String instrument,
                              String path, List<String> permissions) throws Exception {
+        SiteInfo site = siteInfo();
         var templates = repository.findTemplate(tenant);
         if (!templates.isEmpty()) {
-            return pdfRenderer.render(templates.get(0), project, accounts, instrument, path, permissions);
+            return renderForSite(site, templates.get(0), project, accounts, instrument, path, permissions);
+        }
+        if (!"SHANGHAI".equals(site.site())) {
+            throw invalid("请先在当前租户上传宁波正式申请表模板");
         }
         try (InputStream original = new ClassPathResource("templates/secure-disk-shanghai.docx").getInputStream()) {
             return pdfRenderer.render(original.readAllBytes(), project, accounts, instrument, path, permissions);
         }
+    }
+
+    private byte[] renderForSite(SiteInfo site, byte[] bytes, String project, String accounts, String instrument,
+                                 String path, List<String> permissions) throws Exception {
+        if ("SHANGHAI".equals(site.site())) {
+            return pdfRenderer.render(bytes, project, accounts, instrument, path, permissions);
+        }
+        return pdfRenderer.renderNingbo(bytes, project, accounts, instrument, path, permissionDisplay(permissions));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -283,7 +304,7 @@ public class SecureDiskFormService {
         if (input.sequence() < counter.nextSequence()) {
             throw invalid("流水号不能小于当前待用号");
         }
-        String number = String.format(Locale.ROOT, "SD-A-V%d-%d-%03d", counter.version(), year, input.sequence());
+        String number = String.format(Locale.ROOT, "%s-V%d-%d-%03d", counter.numberPrefix(), counter.version(), year, input.sequence());
         repository.issueApplication(number, year, input.sequence(), counter.nextSequence(), issuedAt,
                 getLoginUserId(), personName(currentApplicant()), tenant, input.id());
         repository.advanceCounter(tenant, year, input.sequence() + 1);
@@ -300,7 +321,7 @@ public class SecureDiskFormService {
         }
         var row = rows.get(0);
         return new ConfirmationPreview(year, ((Number) row.get("version")).intValue(),
-                ((Number) row.get("next_no")).intValue());
+                ((Number) row.get("next_no")).intValue(), siteInfo().numberPrefix());
     }
 
     @Transactional
@@ -353,7 +374,7 @@ public class SecureDiskFormService {
         }
         var rows = repository.findIssues(tenant(), startDate.toString(), endDate.toString());
         List<List<String>> head = List.of("申请单ID", "表单号", "建议流水", "项目号", "确认时间", "确认人ID",
-                "路径", "权限", "NAS账号", "状态", "作废原因").stream().map(List::of).toList();
+                "路径", "权限", "系统账号", "状态", "作废原因").stream().map(List::of).toList();
         List<List<Object>> data = rows.stream().map(row -> List.of(row.get("id"), row.get("form_no"),
                 Objects.toString(row.get("suggested_sequence"), ""), row.get("project"),
                 row.get("issued_time"), Objects.toString(row.get("issued_by"), ""), row.get("path"),
@@ -380,8 +401,26 @@ public class SecureDiskFormService {
         return new PdfFile(filename, (byte[]) row.get("pdf"));
     }
 
-    private static long tenant() {
-        return Objects.requireNonNullElse(TenantContextHolder.getTenantId(), 1L);
+    private long tenant() {
+        if (!tenantEnabled) {
+            return 1L;
+        }
+        long tenant = contextTenant();
+        if (repository.findSite(tenant).isEmpty()) {
+            throw invalid("当前租户尚未配置安全盘站点，请联系管理员");
+        }
+        return tenant;
+    }
+
+    private long contextTenant() {
+        if (!tenantEnabled) {
+            return 1L;
+        }
+        Long tenant = TenantContextHolder.getTenantId();
+        if (tenant == null) {
+            throw new ServiceException(403, "缺少当前租户，请重新登录");
+        }
+        return tenant;
     }
 
     private static ServiceException invalid(String message) {

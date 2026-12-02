@@ -82,7 +82,7 @@ public class KbOfficePreview {
         var config = new LinkedHashMap<String, Object>();
         config.put("document", Map.of("fileType", ext, "key", key, "title", name, "url", url,
                 "permissions", Map.of("edit", false, "download", false, "print", false, "comment", false,
-                        "copy", false, "review", false)));
+                        "copy", true, "review", false)));
         config.put("documentType", type);
         config.put("editorConfig", Map.of("mode", "view", "lang", "zh-CN",
                 "customization", Map.of("plugins", false, "chat", false, "ai", Map.of("disabled", true))));

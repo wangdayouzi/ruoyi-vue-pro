@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -26,7 +27,8 @@ public class KbLabelController {
     private final KbLabelService labels;
     private final KbIdentityService identity;
 
-    public record Save(@NotBlank @Size(max = 64) String name) {
+    public record Save(@NotBlank @Size(max = 64) String name,
+                       @Pattern(regexp = "#[0-9a-fA-F]{6}", message = "请输入有效的标签颜色") String color) {
     }
 
     @GetMapping
@@ -37,7 +39,7 @@ public class KbLabelController {
     @PutMapping
     public CommonResult<Boolean> save(@RequestParam long spaceId, @RequestParam(required = false) Long id,
                                       @Valid @RequestBody Save input) {
-        labels.save(actor(), spaceId, id, input.name());
+        labels.save(actor(), spaceId, id, input.name(), input.color());
         return success(true);
     }
 

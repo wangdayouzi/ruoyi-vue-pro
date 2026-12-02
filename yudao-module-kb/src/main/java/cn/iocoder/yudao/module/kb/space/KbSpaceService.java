@@ -107,12 +107,13 @@ public class KbSpaceService {
 
     private SpaceView view(Principal actor, Space space, boolean admin, List<Grant> grants, Instant now) {
         long actions = KbAuthorization.spaceActions(actor, space.orgId(), space.visibility(), grants, now);
-        boolean manager = actor.onboarded() && admin;
+        boolean manager = admin && canAdministerOrganization(actor, space.orgId());
         if (actions == 0 && !manager) {
             return null;
         }
         return new SpaceView(space.id(), space.orgId(), space.name(), space.description(),
-                space.visibility(), space.revision(), Action.fromMask(actions), manager, space.cover());
+                space.visibility(), space.revision(), manager ? java.util.EnumSet.allOf(Action.class) : Action.fromMask(actions),
+                manager, space.cover());
     }
 
     /** Only enabled organizations can receive new spaces. */
@@ -185,7 +186,8 @@ public class KbSpaceService {
         audit(actor, id, "SPACE_GRANTS_UPDATED");
     }
 
-    private void revokePublicLinks(Principal actor, long id) {
+    public void revokePublicLinks(Principal actor, long id) {
+        requireAdministrator(actor, id, null);
         int revoked = store.revokePublicShares(id, actor.userId());
         audit(actor, id, "SPACE_PUBLIC_SHARES_REVOKED_" + revoked);
     }
@@ -231,7 +233,7 @@ public class KbSpaceService {
         if (space == null) {
             throw exception(NOT_FOUND);
         }
-        if (!actor.onboarded() || !store.admins(id).contains(actor.userId())) {
+        if (!store.admins(id).contains(actor.userId()) || !canAdministerOrganization(actor, space.orgId())) {
             get(actor, id);
             throw exception(FORBIDDEN);
         }
@@ -253,8 +255,13 @@ public class KbSpaceService {
     }
 
     private boolean activeAdministrator(KbStore.Organization org, long userId) {
-        return identity.enabledAccount(userId) && identity.resolve(userId).organizations().stream()
-                .anyMatch(member -> org.virtualOrg() || member == org.id());
+        return identity.enabledAccount(userId)
+                && (org.virtualOrg() || identity.resolve(userId).organizations().contains(org.id()));
+    }
+
+    private boolean canAdministerOrganization(Principal actor, long orgId) {
+        return actor.organizations().contains(orgId)
+                || store.organizations().stream().anyMatch(org -> org.id() == orgId && org.virtualOrg());
     }
 
     private List<Grant> validatedGrants(Visibility visibility, Collection<GrantInput> grants) {
@@ -278,8 +285,7 @@ public class KbSpaceService {
                 case SPACE_VISITOR -> false;
                 case ORG -> orgs.contains(grant.subjectId());
                 case DEPT -> departments.contains(grant.subjectId());
-                case USER -> !grant.includeDescendants() && identity.enabledAccount(grant.subjectId())
-                        && !identity.resolve(grant.subjectId()).organizations().isEmpty();
+                case USER -> !grant.includeDescendants() && identity.enabledAccount(grant.subjectId());
             };
             if (!validSubject) {
                 throw invalidParamException("授权主体无效");

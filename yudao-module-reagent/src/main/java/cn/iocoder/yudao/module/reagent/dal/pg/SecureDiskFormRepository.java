@@ -45,6 +45,15 @@ public class SecureDiskFormRepository {
         jdbc.update("UPDATE form_secure_counter SET next_no=? WHERE tenant_id=? AND issue_year=?", nextSequence, tenant, year);
     }
 
+    public List<Map<String, Object>> findSite(long tenant) {
+        return jdbc.queryForList("SELECT site, number_prefix FROM form_secure_site WHERE tenant_id=?", tenant);
+    }
+
+    public boolean hasTemplate(long tenant) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM form_secure_template WHERE tenant_id=?)", Boolean.class, tenant));
+    }
+
     public List<byte[]> findTemplate(long tenant) {
         return jdbc.query("SELECT content FROM form_secure_template WHERE tenant_id=?",
                 (result, rowIndex) -> result.getBytes(1), tenant);
@@ -92,25 +101,11 @@ public class SecureDiskFormRepository {
                 """, tenant, id);
     }
 
-    public List<Map<String, Object>> findPeople(long tenant, Long dataTenant, Long userId, boolean boundOnly, String query) {
+    public List<Map<String, Object>> findPerson(Long tenant, long userId) {
         return jdbc.queryForList("""
-                SELECT u.id,u.nickname,u.username,a.nas_account,a.domain_account
-                FROM system_users u LEFT JOIN form_secure_account a ON a.tenant_id=? AND a.user_id=u.id
-                WHERE (CAST(? AS bigint) IS NULL OR u.tenant_id=?) AND u.deleted=0 AND u.status=0
-                AND (CAST(? AS bigint) IS NULL OR u.id=?)
-                AND (NOT ? OR a.nas_account IS NOT NULL)
-                AND (strpos(lower(u.nickname),lower(?))>0 OR strpos(lower(u.username),lower(?))>0
-                OR strpos(lower(coalesce(a.nas_account,'')),lower(?))>0)
-                ORDER BY u.nickname,u.id LIMIT 40
-                """, tenant, dataTenant, dataTenant, userId, userId, boundOnly, query, query, query);
-    }
-
-    public int saveAccount(long tenant, long userId, String nasAccount, String domainAccount) {
-        return jdbc.update("""
-                INSERT INTO form_secure_account(tenant_id,user_id,nas_account,domain_account) VALUES (?,?,?,?)
-                ON CONFLICT(tenant_id,user_id) DO UPDATE
-                SET nas_account=EXCLUDED.nas_account,domain_account=EXCLUDED.domain_account
-                """, tenant, userId, nasAccount, domainAccount);
+                SELECT id,nickname,username FROM system_users
+                WHERE id=? AND deleted=0 AND status=0 AND (CAST(? AS bigint) IS NULL OR tenant_id=?)
+                """, userId, tenant, tenant);
     }
 
     public int saveTemplate(long tenant, byte[] content) {

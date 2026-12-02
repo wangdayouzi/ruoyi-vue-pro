@@ -34,8 +34,8 @@ public class KbNodeController {
     private final KbNodeService nodes;
     private final KbIdentityService identity;
 
-    public record DefaultAclInput(@Positive long revision,
-                                  @NotNull @Size(max = 500) List<@NotNull @Valid GrantInput> grants) {
+    public record DefaultAclInput(@Positive long revision, boolean revokePublicLinks,
+                                  @Size(max = 500) List<@NotNull @Valid GrantInput> grants) {
     }
 
     @GetMapping("/tree")
@@ -105,7 +105,7 @@ public class KbNodeController {
     @PutMapping("/default-acl")
     @PreAuthorize("@ss.hasPermission('kb:space:grant')")
     public CommonResult<Boolean> replaceDefaultAcl(@RequestParam long spaceId, @Valid @RequestBody DefaultAclInput input) {
-        nodes.setDefaultAcl(actor(), spaceId, input.revision(), input.grants());
+        nodes.setDefaultAcl(actor(), spaceId, input.revision(), input.grants(), input.revokePublicLinks());
         return success(true);
     }
 

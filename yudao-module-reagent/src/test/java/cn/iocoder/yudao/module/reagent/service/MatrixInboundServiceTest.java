@@ -161,7 +161,7 @@ class MatrixInboundServiceTest {
         }
     }
 
-    @Test void managerNotificationsOnlyRequireUrgencyInShanghai() {
+    @Test void reservationNotificationsCoverBothSitesRegardlessOfUrgency() {
         for (String site : List.of("NINGBO", "SHANGHAI")) {
             for (boolean urgent : List.of(false, true)) {
                 reset(queue);
@@ -169,8 +169,7 @@ class MatrixInboundServiceTest {
                 row.setSite(site);
                 row.setAppointmentDate(MatrixInboundSupport.now().minusMinutes(1));
                 notifier.created(row);
-                if ("NINGBO".equals(site) || urgent) verify(queue).enqueuePlan(any(), any());
-                else verifyNoInteractions(queue);
+                verify(queue).enqueuePlan(any(), any());
             }
         }
     }

@@ -4,11 +4,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 
-/**
- * 正式库入库单明细（mes_pm_inbound_line join mes_pm_inbound）—— 试剂基础数据同步源
- *
- * @author yudao
- */
+/** 试剂 ERP 入库快照行。 */
 @Data
 public class ReagentInboundFlatDTO {
 
@@ -36,7 +32,7 @@ public class ReagentInboundFlatDTO {
     private String expireDate;
     /** 接收数量 */
     private BigDecimal qty;
-    /** 关联采购订单-剩余数量（mes_pm_po.remaining_qty，与入库单明细页同源） */
+    /** 按入库明细计算的批次剩余量 */
     private BigDecimal amountLeft;
     /** 存储位置 pm02726 */
     private String storageLocation;

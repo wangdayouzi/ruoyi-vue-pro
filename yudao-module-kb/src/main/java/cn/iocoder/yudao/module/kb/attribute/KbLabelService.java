@@ -28,13 +28,13 @@ public class KbLabelService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void save(Principal actor, long spaceId, Long id, String name) {
+    public void save(Principal actor, long spaceId, Long id, String name, String color) {
         lockAndRequireManager(actor, spaceId);
         try {
             if (id == null) {
-                labels.insert(spaceId, name.trim());
+                labels.insert(spaceId, name.trim(), color);
             } else {
-                if (!labels.rename(spaceId, id, name.trim())) throw exception(NOT_FOUND);
+                if (!labels.update(spaceId, id, name.trim(), color)) throw exception(NOT_FOUND);
                 labels.queueDocuments(id);
             }
         } catch (DuplicateKeyException duplicate) {

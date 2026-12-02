@@ -202,9 +202,11 @@ cd /home/yudao
 docker compose --env-file .env up -d
 ```
 
-PMS 知识库关键词搜索使用单独部署在 `/home/opensearch` 的 OpenSearch。先填写 OpenSearch 的 `server.env` 并启动，由 OpenSearch Compose 创建专用网络和 CA，并自动初始化服务账号。再执行数据库增量、填写 Yudao 的连接配置并更新后端。后端用专用账号通过 `https://opensearch:9200` 连接。[OpenSearch 生产部署说明](../../deploy/opensearch/README.md#共享-opensearch-部署)
+PMS 知识库关键词搜索使用单独部署在 `/home/opensearch` 的 OpenSearch。先填写 OpenSearch 的 `server.env` 并启动，由 OpenSearch Compose 创建专用网络和 CA，并自动初始化服务账号。再执行数据库增量、填写 Yudao 的连接配置并更新后端。后端用专用账号通过 `https://opensearch:9200` 连接。[OpenSearch 生产部署说明](../opensearch/README.md#共享-opensearch-部署)
 
-需要查看索引时，按 OpenSearch 部署说明启动同一份 Compose 中的 Dashboards，通过 SSH 转发访问管理面板。[面板启动步骤](../../deploy/opensearch/README.md#启动并打开管理面板)
+新版知识库索引固定为 `kb-document-v1`，服务账号使用现有的 `pms_search`。更新部署目录中的 Compose 后，用 `docker compose --env-file .env up -d --no-deps --force-recreate server` 让容器加载索引配置。通过 `docker compose --env-file .env exec -T server printenv KB_SEARCH_INDEX YUDAO_OPENSEARCH_USERNAME` 核对实际值。若对应索引仍返回 403，按 OpenSearch 部署说明核对服务账号角色。
+
+需要查看索引时，按 OpenSearch 部署说明启动同一份 Compose 中的 Dashboards，通过 SSH 转发访问管理面板。[面板启动步骤](../opensearch/README.md#启动并打开管理面板)
 
 ---
 

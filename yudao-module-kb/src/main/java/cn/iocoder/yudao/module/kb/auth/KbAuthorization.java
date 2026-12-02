@@ -53,7 +53,7 @@ public final class KbAuthorization {
             return false;
         }
         return switch (grant.subjectType()) {
-            case SPACE_VISITOR -> actor.onboarded();
+            case SPACE_VISITOR -> true;
             case USER -> actor.userId() == grant.subjectId();
             case ORG -> actor.organizations().contains(grant.subjectId())
                     || grant.includeDescendants() && actor.ancestorOrganizations().contains(grant.subjectId());
@@ -63,8 +63,7 @@ public final class KbAuthorization {
     }
 
     public static long spaceActions(Principal actor, long orgId, Visibility visibility, List<Grant> grants, Instant now) {
-        if (!actor.onboarded()
-                || visibility == Visibility.ORGANIZATION && !actor.organizations().contains(orgId)) {
+        if (visibility == Visibility.ORGANIZATION && !actor.organizations().contains(orgId)) {
             return 0;
         }
         long actions = visibility == Visibility.INTERNAL

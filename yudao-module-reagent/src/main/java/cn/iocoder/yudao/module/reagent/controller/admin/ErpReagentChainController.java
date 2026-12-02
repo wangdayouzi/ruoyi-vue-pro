@@ -1,8 +1,8 @@
-package cn.iocoder.yudao.module.mes.controller.admin.erp;
+package cn.iocoder.yudao.module.reagent.controller.admin;
 
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
-import cn.iocoder.yudao.module.mes.job.ErpReagentChainJob;
+import cn.iocoder.yudao.module.reagent.job.ErpReagentChainJob;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
@@ -21,14 +21,14 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 /**
  * 试剂全链路同步（手动触发）
  *
- * <p>一条接口跑完整链路：erpSync（老库→staging）→ erpPush（staging→master）→ 试剂扁平同步（master→reagent_base_flat）。
+ * <p>一条接口跑完整链路：erpSync（老库→staging）→ 试剂模块同步（staging→public 中间表→reagent_base_flat）。
  * 2 分钟内限一次（Redis），失败不占冷却。参数格式与链路任务一致：<code>[full:][窗口]关键词</code>，默认 <code>1:试剂</code>。
  *
  * @author yudao
  */
 @Tag(name = "管理后台 - 试剂链路同步")
 @RestController
-@RequestMapping("/mes/erp-reagent")
+@RequestMapping({"/reagent/erp-sync", "/mes/erp-reagent"})
 @Validated
 public class ErpReagentChainController {
 
@@ -44,7 +44,7 @@ public class ErpReagentChainController {
     private StringRedisTemplate stringRedisTemplate;
 
     @PostMapping("/sync")
-    @Operation(summary = "手动触发试剂全链路同步（erpSync + erpPush + 扁平；2 分钟内限一次）")
+    @Operation(summary = "手动触发试剂全链路同步（ERP 取数和试剂入库数据同步；2 分钟内限一次）")
     @PreAuthorize("@ss.hasPermission('reagent:base:update')")
     public CommonResult<String> sync(@RequestParam(value = "param", required = false) String param) throws Exception {
         // 限流：2 分钟内最多一次（防止重复/并发触发）

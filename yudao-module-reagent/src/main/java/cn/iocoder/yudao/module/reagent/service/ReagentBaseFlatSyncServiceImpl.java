@@ -4,12 +4,15 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentBaseFlatDO;
 import cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentInboundFlatDTO;
-import cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentItemTypeTreeDTO;
 import cn.iocoder.yudao.module.reagent.dal.mysql.ReagentBaseFlatMapper;
 import cn.iocoder.yudao.module.reagent.dal.mysql.ReagentFlatSourceMapper;
+import cn.iocoder.yudao.module.system.sync.erp.dal.mysql.StgPmMapper;
+import cn.iocoder.yudao.module.system.sync.erp.dto.ErpItemCategoryDTO;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
@@ -24,16 +27,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * 老ERP同步 试剂基础数据(扁平) 同步 Service 实现
- *
- * <p>数据源：**正式库** `mes_pm_inbound_line`（join `mes_pm_inbound`，erpPushJob 已落地，与入库单明细页一致）；
- * 过滤：分类名命中试剂关键词的分类及其子孙（mes_md_item_type 层级，关键词见 REAGENT_KEYWORDS）；
- * 落地：reagent_base_flat（按 src_line_id 幂等 upsert）。
- * 不依赖 staging / 无需先跑 erpSyncJob。
- *
- * @author yudao
- */
+/** 从共享 ERP 中间库刷新试剂入库快照和基础数据。 */
 @Service
 @Slf4j
 public class ReagentBaseFlatSyncServiceImpl implements ReagentBaseFlatSyncService {
@@ -42,36 +36,60 @@ public class ReagentBaseFlatSyncServiceImpl implements ReagentBaseFlatSyncServic
     private static final Pattern CAT_NO_PATTERN = Pattern.compile("货号\\s*[:：]\\s*([^，,；;\\s]+)");
 
     @Resource
-    private ReagentFlatSourceMapper reagentFlatSourceMapper; // 正式库源（master）
+    private ReagentFlatSourceMapper reagentFlatSourceMapper;
+
+    @Resource
+    private StgPmMapper stgPmMapper;
+
+    @Resource
+    private TransactionTemplate transactionTemplate;
 
     @Resource
     private ReagentBaseFlatMapper reagentBaseFlatMapper;
 
+    @Resource
+    private RedissonClient redissonClient;
+
     @Override
     public String sync(String param) {
-        Long batch = System.currentTimeMillis();
-        // 0) 解析模式+关键词：默认增量（水位过滤）；"full:" 前缀=全量（忽略水位 + 停用缺失行）
+        var lock = redissonClient.getLock("reagent:erp:inbound-snapshot");
+        if (!lock.tryLock()) {
+            return "失败: 试剂同步正在运行";
+        }
+        try {
+            return syncSnapshot(param);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private String syncSnapshot(String param) {
         String p = StrUtil.nullToEmpty(param).trim();
         boolean full = StrUtil.startWithIgnoreCase(p, "full:") || p.equalsIgnoreCase("full");
         String keywordParam = p.equalsIgnoreCase("full") ? "" : (full ? StrUtil.removePrefixIgnoreCase(p, "full:") : p);
         String[] keywords = parseKeywords(keywordParam);
         if (keywords.length == 0) {
-            log.warn("[reagent-base-flat-sync][{}] 处理参数为空，请填写分类关键词（如 试剂,标准品；全量加 full: 前缀）", batch);
             return "失败: 处理参数为空，请填写分类关键词（如 试剂,标准品；全量加 full: 前缀）";
         }
-        // 1) 识别试剂分类键集合：分类名命中关键词的分类 + 其全部子孙（mes_md_item_type 层级）
-        List<ReagentItemTypeTreeDTO> tree = reagentFlatSourceMapper.selectItemTypeTree();
-        Set<String> catKeys = resolveReagentCategoryKeys(tree, keywords);
-        if (CollUtil.isEmpty(catKeys)) {
-            log.warn("[reagent-base-flat-sync][{}] 未识别到试剂分类（关键词 {}）中止；现共有分类 {} 个",
-                    batch, Arrays.toString(keywords), tree.size());
-            return "失败: 正式库 mes_md_item_type 未识别到试剂分类（关键词 " + Arrays.toString(keywords) + "）";
+        Set<String> catKeys = resolveReagentCategoryKeys(stgPmMapper.selectItemCategoryAll(), keywords);
+        if (catKeys.isEmpty()) {
+            return "失败: ERP 中间库未识别到试剂分类（关键词 " + Arrays.toString(keywords) + "）";
         }
-        log.info("[reagent-base-flat-sync][{}] {}：识别试剂分类键 {} 个（关键词 {}）",
-                batch, full ? "全量" : "增量", catKeys.size(), Arrays.toString(keywords));
-        // 2) 读正式库入库单明细 → 过滤（分类命中）+ 清洗；增量=水位过滤
-        LocalDateTime lastSyncTime = full ? null : reagentBaseFlatMapper.selectMaxSyncTime();
-        List<ReagentInboundFlatDTO> rows = reagentFlatSourceMapper.selectInboundLineForFlat(lastSyncTime);
+        // 中间库使用独立数据源，先读取，再进入正式库事务。
+        List<ReagentInboundFlatDTO> staged = reagentFlatSourceMapper.selectStagedInbound();
+        if (staged.isEmpty()) {
+            return "失败: ERP 中间库没有试剂仓库入库明细";
+        }
+        return transactionTemplate.execute(status -> refresh(staged, catKeys, full));
+    }
+
+    private String refresh(List<ReagentInboundFlatDTO> staged, Set<String> catKeys, boolean full) {
+        reagentFlatSourceMapper.lockSnapshot();
+        long batch = System.currentTimeMillis();
+        for (List<ReagentInboundFlatDTO> part : CollUtil.split(staged, 500)) {
+            reagentFlatSourceMapper.upsertSnapshot(part, batch);
+        }
+        List<ReagentInboundFlatDTO> rows = reagentFlatSourceMapper.selectSnapshotBatch(batch);
         List<ReagentBaseFlatDO> list = new ArrayList<>(rows.size());
         for (ReagentInboundFlatDTO r : rows) {
             String catKey = StrUtil.trimToNull(r.getCategoryKey());
@@ -92,7 +110,7 @@ public class ReagentBaseFlatSyncServiceImpl implements ReagentBaseFlatSyncServic
                     .spec(StrUtil.trimToNull(r.getSpec()))
                     .lotNo(StrUtil.trimToNull(r.getBatchNo()))
                     .expireDate(cleanExpireDate(r.getExpireDate()))
-                    .amountLeft(r.getAmountLeft() == null ? null : r.getAmountLeft().toPlainString()) // 剩余量=关联采购订单剩余（与入库单明细页同源）
+                    .amountLeft(r.getAmountLeft() == null ? null : r.getAmountLeft().toPlainString())
                     .storageLocation(StrUtil.trimToNull(r.getStorageLocation()))
                     .storageTemp(null)
                     .itemCategory(StrUtil.trimToNull(r.getItemCategory()))
@@ -109,51 +127,42 @@ public class ReagentBaseFlatSyncServiceImpl implements ReagentBaseFlatSyncServic
         for (List<ReagentBaseFlatDO> part : CollUtil.split(list, 500)) {
             upserted += reagentBaseFlatMapper.batchUpsertFlat(part);
         }
-        // 4) 全量：停用本次未出现的正常行（源缺失/作废 → status=1）
         int disabled = 0;
+        String fullResult = "";
         if (full) {
-            disabled = reagentBaseFlatMapper.disableMissingBatch(batch);
+            long missing = reagentFlatSourceMapper.countExistingLinesMissingFromBatch(batch);
+            if (!list.isEmpty()) {
+                disabled = reagentBaseFlatMapper.disableExcludedSnapshotLines(batch);
+            }
+            fullResult = "，停用已确认不匹配 " + disabled + " 行，保留本批未覆盖的历史记录 " + missing + " 行";
+            if (list.isEmpty()) {
+                fullResult += "（无分类命中，跳过停用）";
+            }
         }
-        log.info("[reagent-base-flat-sync][{}] {}完成：正式库入库单明细 {} 行，命中试剂分类 {} 行，落地 {} 行，停用 {} 行",
+        log.info("[reagent-base-flat-sync][{}] {}完成：入库快照 {} 行，命中试剂分类 {} 行，落地 {} 行，停用 {} 行",
                 batch, full ? "全量" : "增量", rows.size(), list.size(), upserted, disabled);
         return "试剂同步完成：入库单明细 " + rows.size() + " 行，命中试剂分类 " + list.size()
-                + " 行，落地 " + upserted + " 行" + (full ? "，停用源缺失 " + disabled + " 行" : "");
+                + " 行，落地 " + upserted + " 行" + fullResult;
     }
 
-    /** 识别试剂分类键集合：分类名命中任一关键词的节点（含自身）及其全部子孙（mes_md_item_type id/parent_id 层级） */
-    private Set<String> resolveReagentCategoryKeys(List<ReagentItemTypeTreeDTO> nodes, String[] keywords) {
-        Map<Long, String> codeById = new HashMap<>();
-        Map<Long, List<Long>> children = new HashMap<>();
-        Set<Long> seeds = new HashSet<>();
-        for (ReagentItemTypeTreeDTO n : nodes) {
-            if (n.getId() == null || StrUtil.isBlank(n.getCode())) {
+    private Set<String> resolveReagentCategoryKeys(List<ErpItemCategoryDTO> nodes, String[] keywords) {
+        Map<String, List<String>> children = new HashMap<>();
+        Deque<String> pending = new ArrayDeque<>();
+        for (ErpItemCategoryDTO node : nodes) {
+            String key = StrUtil.trimToNull(node.getCatKey());
+            if (key == null) {
                 continue;
             }
-            codeById.put(n.getId(), n.getCode());
-            children.computeIfAbsent(n.getParentId() == null ? 0L : n.getParentId(), k -> new ArrayList<>()).add(n.getId());
-            // 分类名命中关键词 → 作为种子，往下一并展开子孙
-            if (StrUtil.isNotBlank(n.getName()) && containsKeyword(n.getName(), keywords)) {
-                seeds.add(n.getId());
+            children.computeIfAbsent(StrUtil.trimToNull(node.getParentKey()), parent -> new ArrayList<>()).add(key);
+            if (StrUtil.isNotBlank(node.getCatName()) && containsKeyword(node.getCatName(), keywords)) {
+                pending.add(key);
             }
         }
         Set<String> keys = new HashSet<>();
-        if (seeds.isEmpty()) {
-            return keys;
-        }
-        Deque<Long> stack = new ArrayDeque<>(seeds);
-        Set<Long> visited = new HashSet<>();
-        while (!stack.isEmpty()) {
-            Long cur = stack.pop();
-            if (!visited.add(cur)) {
-                continue;
-            }
-            String code = codeById.get(cur);
-            if (code != null) {
-                keys.add(code);
-            }
-            List<Long> kids = children.get(cur);
-            if (CollUtil.isNotEmpty(kids)) {
-                kids.forEach(stack::push);
+        while (!pending.isEmpty()) {
+            String key = pending.removeFirst();
+            if (keys.add(key)) {
+                pending.addAll(children.getOrDefault(key, List.of()));
             }
         }
         return keys;

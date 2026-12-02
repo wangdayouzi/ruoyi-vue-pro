@@ -43,10 +43,13 @@
         DELETE FROM reagent_base_flat WHERE id = #{id}
     </delete>
 
-    <!-- 全量同步：停用本次同步批次未出现的正常行（源缺失/作废 → status=1） -->
-    <update id="disableMissingBatch">
-        UPDATE reagent_base_flat SET status = 1
-        WHERE status = 0 AND (sync_batch IS DISTINCT FROM #{batch})
+    <!-- ERP 中间库按窗口累积，快照没有覆盖的历史记录保留原状态。 -->
+    <update id="disableExcludedSnapshotLines">
+        UPDATE reagent_base_flat
+        SET status = 1
+        WHERE status = 0 AND deleted = 0 AND sync_batch IS DISTINCT FROM #{batch}
+          AND src_line_id IN (SELECT src_line_id FROM public.reagent_erp_inbound_snapshot
+                              WHERE last_refresh_batch = #{batch})
     </update>
 
 </mapper>

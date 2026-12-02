@@ -32,7 +32,8 @@ public class KbOrganizationService {
     private final TenantService tenants;
 
     public List<KbStore.Organization> options(Principal actor) {
-        return actor.onboarded() ? store.organizations() : List.of();
+        return actor.onboarded() || !store.administeredSpaces(actor.userId()).isEmpty()
+                ? store.organizations() : List.of();
     }
 
     /** Platform bootstrap binds system accounts to one or more knowledge-base organizations. */
@@ -44,6 +45,10 @@ public class KbOrganizationService {
         if (store.organizations().stream().noneMatch(org -> org.id() == orgId)
                 || enabled && !identity.enabledAccount(userId)) {
             throw invalidParamException("组织或账号无效");
+        }
+        Long tenantId = TenantUtils.executeIgnore(() -> users.getUserTenantId(userId));
+        if (enabled && tenantId != null && tenantId > 0) {
+            throw invalidParamException("租户账号的知识库组织由租户映射决定");
         }
         store.lockOrganization(orgId);
         store.saveMembership(orgId, userId, admin, enabled, expiresAt);

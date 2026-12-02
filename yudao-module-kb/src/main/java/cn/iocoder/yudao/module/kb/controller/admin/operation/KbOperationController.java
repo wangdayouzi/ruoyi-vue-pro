@@ -8,16 +8,18 @@ import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 
@@ -62,12 +64,21 @@ public class KbOperationController {
 
     @GetMapping(value = "/archive", produces = "application/zip")
     @PreAuthorize("@ss.hasPermission('kb:operation:archive')")
-    public ResponseEntity<byte[]> exportArchive(@RequestParam long spaceId,
-                                              @RequestParam(defaultValue = "false") boolean history) throws IOException {
-        byte[] archive = archives.export(actor(), spaceId, history);
-        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION,
-                ContentDisposition.attachment().filename("knowledge-base.zip").build().toString())
-                .header(HttpHeaders.CACHE_CONTROL, "no-store").body(archive);
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
+    public void exportArchive(@RequestParam long spaceId, @RequestParam(defaultValue = "false") boolean history,
+                              HttpServletResponse response) throws IOException {
+        Path archive = Files.createTempFile("kb-export-", ".zip");
+        try {
+            archives.export(actor(), spaceId, history, archive);
+            response.setContentType("application/zip");
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
+                    ContentDisposition.attachment().filename("knowledge-base.zip").build().toString());
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+            response.setContentLengthLong(Files.size(archive));
+            Files.copy(archive, response.getOutputStream());
+        } finally {
+            Files.deleteIfExists(archive);
+        }
     }
 
     @PostMapping(value = "/archive", consumes = "application/zip")

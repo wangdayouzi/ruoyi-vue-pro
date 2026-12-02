@@ -6,6 +6,7 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.*;
 import cn.iocoder.yudao.module.reagent.dal.dataobject.*;
 import cn.iocoder.yudao.module.reagent.dal.mysql.*;
@@ -49,7 +50,8 @@ public class SampleUrgentService {
     @LogRecord(type = "试剂管理-加急入库", subType = "删除预约",
             bizNo = "{{#id}}", success = "删除预约，处理记录编号 {{#urgentLogId}}")
     public void delete(Long id,Integer revision) {
-        if(!permissions.hasAnyPermissions(userId(),"reagent:sample-urgent:update")) throw invalidParamException("需要修改预约权限");
+        if(!permissions.hasAnyPermissions(userId(),"reagent:sample-urgent:update") && !isSuperAdmin())
+            throw invalidParamException("需要修改预约权限");
         var row=lock(id,revision);
         requireEditor(row);
         notificationQueues.getObject().cancel("sample-urgent:"+id);
@@ -219,9 +221,18 @@ public class SampleUrgentService {
     }
 
     private void requireEditor(SampleUrgentDO row) {
-        if (!SampleUrgentRules.isParty(row, userId()) && !permissions.hasAnyRoles(userId(), "super_admin")) {
+        if (!SampleUrgentRules.isParty(row, userId()) && !isSuperAdmin()) {
             throw invalidParamException("仅提交人、预约人或系统管理员可修改或删除需求");
         }
+    }
+
+    private boolean isSuperAdmin() {
+        var loginUser = SecurityFrameworkUtils.getLoginUser();
+        if (loginUser.getTenantId() == null) {
+            return permissions.hasAnyRoles(loginUser.getId(), "super_admin");
+        }
+        return TenantUtils.execute(loginUser.getTenantId(),
+                () -> permissions.hasAnyRoles(loginUser.getId(), "super_admin"));
     }
 
     private void owner(SampleUrgentDO row) {
@@ -233,7 +244,15 @@ public class SampleUrgentService {
     private boolean canHandle() { return permissions.hasAnyPermissions(userId(),"reagent:sample-urgent:handle"); }
     private void handlePermission() { if(!canHandle()) throw invalidParamException("需要样品组处理权限"); }
     private Long userId() { return Objects.requireNonNull(SecurityFrameworkUtils.getLoginUserId()); }
-    private String userName() { return users.getUser(userId()).getNickname(); }
+    private String userName() {
+        String nickname = SecurityFrameworkUtils.getLoginUserNickname();
+        if (!SampleUrgentRules.blank(nickname)) {
+            return nickname;
+        }
+        var user = users.getUser(userId());
+        return user == null || SampleUrgentRules.blank(user.getNickname())
+                ? userId().toString() : user.getNickname();
+    }
     private void log(Long id,String action,String content) {
         log(id, action, content, false);
     }

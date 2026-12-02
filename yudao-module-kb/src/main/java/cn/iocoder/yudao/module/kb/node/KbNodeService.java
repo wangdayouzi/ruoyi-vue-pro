@@ -64,7 +64,11 @@ public class KbNodeService {
 
     public record UpdateAcl(@Positive long revision, @NotNull AclMode mode,
                             @Size(max = 500) List<@NotNull @Valid GrantInput> grants,
-                            boolean retainVisitor) {
+                            boolean retainVisitor, boolean revokePublicLinks) {
+        public UpdateAcl(long revision, AclMode mode, List<GrantInput> grants, boolean retainVisitor) {
+            this(revision, mode, grants, retainVisitor, false);
+        }
+
         public UpdateAcl(long revision, AclMode mode, List<GrantInput> grants) {
             this(revision, mode, grants, false);
         }
@@ -92,7 +96,11 @@ public class KbNodeService {
 
         long rootActions() {
             long cap = Action.mask(space.actions());
-            return defaults == null ? cap : cap & union(defaults);
+            if (defaults == null || space.canManage()) {
+                return cap;
+            }
+            long companyRead = space.visibility() == Visibility.INTERNAL ? PUBLIC_DEFAULT : 0;
+            return cap & (union(defaults) | companyRead);
         }
 
         List<Node> path(long id) {
@@ -127,14 +135,48 @@ public class KbNodeService {
                 return 0;
             }
             for (Node node : path) {
-                if (node.aclMode() == AclMode.EXPLICIT) {
-                    result = cap & union(grants.getOrDefault(node.id(), List.of()));
-                }
+                result = inheritedActions(node, result, cap);
                 if (!has(result, Action.VIEW)) {
                     return 0;
                 }
             }
             return result;
+        }
+
+        private long inheritedActions(Node node, long parentActions, long cap) {
+            return node.aclMode() == AclMode.EXPLICIT
+                    ? cap & union(grants.getOrDefault(node.id(), List.of())) : parentActions;
+        }
+
+        List<Long> visibleDocumentIds() {
+            long root = rootActions();
+            if (!has(root, Action.VIEW)) {
+                return List.of();
+            }
+            long cap = Action.mask(space.actions());
+            Map<Long, List<Node>> children = items.values().stream().filter(node -> node.recycledAt() == null)
+                    .collect(Collectors.groupingBy(node -> node.parentId() == null ? 0L : node.parentId()));
+            record Visit(Node node, long parentActions) {
+            }
+            var pending = new ArrayDeque<Visit>();
+            children.getOrDefault(0L, List.of()).forEach(node -> pending.add(new Visit(node, root)));
+            List<Long> visible = new ArrayList<>();
+            while (!pending.isEmpty()) {
+                Visit visit = pending.removeFirst();
+                Node node = visit.node();
+                if (node.draft() && node.createdBy() != actor.userId() && !sharedDrafts.contains(node.id())) {
+                    continue;
+                }
+                long actions = inheritedActions(node, visit.parentActions(), cap);
+                if (!has(actions, Action.VIEW)) {
+                    continue;
+                }
+                if (node.type() == NodeType.DOCUMENT && !node.draft()) {
+                    visible.add(node.id());
+                }
+                children.getOrDefault(node.id(), List.of()).forEach(child -> pending.add(new Visit(child, actions)));
+            }
+            return visible;
         }
 
         Long inheritedFrom(long nodeId) {
@@ -155,6 +197,10 @@ public class KbNodeService {
                 .map(node -> view(node, tree.actions(node.id()))).filter(Objects::nonNull)
                 .sorted(java.util.Comparator.comparing(NodeView::type).reversed()
                         .thenComparing(NodeView::title).thenComparingLong(NodeView::id)).toList());
+    }
+
+    public List<Long> visibleDocumentIds(Principal actor, long spaceId) {
+        return treeFor(actor, spaceId).visibleDocumentIds();
     }
 
     public NodeView get(Principal actor, long id) {
@@ -325,6 +371,13 @@ public class KbNodeService {
     public void updateAcl(Principal actor, long id, UpdateAcl input) {
         Tree tree = lockedTree(actor, id);
         Node node = requireVersion(tree, id, input.revision(), Action.GRANT);
+        if (input.revokePublicLinks() && !tree.space().canManage()) {
+            throw exception(FORBIDDEN);
+        }
+        if (input.revokePublicLinks() && input.mode() == node.aclMode() && input.grants() == null) {
+            revokeSubtreeShares(actor, node);
+            return;
+        }
         List<Grant> grants;
         if (input.mode() == AclMode.INHERIT) {
             if (input.grants() != null && !input.grants().isEmpty()) {
@@ -347,7 +400,17 @@ public class KbNodeService {
             throw invalidParamException("请提交节点授权");
         }
         nodes.replaceAcl(id, input.mode(), grants);
+        if (input.revokePublicLinks()) {
+            revokeSubtreeShares(actor, node);
+        }
         audit(actor, node.spaceId(), id, "NODE_ACL_UPDATED");
+    }
+
+    private void revokeSubtreeShares(Principal actor, Node node) {
+        int revoked = store.revokePublicSharesInSubtree(node.spaceId(), node.id(), actor.userId());
+        if (revoked > 0) {
+            audit(actor, node.spaceId(), node.id(), "PUBLIC_SHARES_REVOKED_" + revoked);
+        }
     }
 
     public List<GrantInput> defaultAcl(Principal actor, long spaceId) {
@@ -359,7 +422,8 @@ public class KbNodeService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void setDefaultAcl(Principal actor, long spaceId, long revision, List<GrantInput> input) {
+    public void setDefaultAcl(Principal actor, long spaceId, long revision, List<GrantInput> input,
+                              boolean revokePublicLinks) {
         lockSpace(spaceId);
         Tree tree = treeFor(actor, spaceId);
         if (!tree.space().canManage()) {
@@ -368,9 +432,17 @@ public class KbNodeService {
         if (tree.space().revision() != revision) {
             throw exception(CONFLICT);
         }
+        if (input == null) {
+            if (!revokePublicLinks) throw invalidParamException("请提交默认授权");
+            spaces.revokePublicLinks(actor, spaceId);
+            return;
+        }
         List<Grant> grants = spaces.validateNodeGrants(input);
         assertDelegable(grants, Action.mask(tree.space().actions()));
         nodes.replaceDefaultAcl(spaceId, grants);
+        if (revokePublicLinks) {
+            spaces.revokePublicLinks(actor, spaceId);
+        }
         store.audit(actor.userId(), auditOrg(actor), spaceId, "SPACE_DEFAULT_ACL_UPDATED");
     }
 
@@ -378,10 +450,8 @@ public class KbNodeService {
         if (inheritsFrom != null) {
             return tree.grants().getOrDefault(inheritsFrom, List.of());
         }
-        if (tree.defaults() != null) {
-            return tree.defaults();
-        }
-        var grants = new ArrayList<>(store.grants(tree.space().id()));
+        var grants = new ArrayList<>(tree.defaults() == null
+                ? store.grants(tree.space().id()) : tree.defaults());
         if (tree.space().visibility() == Visibility.INTERNAL) {
             grants.add(new Grant(SubjectType.SPACE_VISITOR, 0, false, PUBLIC_DEFAULT, null));
         }

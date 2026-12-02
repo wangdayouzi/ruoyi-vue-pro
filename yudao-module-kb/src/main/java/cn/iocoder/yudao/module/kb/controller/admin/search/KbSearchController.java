@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId;
 
@@ -30,6 +32,12 @@ public class KbSearchController {
     @PreAuthorize("@ss.hasPermission('kb:document:query')")
     public CommonResult<PageResult<KbSearchService.Result>> page(@Valid KbSearchService.Query query) {
         return success(search.search(actor(), query));
+    }
+
+    @GetMapping("/labels")
+    @PreAuthorize("@ss.hasPermission('kb:document:query')")
+    public CommonResult<List<String>> searchLabels(@RequestParam(required = false) Long spaceId) {
+        return success(search.searchLabels(actor(), spaceId));
     }
 
     @PostMapping("/rebuild")

@@ -73,7 +73,7 @@ services:
       REDIS_HOST: ${REDIS_HOST:-yudao-redis}
       YUDAO_KB_PRIVATE_STORAGE: /data/yudao/kb-private
       YUDAO_KB_RETIRE_LEGACY: ${YUDAO_KB_RETIRE_LEGACY:-false}
-      KB_SEARCH_INDEX: ${KB_SEARCH_INDEX:-kb-document-v1}
+      KB_SEARCH_INDEX: kb-document-v1
       YUDAO_OPENSEARCH_URL: ${YUDAO_OPENSEARCH_URL-https://opensearch:9200}
       YUDAO_OPENSEARCH_USERNAME: ${YUDAO_OPENSEARCH_USERNAME:-pms_search}
       YUDAO_OPENSEARCH_PASSWORD: ${YUDAO_OPENSEARCH_PASSWORD:-}
@@ -95,6 +95,7 @@ services:
       - ./kb-private:/data/yudao/kb-private
       - ./uploadfile:/data/yudao/uploadfile
       - ./logs/server:/root/logs
+      - /home/yudao/fonts:/usr/local/share/fonts/secure-disk:ro,z
     command: java ${JAVA_OPTS} -jar /app.jar
     extra_hosts:
       - "host.docker.internal:host-gateway"

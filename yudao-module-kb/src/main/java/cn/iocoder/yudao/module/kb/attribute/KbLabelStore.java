@@ -11,20 +11,21 @@ import java.util.List;
 public class KbLabelStore {
     private final JdbcTemplate jdbc;
 
-    public record Label(long id, String name) {
+    public record Label(long id, String name, String color) {
     }
 
     public List<Label> list(long spaceId) {
-        return jdbc.query("SELECT id,name FROM kb_label WHERE space_id=? ORDER BY name,id",
-                (row, index) -> new Label(row.getLong(1), row.getString(2)), spaceId);
+        return jdbc.query("SELECT id,name,color FROM kb_label WHERE space_id=? ORDER BY name,id",
+                (row, index) -> new Label(row.getLong(1), row.getString(2), row.getString(3)), spaceId);
     }
 
-    public void insert(long spaceId, String name) {
-        jdbc.update("INSERT INTO kb_label(space_id,name) VALUES (?,?)", spaceId, name);
+    public void insert(long spaceId, String name, String color) {
+        jdbc.update("INSERT INTO kb_label(space_id,name,color) VALUES (?,?,?)", spaceId, name, color);
     }
 
-    public boolean rename(long spaceId, long id, String name) {
-        return jdbc.update("UPDATE kb_label SET name=? WHERE id=? AND space_id=?", name, id, spaceId) > 0;
+    public boolean update(long spaceId, long id, String name, String color) {
+        return jdbc.update("UPDATE kb_label SET name=?,color=COALESCE(?,color) WHERE id=? AND space_id=?",
+                name, color, id, spaceId) > 0;
     }
 
     public boolean exists(long spaceId, long id) {

@@ -23,7 +23,7 @@ public class KbNodeStore {
     public enum AclMode { INHERIT, EXPLICIT }
 
     public record Node(long id, long spaceId, Long parentId, NodeType type, String title,
-                       AclMode aclMode, long revision, long createdBy, Instant recycledAt, boolean draft) {
+                       AclMode aclMode, long revision, long createdBy, Instant createdAt, Instant recycledAt, boolean draft) {
     }
 
     public record NodeGrant(long nodeId, Grant grant) {
@@ -34,7 +34,8 @@ public class KbNodeStore {
         return new Node(row.getLong("id"), row.getLong("space_id"), row.getObject("parent_id", Long.class),
                 NodeType.valueOf(row.getString("node_type")), row.getString("title"),
                 AclMode.valueOf(row.getString("acl_mode")), row.getLong("revision"), row.getLong("created_by"),
-                recycled == null ? null : recycled.toInstant(), row.getBoolean("draft"));
+                row.getTimestamp("created_at").toInstant(), recycled == null ? null : recycled.toInstant(),
+                row.getBoolean("draft"));
     };
     private static final RowMapper<Grant> GRANT = (row, index) -> {
         Timestamp expires = row.getTimestamp("expires_at");

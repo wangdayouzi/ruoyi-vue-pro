@@ -90,7 +90,7 @@ public class KbRecycleService {
     }
 
     @Scheduled(cron = "${yudao.kb.cleanup-cron:-}", zone = "Asia/Shanghai")
-    public void cleanup() {
+    public void purgeExpiredRecycleItems() {
         List<Item> expired = jdbc.query("""
                 SELECT id,space_id,parent_id,title,revision,recycled_at FROM kb_node
                 WHERE id=recycle_root_id AND recycled_at<=CURRENT_TIMESTAMP-INTERVAL '30 day'
@@ -106,6 +106,10 @@ public class KbRecycleService {
                 store.auditNode(0, null, root.spaceId(), root.id(), "RECYCLE_EXPIRED");
             });
         }
+    }
+
+    @Scheduled(cron = "${yudao.kb.file-cleanup-cron:0 */15 * * * *}", zone = "Asia/Shanghai")
+    public void cleanupFiles() {
         transactions.executeWithoutResult(status -> jdbc.update("""
                 WITH removed AS (
                   DELETE FROM kb_attachment WHERE id IN (
@@ -123,7 +127,8 @@ public class KbRecycleService {
                 files.remove(id);
                 jdbc.update("DELETE FROM kb_file_cleanup WHERE attachment_id=?", id);
             } catch (java.io.IOException failure) {
-                log.warn("知识库私有文件清理失败，异常类型 {}", failure.getClass().getSimpleName());
+                jdbc.update("UPDATE kb_file_cleanup SET queued_at=CURRENT_TIMESTAMP WHERE attachment_id=?", id);
+                log.warn("知识库私有文件清理失败，附件 {}，异常类型 {}", id, failure.getClass().getSimpleName());
             }
         }
     }

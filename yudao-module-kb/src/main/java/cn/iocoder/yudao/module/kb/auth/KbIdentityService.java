@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -53,9 +54,22 @@ public class KbIdentityService {
                 && TenantUtils.execute(PLATFORM_TENANT, () -> permissions.hasAnyRoles(userId, "super_admin"));
         return new Principal(userId, platformAdmin, organizations,
                 ancestors(organizations, store.organizations(), KbStore.Organization::id, KbStore.Organization::parentId),
-                departments, departments.isEmpty() ? Set.of()
+                departments, departments.isEmpty() ? Set.of() : tenantAccount
+                        ? store.liveDepartmentAncestors(tenantId, account.getDeptId())
                         : ancestors(departments, store.departments(), KbStore.Department::id, KbStore.Department::parentId),
                 adminOrganizations);
+    }
+
+    public String displayName(long userId) {
+        var account = TenantUtils.executeIgnore(() -> users.getUser(userId));
+        return account == null ? null : account.getNickname();
+    }
+
+    public Map<Long, String> displayNames(List<Long> userIds) {
+        if (userIds.isEmpty()) return Map.of();
+        return TenantUtils.executeIgnore(() -> users.getUserList(userIds)).stream()
+                .filter(user -> user.getNickname() != null && !user.getNickname().isBlank())
+                .collect(Collectors.toMap(AdminUserRespDTO::getId, AdminUserRespDTO::getNickname));
     }
 
     public boolean enabledAccount(long userId) {

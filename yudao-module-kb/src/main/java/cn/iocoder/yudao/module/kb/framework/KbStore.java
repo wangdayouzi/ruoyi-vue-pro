@@ -10,6 +10,8 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -80,6 +82,23 @@ public class KbStore {
                 JOIN system_dept sd ON sd.id=d.source_department_id AND sd.tenant_id=d.source_tenant_id
                 WHERE d.source_tenant_id=? AND d.source_department_id=? AND d.enabled AND sd.status=0 AND sd.deleted=0
                 """, Long.class, tenantId, sourceDepartmentId);
+    }
+
+    public Set<Long> liveDepartmentAncestors(long tenantId, long departmentId) {
+        return new LinkedHashSet<>(jdbc.queryForList("""
+                WITH RECURSIVE ancestors(id) AS (
+                    SELECT parent_id FROM system_dept
+                    WHERE id=? AND tenant_id=? AND status=0 AND deleted=0
+                    UNION
+                    SELECT d.parent_id FROM ancestors a JOIN system_dept d ON d.id=a.id
+                    WHERE d.tenant_id=? AND d.status=0 AND d.deleted=0
+                )
+                SELECT mapped.id FROM ancestors a
+                JOIN system_dept d ON d.id=a.id AND d.tenant_id=? AND d.status=0 AND d.deleted=0
+                JOIN kb_department mapped ON mapped.source_department_id=d.id AND mapped.source_tenant_id=d.tenant_id
+                JOIN kb_org_department_source s ON s.source_tenant_id=mapped.source_tenant_id AND s.org_id=mapped.org_id
+                WHERE mapped.enabled AND d.id<>?
+                """, Long.class, departmentId, tenantId, tenantId, tenantId, departmentId));
     }
 
     public List<Department> departments() {
@@ -240,6 +259,19 @@ public class KbStore {
                 FROM kb_node n WHERE n.id=s.node_id AND n.space_id=?
                   AND s.share_scope='PUBLIC' AND s.revoked_at IS NULL AND s.expires_at>CURRENT_TIMESTAMP
                 """, actor, spaceId);
+    }
+
+    public int revokePublicSharesInSubtree(long spaceId, long rootId, long actor) {
+        return jdbc.update("""
+                WITH RECURSIVE subtree(id) AS (
+                    SELECT id FROM kb_node WHERE id=? AND space_id=?
+                    UNION
+                    SELECT n.id FROM kb_node n JOIN subtree parent ON parent.id=n.parent_id WHERE n.space_id=?
+                )
+                UPDATE kb_share SET revoked_at=CURRENT_TIMESTAMP,revoked_by=?
+                WHERE node_id IN (SELECT id FROM subtree) AND share_scope='PUBLIC'
+                  AND revoked_at IS NULL AND expires_at>CURRENT_TIMESTAMP
+                """, rootId, spaceId, spaceId, actor);
     }
 
     public void audit(long actor, Long actorOrg, Long spaceId, String action) {

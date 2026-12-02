@@ -2,39 +2,80 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.iocoder.yudao.module.reagent.dal.mysql.ReagentFlatSourceMapper">
 
-    <!-- 正式库入库单明细：明细 join 主表取 入库单号/供应商/仓库；剩余数量取明细行批次级 remaining_qty；
-         仅同步 宁波试剂仓库 / 上海试剂仓库 两个仓库（如要改仓库，改下面 IN 列表即可） -->
-    <select id="selectInboundLineForFlat" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentInboundFlatDTO">
-        SELECT l.src_line_id       AS srcLineId,
-               l.src_receipt_id    AS srcReceiptId,
-               m.bas_id            AS basId,
-               m.vendor_name       AS vendorName,
-               m.warehouse_name    AS warehouseName,
-               l.item_code         AS itemCode,
-               l.item_name         AS itemName,
-               l.brand             AS brand,
-               l.spec              AS spec,
-               l.batch_no          AS batchNo,
-               l.expire_date       AS expireDate,
-               l.qty               AS qty,
-               l.remaining_qty     AS amountLeft,
-               l.storage_location  AS storageLocation,
-               l.item_category     AS itemCategory,
-               l.category_key      AS categoryKey
-        FROM mes_pm_inbound_line l
-        JOIN mes_pm_inbound m ON m.src_receipt_id = l.src_receipt_id
-        WHERE l.category_key IS NOT NULL AND l.category_key &lt;&gt; ''
-          AND m.warehouse_name IN ('宁波试剂仓库', '上海试剂仓库')
-        <if test="lastSyncTime != null">
-          AND l.sync_time &gt; #{lastSyncTime}
-        </if>
+    <select id="selectStagedInbound" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentInboundFlatDTO">
+        WITH requisition AS (
+            SELECT upper(btrim(src_line_receipt_id)) AS line_key, sum(qty) AS qty
+            FROM stg_pm_requisition
+            GROUP BY 1
+        ), return_in AS (
+            SELECT upper(btrim(r.src_line_receipt_id)) AS line_key, sum(ret.qty) AS qty
+            FROM stg_pm_return_in ret
+            JOIN stg_pm_requisition r ON upper(btrim(r.src_line_id)) = upper(btrim(ret.src_line_receipt_id))
+            GROUP BY 1
+        ), return_out AS (
+            SELECT upper(btrim(src_line_receipt_id)) AS line_key, sum(qty) AS qty
+            FROM stg_pm_return_out
+            GROUP BY 1
+        )
+        SELECT i.src_line_id, i.src_receipt_id, i.bas_id, i.vendor_name, i.warehouse_name,
+               i.item_code, i.item_name, i.brand, i.spec, i.batch_no, i.expire_date,
+               i.qty, i.storage_location, i.item_category, btrim(i.catalog_no) AS category_key,
+               coalesce(i.qty, 0) - coalesce(q.qty, 0) + coalesce(ri.qty, 0) - coalesce(ro.qty, 0) AS amount_left
+        FROM stg_pm_inbound i
+        LEFT JOIN requisition q ON q.line_key = upper(btrim(i.src_line_id))
+        LEFT JOIN return_in ri ON ri.line_key = upper(btrim(i.src_line_id))
+        LEFT JOIN return_out ro ON ro.line_key = upper(btrim(i.src_line_id))
+        WHERE nullif(btrim(i.src_line_id), '') IS NOT NULL
+          AND nullif(btrim(i.src_receipt_id), '') IS NOT NULL
+          AND i.warehouse_name IN ('宁波试剂仓库', '上海试剂仓库')
     </select>
 
-    <!-- 物料分类树（mes_md_item_type）：id / code(分类键) / parent_id / name(关键词识别) -->
-    <select id="selectItemTypeTree" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentItemTypeTreeDTO">
-        SELECT id, code, parent_id AS parentId, name
-        FROM mes_md_item_type
-        WHERE code IS NOT NULL AND code &lt;&gt; ''
+    <update id="lockSnapshot">
+        LOCK TABLE public.reagent_erp_inbound_snapshot IN SHARE ROW EXCLUSIVE MODE
+    </update>
+
+    <insert id="upsertSnapshot">
+        INSERT INTO public.reagent_erp_inbound_snapshot
+          (src_line_id, src_receipt_id, bas_id, vendor_name, warehouse_name, item_code, item_name,
+           brand, spec, batch_no, expire_date, qty, storage_location, item_category, category_key, amount_left, last_refresh_batch)
+        VALUES
+        <foreach collection="rows" item="row" separator=",">
+          (#{row.srcLineId}, #{row.srcReceiptId}, #{row.basId}, #{row.vendorName}, #{row.warehouseName}, #{row.itemCode},
+           #{row.itemName}, #{row.brand}, #{row.spec}, #{row.batchNo}, #{row.expireDate}, #{row.qty},
+           #{row.storageLocation}, #{row.itemCategory}, #{row.categoryKey}, #{row.amountLeft}, #{batch})
+        </foreach>
+        ON CONFLICT (src_line_id) DO UPDATE SET
+           src_receipt_id = EXCLUDED.src_receipt_id,
+           bas_id = EXCLUDED.bas_id,
+           vendor_name = EXCLUDED.vendor_name,
+           warehouse_name = EXCLUDED.warehouse_name,
+           item_code = EXCLUDED.item_code,
+           item_name = EXCLUDED.item_name,
+           brand = EXCLUDED.brand,
+           spec = EXCLUDED.spec,
+           batch_no = EXCLUDED.batch_no,
+           expire_date = EXCLUDED.expire_date,
+           qty = EXCLUDED.qty,
+           storage_location = EXCLUDED.storage_location,
+           item_category = EXCLUDED.item_category,
+           category_key = EXCLUDED.category_key,
+           amount_left = EXCLUDED.amount_left,
+           last_refresh_batch = EXCLUDED.last_refresh_batch
+    </insert>
+
+    <select id="selectSnapshotBatch" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentInboundFlatDTO">
+        SELECT src_line_id, src_receipt_id, bas_id, vendor_name, warehouse_name, item_code, item_name,
+               brand, spec, batch_no, expire_date, qty, storage_location, item_category, category_key, amount_left
+        FROM public.reagent_erp_inbound_snapshot
+        WHERE last_refresh_batch = #{batch}
+    </select>
+
+    <select id="countExistingLinesMissingFromBatch" resultType="long">
+        SELECT count(*)
+        FROM reagent_base_flat f
+        WHERE f.status = 0 AND f.deleted = 0 AND f.src_receipt_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM public.reagent_erp_inbound_snapshot s WHERE s.src_line_id = f.src_line_id
+                          AND s.last_refresh_batch = #{batch})
     </select>
 
 </mapper>

@@ -25,7 +25,10 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.NOT_FOUND;
@@ -44,13 +47,14 @@ public class KbAttributeService {
                              boolean required, boolean enabled, int sortOrder) {
     }
 
-    public record DefinitionInput(@NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{1,63}") String code,
+    public record DefinitionInput(@Pattern(regexp = "(?:[a-z][a-z0-9_]{1,63})?") String code,
                                   @NotBlank @Size(max = 120) String name, @NotNull Type type,
                                   @NotNull @Size(max = 100) List<@NotBlank @Size(max = 120) String> options,
                                   boolean required, boolean enabled, int sortOrder) {
     }
 
-    public record Metadata(long revision, List<Definition> definitions, Map<String, String> values, List<String> labels) {
+    public record Metadata(long revision, List<Definition> definitions, Map<String, String> values,
+                           List<String> labels, Map<String, String> labelColors) {
     }
 
     public record Update(@Positive long revision, @NotNull @Size(max = 200) Map<String, @Size(max = 5000) String> values,
@@ -81,7 +85,10 @@ public class KbAttributeService {
         if (optionType && options.isEmpty() || !optionType && !options.isEmpty()) {
             throw invalidParamException("字段类型与选项不匹配");
         }
-        Definition old = definitions(spaceId).stream().filter(field -> field.code().equals(input.code()))
+        List<Definition> fields = definitions(spaceId);
+        String code = input.code() == null || input.code().isEmpty()
+                ? nextCode(input.name(), fields) : input.code();
+        Definition old = fields.stream().filter(field -> field.code().equals(code))
                 .findFirst().orElse(null);
         if (old != null && old.type() != input.type() && Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM kb_attribute_value WHERE definition_id=?)
@@ -93,7 +100,7 @@ public class KbAttributeService {
                 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (space_id,code) DO UPDATE
                 SET name=EXCLUDED.name,value_type=EXCLUDED.value_type,options=EXCLUDED.options,
                     required=EXCLUDED.required,enabled=EXCLUDED.enabled,sort_order=EXCLUDED.sort_order
-                """, spaceId, input.code(), input.name().trim(), input.type().name(), write(options),
+                """, spaceId, code, input.name().trim(), input.type().name(), write(options),
                 input.required(), input.enabled(), input.sortOrder());
         jdbc.update("""
                 INSERT INTO kb_search_event(node_id,operation)
@@ -102,11 +109,38 @@ public class KbAttributeService {
         store.audit(actor.userId(), auditOrg(actor), spaceId, "ATTRIBUTE_DEFINITION_UPDATED");
     }
 
+    private static String nextCode(String name, List<Definition> fields) {
+        String base = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_")
+                .replaceAll("^_+|_+$", "");
+        if (base.isEmpty()) {
+            base = "field";
+        } else if (base.length() < 2 || !Character.isLetter(base.charAt(0))) {
+            base = "field_" + base;
+        }
+        Set<String> used = fields.stream().map(Definition::code).collect(Collectors.toSet());
+        String code = base.substring(0, Math.min(64, base.length()));
+        for (int number = 2; used.contains(code); number++) {
+            String suffix = "_" + number;
+            code = base.substring(0, Math.min(64 - suffix.length(), base.length())) + suffix;
+        }
+        return code;
+    }
+
     public Metadata metadata(Principal actor, long nodeId) {
         var node = nodes.require(actor, nodeId, Action.VIEW);
         if (node.type() != NodeType.DOCUMENT) throw exception(NOT_FOUND);
+        Map<String, String> labelColors = new LinkedHashMap<>();
+        List<String> names = jdbc.query("""
+                SELECT l.name,l.color FROM kb_document_label dl JOIN kb_label l ON l.id=dl.label_id
+                WHERE dl.node_id=? ORDER BY l.name
+                """, (row, index) -> {
+            String name = row.getString("name");
+            String color = row.getString("color");
+            if (color != null) labelColors.put(name, color);
+            return name;
+        }, nodeId);
         return new Metadata(node.revision(), definitions(node.spaceId()).stream().filter(Definition::enabled).toList(),
-                values(nodeId), labels(nodeId));
+                values(nodeId), names, labelColors);
     }
 
     @Transactional(rollbackFor = Exception.class)

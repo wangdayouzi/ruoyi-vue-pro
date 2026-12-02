@@ -86,7 +86,7 @@ services:
       REDIS_HOST: ${REDIS_HOST:-yudao-test-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      KB_SEARCH_INDEX: ${KB_SEARCH_INDEX:-kb-test-document-v1}
+      KB_SEARCH_INDEX: kb-test-document-v1
       YUDAO_OPENSEARCH_URL: https://opensearch:9200
       YUDAO_OPENSEARCH_USERNAME: pms_search
       YUDAO_OPENSEARCH_PASSWORD: ${YUDAO_OPENSEARCH_PASSWORD:?请在测试 .env 设置测试 OpenSearch 密码}
@@ -102,6 +102,7 @@ services:
       ONLYOFFICE_CALLBACK_URL: ${ONLYOFFICE_CALLBACK_URL:-http://yudao-test-server:48080/admin-api/amf/onlyoffice/callback}
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?请在测试 .env 设置独立的 ONLYOFFICE_JWT_SECRET}
       FILE_STORAGE_PATH: ${FILE_STORAGE_PATH:-/data/yudao/uploadfile}
+      YUDAO_KB_PRIVATE_STORAGE: /data/yudao/kb-private
     volumes:
       - ./yudao-server/yudao-server.jar:/app.jar:ro
       - type: bind
@@ -111,7 +112,9 @@ services:
         bind:
           create_host_path: false
       - ./uploadfile:/data/yudao/uploadfile
+      - ./kb-private:/data/yudao/kb-private
       - ./logs/server:/root/logs
+      - /home/yudao/fonts:/usr/local/share/fonts/secure-disk:ro,z
     command: java ${JAVA_OPTS} -jar /app.jar
     extra_hosts:
       - "host.docker.internal:host-gateway"

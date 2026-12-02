@@ -39,6 +39,22 @@ public class SecureDiskPdfRenderer {
         fillPermissions(document, permissions, "read", "R", 5);
         fillPermissions(document, permissions, "write", "W", 6);
 
+        return savePdf(document);
+    }
+
+    public byte[] renderNingbo(byte[] template, String project, String accounts, String instrument,
+                              String path, String permissions) throws Exception {
+        Document document = new Document(new ByteArrayInputStream(template));
+        replace(document, token("project_id"), project);
+        replace(document, token("user_name"), accounts);
+        replace(document, token("instrument"), instrument);
+        replace(document, token("paths"), path);
+        replace(document, token("permissions"), permissions);
+        replace(document, token("form_no"), "________________");
+        return savePdf(document);
+    }
+
+    private byte[] savePdf(Document document) throws Exception {
         document.updatePageLayout();
         if (document.getPageCount() != 1) {
             throw invalid("表单超出一页，请减少目录数量或联系管理员检查模板");
