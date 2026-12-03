@@ -4,7 +4,7 @@
 
     <!-- 批量 upsert 试剂基础数据(扁平)：按 src_line_id 幂等；storage_temp 不进更新（手工维护不被同步覆盖） -->
     <insert id="batchUpsertFlat">
-        INSERT INTO reagent_base_flat
+        INSERT INTO public.reagent_base_flat
           (bas_id, reagent_code, reagent_name, vendor, brand, warehouse, cat_no, spec, lot_no, expire_date,
            amount_left, storage_location, item_category, category_key,
            src_line_id, src_receipt_id, status, sync_batch, sync_time,
@@ -45,7 +45,7 @@
 
     <!-- ERP 中间库按窗口累积，快照没有覆盖的历史记录保留原状态。 -->
     <update id="disableExcludedSnapshotLines">
-        UPDATE reagent_base_flat
+        UPDATE public.reagent_base_flat
         SET status = 1
         WHERE status = 0 AND deleted = 0 AND sync_batch IS DISTINCT FROM #{batch}
           AND src_line_id IN (SELECT src_line_id FROM public.reagent_erp_inbound_snapshot

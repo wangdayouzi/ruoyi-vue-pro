@@ -8,7 +8,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -124,12 +127,45 @@ public class KbStore {
     }
 
     public List<Space> spaces() {
-        return jdbc.query("SELECT * FROM kb_space ORDER BY id DESC", SPACE);
+        return jdbc.query("SELECT * FROM kb_space WHERE deleted_at IS NULL ORDER BY id DESC", SPACE);
     }
 
     public Space space(long id, boolean lock) {
-        String sql = lock ? "SELECT * FROM kb_space WHERE id=? FOR UPDATE" : "SELECT * FROM kb_space WHERE id=?";
+        String sql = "SELECT * FROM kb_space WHERE id=? AND deleted_at IS NULL" + (lock ? " FOR UPDATE" : "");
         return jdbc.query(sql, SPACE, id).stream().findFirst().orElse(null);
+    }
+
+    public record DeletedSpace(long id, long orgId, String name, long revision, Instant deletedAt) {
+    }
+
+    public List<DeletedSpace> deletedSpaces(long administrator) {
+        return jdbc.query("""
+                SELECT s.id,s.org_id,s.name,s.revision,s.deleted_at
+                FROM kb_space s JOIN kb_space_admin a ON a.space_id=s.id
+                WHERE a.user_id=? AND s.deleted_at IS NOT NULL ORDER BY s.deleted_at DESC,s.id DESC
+                """, this::mapDeletedSpace, administrator);
+    }
+
+    public DeletedSpace lockDeletedSpace(long id) {
+        return jdbc.query("""
+                SELECT id,org_id,name,revision,deleted_at FROM kb_space WHERE id=? AND deleted_at IS NOT NULL FOR UPDATE
+                """, this::mapDeletedSpace, id).stream().findFirst().orElse(null);
+    }
+
+    private DeletedSpace mapDeletedSpace(ResultSet row, int index) throws SQLException {
+        return new DeletedSpace(row.getLong("id"), row.getLong("org_id"), row.getString("name"),
+                row.getLong("revision"), row.getTimestamp("deleted_at").toInstant());
+    }
+
+    public void markSpaceDeleted(long id, Long actorId) {
+        jdbc.update("""
+                UPDATE kb_space SET deleted_at=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE NULL END,
+                    deleted_by=?,revision=revision+1 WHERE id=?
+                """, actorId != null, actorId, id);
+        jdbc.update("""
+                INSERT INTO kb_search_event(node_id,operation)
+                SELECT node_id,'UPSERT' FROM kb_document WHERE space_id=? AND published_at IS NOT NULL
+                """, id);
     }
 
     public List<Grant> grants(long spaceId) {

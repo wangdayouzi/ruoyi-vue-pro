@@ -28,7 +28,8 @@ public class KbInteractionService {
 
     public enum Kind { FAVORITE, RECENT }
 
-    public record Comment(long id, Long parentId, long authorId, String body, Instant createdAt, boolean deleted) {
+    public record Comment(long id, Long parentId, long authorId, String authorName,
+                          String body, Instant createdAt, boolean deleted) {
     }
 
     public record AddComment(@Positive Long parentId, @NotBlank @Size(max = 2000) String body) {
@@ -44,10 +45,15 @@ public class KbInteractionService {
     public Interactions get(Principal actor, long id) {
         requireDocument(actor, id, Action.VIEW, false);
         List<Comment> comments = jdbc.query("""
-                SELECT id,parent_id,author_id,CASE WHEN deleted_at IS NULL THEN body ELSE '' END,
-                    created_at,deleted_at IS NOT NULL FROM kb_comment WHERE node_id=? ORDER BY id
-                """, (row, index) -> new Comment(row.getLong(1), row.getObject(2, Long.class), row.getLong(3),
-                row.getString(4), row.getTimestamp(5).toInstant(), row.getBoolean(6)), id);
+                SELECT c.id,c.parent_id,c.author_id,NULLIF(BTRIM(u.nickname),'') AS author_name,
+                    CASE WHEN c.deleted_at IS NULL THEN c.body ELSE '' END AS body,
+                    c.created_at,c.deleted_at IS NOT NULL AS deleted
+                FROM kb_comment c
+                LEFT JOIN system_users u ON u.id=c.author_id AND u.deleted=0
+                WHERE c.node_id=? ORDER BY c.id
+                """, (row, index) -> new Comment(row.getLong("id"), row.getObject("parent_id", Long.class),
+                row.getLong("author_id"), row.getString("author_name"), row.getString("body"),
+                row.getTimestamp("created_at").toInstant(), row.getBoolean("deleted")), id);
         long likes = jdbc.queryForObject("SELECT count(*) FROM kb_document_like WHERE node_id=?", Long.class, id);
         boolean liked = exists("SELECT EXISTS(SELECT 1 FROM kb_document_like WHERE node_id=? AND user_id=?)",
                 id, actor.userId());

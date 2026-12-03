@@ -17,9 +17,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
@@ -40,31 +44,91 @@ public class KbRecycleService {
     private final KbStore store;
     private final TransactionTemplate transactions;
 
-    public record Item(long id, long spaceId, Long parentId, String title, long revision, Instant recycledAt) {
+    public record Item(long id, long spaceId, Long parentId, String title, long revision, Instant recycledAt,
+                       String nodeType, String deletedBy, long itemCount, boolean originalParentPurged,
+                       boolean canRestore, boolean canPurge, boolean canChooseDestination) {
     }
+
+    private record Batch(long id, long spaceId, Long parentId, String title, long revision, Instant recycledAt,
+                         String nodeType, Long deletedBy, String deletedByName, long itemCount,
+                         boolean originalParentPurged) {
+    }
+
+    private static final String BATCH_QUERY = """
+            SELECT n.id,n.space_id,n.parent_id,n.title,n.revision,n.recycled_at,n.node_type,
+                   deletion.actor_id,NULLIF(BTRIM(u.nickname),'') AS deleted_by_name,
+                   (SELECT count(*) FROM kb_node member WHERE member.space_id=n.space_id
+                        AND member.recycle_root_id=n.id) AS item_count,
+                   EXISTS(SELECT 1 FROM kb_audit a WHERE a.space_id=n.space_id AND a.node_id=n.id
+                        AND a.action='RECYCLE_PARENT_PURGED' AND a.id>COALESCE(deletion.id,0)) AS original_parent_purged
+            FROM kb_node n
+            LEFT JOIN LATERAL (
+                SELECT id,actor_id FROM kb_audit
+                WHERE space_id=n.space_id AND node_id=n.id AND action='NODE_RECYCLED' ORDER BY id DESC LIMIT 1
+            ) deletion ON TRUE
+            LEFT JOIN system_users u ON u.id=deletion.actor_id AND u.deleted=0
+            WHERE n.space_id=? AND n.id=n.recycle_root_id
+            """;
 
     public record Restore(@Positive long spaceId, @Positive Long targetParentId, @Positive long revision) {
     }
 
-    public List<Item> list(Principal actor, long spaceId) {
-        requireOperator(actor, spaceId);
-        var visible = nodes.manageableRecycledNodes(actor, spaceId);
+    public List<Item> list(Principal actor, long spaceId, boolean allowPurge) {
+        var space = spaces.get(actor, spaceId);
+        boolean operator = space.canManage() && space.actions().contains(Action.DELETE);
+        var visible = operator ? nodes.manageableRecycledNodes(actor, spaceId) : Set.<Long>of();
+        return jdbc.query(BATCH_QUERY + " ORDER BY n.recycled_at DESC,n.id DESC", this::mapBatch, spaceId)
+                .stream().filter(batch -> visible.contains(batch.id()) || owns(actor, batch))
+                .map(batch -> {
+                    boolean canManage = visible.contains(batch.id());
+                    return new Item(batch.id(), batch.spaceId(), batch.parentId(), batch.title(), batch.revision(),
+                            batch.recycledAt(), batch.nodeType(), batch.deletedByName(), batch.itemCount(),
+                            batch.originalParentPurged(), canManage || !batch.originalParentPurged(),
+                            canManage && allowPurge, canManage);
+                }).toList();
+    }
+
+    public record BatchEntry(long id, Long parentId, String title, String nodeType) {
+    }
+
+    public List<BatchEntry> entries(Principal actor, long spaceId, long id, long revision) {
+        var space = spaces.get(actor, spaceId);
+        Batch batch = requireRoot(id, spaceId, revision);
+        Set<Long> visible = nodes.manageableRecycledNodes(actor, spaceId);
+        if (!owns(actor, batch) && !(space.canManage() && space.actions().contains(Action.DELETE)
+                && visible.contains(id))) throw exception(NOT_FOUND);
         return jdbc.query("""
-                SELECT id,space_id,parent_id,title,revision,recycled_at FROM kb_node
-                WHERE space_id=? AND id=recycle_root_id ORDER BY recycled_at DESC
-                """, (row, index) -> new Item(row.getLong(1), row.getLong(2), row.getObject(3, Long.class),
-                row.getString(4), row.getLong(5), row.getTimestamp(6).toInstant()), spaceId)
-                .stream().filter(item -> visible.contains(item.id())).toList();
+                SELECT id,parent_id,title,node_type FROM kb_node
+                WHERE space_id=? AND recycle_root_id=? AND id<>? ORDER BY node_type DESC,title,id
+                """, (row, index) -> new BatchEntry(row.getLong("id"), row.getObject("parent_id", Long.class),
+                row.getString("title"), row.getString("node_type")), spaceId, id, id)
+                .stream().filter(entry -> visible.contains(entry.id())).toList();
+    }
+
+    private Batch mapBatch(ResultSet row, int index) throws SQLException {
+        return new Batch(row.getLong("id"), row.getLong("space_id"), row.getObject("parent_id", Long.class),
+                row.getString("title"), row.getLong("revision"), row.getTimestamp("recycled_at").toInstant(),
+                row.getString("node_type"), row.getObject("actor_id", Long.class), row.getString("deleted_by_name"),
+                row.getLong("item_count"), row.getBoolean("original_parent_purged"));
+    }
+
+    private boolean owns(Principal actor, Batch batch) {
+        return batch.deletedBy() != null && batch.deletedBy() == actor.userId();
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void restore(Principal actor, long id, Restore input) {
         lock(input.spaceId());
-        requireOperator(actor, input.spaceId());
-        requireRoot(id, input.spaceId(), input.revision());
-        var affected = jdbc.queryForList("SELECT id FROM kb_node WHERE space_id=? AND recycle_root_id=?",
-                Long.class, input.spaceId(), id);
-        if (!nodes.manageableRecycledNodes(actor, input.spaceId()).containsAll(affected)) throw exception(NOT_FOUND);
+        var space = spaces.get(actor, input.spaceId());
+        Batch batch = requireRoot(id, input.spaceId(), input.revision());
+        var affected = recycledBatch(input.spaceId(), id);
+        boolean canManage = space.canManage() && space.actions().contains(Action.DELETE)
+                && nodes.manageableRecycledNodes(actor, input.spaceId()).containsAll(affected);
+        if (!canManage && !owns(actor, batch)) throw exception(NOT_FOUND);
+        if (!canManage && (batch.originalParentPurged()
+                || !Objects.equals(batch.parentId(), input.targetParentId()))) {
+            throw invalidParamException("请联系知识库管理员选择新的恢复位置");
+        }
         nodes.requireDestination(actor, input.spaceId(), input.targetParentId(), Action.UPLOAD);
         try {
             jdbc.update("UPDATE kb_node SET parent_id=? WHERE id=?", input.targetParentId(), id);
@@ -83,26 +147,26 @@ public class KbRecycleService {
         lock(spaceId);
         requireOperator(actor, spaceId);
         requireRoot(id, spaceId, revision);
-        var subtree = recycledSubtree(spaceId, id);
+        var subtree = recycledBatch(spaceId, id);
         if (!nodes.manageableRecycledNodes(actor, spaceId).containsAll(subtree)) throw exception(NOT_FOUND);
-        deleteSubtree(subtree);
+        deleteBatch(spaceId, subtree);
         store.auditNode(actor.userId(), actorOrg(actor), spaceId, id, "RECYCLE_PURGED");
     }
 
     @Scheduled(cron = "${yudao.kb.cleanup-cron:-}", zone = "Asia/Shanghai")
     public void purgeExpiredRecycleItems() {
-        List<Item> expired = jdbc.query("""
-                SELECT id,space_id,parent_id,title,revision,recycled_at FROM kb_node
-                WHERE id=recycle_root_id AND recycled_at<=CURRENT_TIMESTAMP-INTERVAL '30 day'
-                ORDER BY recycled_at LIMIT 100
-                """, (row, index) -> new Item(row.getLong(1), row.getLong(2), row.getObject(3, Long.class),
-                row.getString(4), row.getLong(5), row.getTimestamp(6).toInstant()));
-        for (Item root : expired) {
+        List<Expired> expired = jdbc.query("""
+                SELECT n.id,n.space_id,n.revision FROM kb_node n JOIN kb_space s ON s.id=n.space_id
+                WHERE s.deleted_at IS NULL AND n.id=n.recycle_root_id
+                    AND n.recycled_at<=CURRENT_TIMESTAMP-INTERVAL '30 day'
+                ORDER BY n.recycled_at LIMIT 100
+                """, (row, index) -> new Expired(row.getLong(1), row.getLong(2), row.getLong(3)));
+        for (Expired root : expired) {
             transactions.executeWithoutResult(status -> {
-                lock(root.spaceId());
+                if (store.space(root.spaceId(), true) == null) return;
                 if (!exists("SELECT EXISTS(SELECT 1 FROM kb_node WHERE id=? AND id=recycle_root_id AND revision=?)",
                         root.id(), root.revision())) return;
-                deleteSubtree(recycledSubtree(root.spaceId(), root.id()));
+                deleteBatch(root.spaceId(), recycledBatch(root.spaceId(), root.id()));
                 store.auditNode(0, null, root.spaceId(), root.id(), "RECYCLE_EXPIRED");
             });
         }
@@ -133,20 +197,27 @@ public class KbRecycleService {
         }
     }
 
-    private List<Long> recycledSubtree(long spaceId, long rootId) {
-        return jdbc.queryForList("""
-                WITH RECURSIVE branch AS (
-                    SELECT id FROM kb_node WHERE id=? AND space_id=? AND recycled_at IS NOT NULL
-                    UNION
-                    SELECT n.id FROM kb_node n JOIN branch b ON n.parent_id=b.id
-                    WHERE n.space_id=? AND n.recycled_at IS NOT NULL
-                ) SELECT id FROM branch
-                """, Long.class, rootId, spaceId, spaceId);
+    private record Expired(long id, long spaceId, long revision) {
     }
 
-    private void deleteSubtree(List<Long> ids) {
+    private List<Long> recycledBatch(long spaceId, long rootId) {
+        return jdbc.queryForList("SELECT id FROM kb_node WHERE space_id=? AND recycle_root_id=?",
+                Long.class, spaceId, rootId);
+    }
+
+    private void deleteBatch(long spaceId, List<Long> ids) {
         if (ids.isEmpty()) throw exception(NOT_FOUND);
-        var params = Map.of("ids", ids);
+        var params = Map.of("spaceId", spaceId, "ids", ids);
+        // Independent batches retain their records and can be restored to another folder.
+        namedJdbc.update("""
+                WITH detached AS (
+                    UPDATE kb_node SET parent_id=NULL,revision=revision+1
+                    WHERE space_id=:spaceId AND parent_id IN (:ids) AND id=recycle_root_id AND id NOT IN (:ids)
+                    RETURNING id
+                )
+                INSERT INTO kb_audit(actor_id,space_id,node_id,action)
+                SELECT 0,:spaceId,id,'RECYCLE_PARENT_PURGED' FROM detached
+                """, params);
         namedJdbc.update("""
                 INSERT INTO kb_file_cleanup(attachment_id)
                 SELECT id FROM kb_attachment WHERE bound_node_id IN (:ids) ON CONFLICT DO NOTHING
@@ -160,9 +231,9 @@ public class KbRecycleService {
         jdbc.update("DELETE FROM kb_attachment a USING kb_file_cleanup q WHERE a.id=q.attachment_id AND a.bound_node_id IS NULL");
     }
 
-    private void requireRoot(long id, long spaceId, long revision) {
-        if (!exists("SELECT EXISTS(SELECT 1 FROM kb_node WHERE id=? AND space_id=? AND id=recycle_root_id AND revision=?)",
-                id, spaceId, revision)) throw exception(NOT_FOUND);
+    private Batch requireRoot(long id, long spaceId, long revision) {
+        return jdbc.query(BATCH_QUERY + " AND n.id=? AND n.revision=?", this::mapBatch, spaceId, id, revision)
+                .stream().findFirst().orElseThrow(() -> exception(NOT_FOUND));
     }
 
     private void requireOperator(Principal actor, long spaceId) {

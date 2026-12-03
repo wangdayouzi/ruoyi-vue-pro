@@ -31,6 +31,7 @@ public class KbSubjectController {
             (#scope.name() == 'CREATE' && @ss.hasPermission('kb:space:create'))
             || ((#scope.name() == 'SPACE' || #scope.name() == 'ROOT_ACL') && @ss.hasPermission('kb:space:grant'))
             || (#scope.name() == 'ADMIN' && @ss.hasPermission('kb:space:admin'))
+            || (#scope.name() == 'REVIEW' && @ss.hasPermission('kb:review:manage'))
             || (#scope.name() == 'NODE_ACL' && @ss.hasPermission('kb:node:grant'))
             || (#scope.name() == 'SHARE' && @ss.hasPermission('kb:document:share'))
             """)

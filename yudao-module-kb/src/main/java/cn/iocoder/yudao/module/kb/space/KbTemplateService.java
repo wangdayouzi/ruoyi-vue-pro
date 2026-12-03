@@ -4,6 +4,7 @@ import cn.iocoder.yudao.module.kb.attribute.KbAttributeService;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.content.KbDocumentService;
+import cn.iocoder.yudao.module.kb.content.KbMarkdown;
 import cn.iocoder.yudao.module.kb.content.KbDocumentStore.DocumentType;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.framework.KbStore.Cover;
@@ -70,8 +71,14 @@ public class KbTemplateService {
     public record Details(KbTemplateStore.Template template, List<Starter> documents) {
     }
 
+    public List<KbStore.Organization> managementOrganizations(Principal actor) {
+        return spaces.creationOrganizations(actor).stream()
+                .filter(org -> actor.platformAdmin() || actor.administeredOrganizations().contains(org.id())).toList();
+    }
+
     public List<KbTemplateStore.Template> list(Principal actor, long orgId, boolean onlyEnabled) {
-        requireOrganization(actor, orgId);
+        if (onlyEnabled) requireCreationOrganization(actor, orgId);
+        else requireOrganization(actor, orgId);
         return templates.list(orgId, onlyEnabled);
     }
 
@@ -86,13 +93,15 @@ public class KbTemplateService {
     public long save(Principal actor, long orgId, Long id, Save input) throws JsonProcessingException {
         requireOrganization(actor, orgId);
         int size = input.documents().stream().mapToInt(document -> document.body().length()).sum();
-        if (size > 1_000_000 || input.documents().stream().anyMatch(document ->
-                !org.jsoup.Jsoup.parseBodyFragment(document.body()).select("img,video,audio,iframe,object,embed").isEmpty())) {
-            throw invalidParamException("模板文档仅支持富文本，正文总长度不能超过 100 万字");
+        if (size > 1_000_000) {
+            throw invalidParamException("模板 Markdown 正文总长度不能超过 100 万字");
         }
+        input.documents().forEach(document -> KbMarkdown.validate(document.body(), image -> {
+            throw invalidParamException("模板正文暂不支持图片");
+        }));
         List<Starter> starters = input.documents().stream().map(document -> new Starter(document.title().trim(),
-                KbDocumentService.sanitizeRichText(document.body()))).toList();
-        if (starters.stream().anyMatch(document -> org.jsoup.Jsoup.parseBodyFragment(document.body()).text().isBlank())) {
+                document.body())).toList();
+        if (starters.stream().anyMatch(document -> KbMarkdown.text(document.body()).isBlank())) {
             throw invalidParamException("模板文档正文不能为空");
         }
         var configuration = new Configuration(List.of(), List.of(), List.of(), List.of(), starters);
@@ -179,7 +188,7 @@ public class KbTemplateService {
     @Transactional(rollbackFor = Exception.class)
     public long createSpace(Principal actor, long templateId,
                                            KbSpaceService.Create creation) throws JsonProcessingException {
-        requireOrganization(actor, creation.orgId());
+        requireCreationOrganization(actor, creation.orgId());
         store.lockOrganization(creation.orgId());
         var previous = store.existingRequest(actor.userId(), creation.requestId());
         if (previous != null) {
@@ -216,6 +225,10 @@ public class KbTemplateService {
     }
 
     private void requireOrganization(Principal actor, long orgId) {
+        if (managementOrganizations(actor).stream().noneMatch(org -> org.id() == orgId)) throw exception(FORBIDDEN);
+    }
+
+    private void requireCreationOrganization(Principal actor, long orgId) {
         if (spaces.creationOrganizations(actor).stream().noneMatch(org -> org.id() == orgId)) throw exception(FORBIDDEN);
     }
 

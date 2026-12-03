@@ -77,6 +77,26 @@ public class KbSpaceController {
         return success(spaces.create(actor(), input));
     }
 
+    @PostMapping("/recycle")
+    @PreAuthorize("@ss.hasPermission('kb:space:admin')")
+    public CommonResult<Boolean> deleteSpace(@RequestParam long id, @Valid @RequestBody KbSpaceService.DeleteSpace input) {
+        spaces.deleteSpace(actor(), id, input);
+        return success(true);
+    }
+
+    @GetMapping("/recycled")
+    @PreAuthorize("@ss.hasPermission('kb:space:admin')")
+    public CommonResult<List<KbStore.DeletedSpace>> deletedSpaces() {
+        return success(spaces.deletedSpaces(actor()));
+    }
+
+    @PutMapping("/restore")
+    @PreAuthorize("@ss.hasPermission('kb:space:admin')")
+    public CommonResult<Boolean> restoreSpace(@RequestParam long id, @RequestParam long revision) {
+        spaces.restoreSpace(actor(), id, revision);
+        return success(true);
+    }
+
     @PutMapping("/update")
     @PreAuthorize("@ss.hasPermission('kb:space:update')")
     public CommonResult<Boolean> update(@RequestParam long id, @Valid @RequestBody KbSpaceService.Update input) {

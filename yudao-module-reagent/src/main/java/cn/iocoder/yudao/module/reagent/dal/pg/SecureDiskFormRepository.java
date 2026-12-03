@@ -232,21 +232,23 @@ public class SecureDiskFormRepository {
                 """, tenant, startDate, endDate);
     }
 
-    public List<Map<String, Object>> lockPdfSource(long tenant, long applicant, long id) {
+    public List<Map<String, Object>> lockPdfSource(long tenant, Long applicant, long id) {
         return jdbc.queryForList("""
                 SELECT pdf IS NOT NULL AS has_pdf,project,accounts,instrument,path,permissions
-                FROM form_secure_application WHERE tenant_id=? AND applicant_id=? AND id=? AND voided_at IS NULL
+                FROM form_secure_application WHERE tenant_id=? AND id=? AND voided_at IS NULL
+                AND (applicant_id=? OR (CAST(? AS bigint) IS NULL AND submitted_at IS NOT NULL))
                 FOR UPDATE
-                """, tenant, applicant, id);
+                """, tenant, id, applicant, applicant);
     }
 
     public void savePdf(long tenant, long id, byte[] pdf) {
         jdbc.update("UPDATE form_secure_application SET pdf=? WHERE tenant_id=? AND id=?", pdf, tenant, id);
     }
 
-    public List<Map<String, Object>> findPdf(long tenant, long applicant, long id) {
+    public List<Map<String, Object>> findPdf(long tenant, Long applicant, long id) {
         return jdbc.queryForList("""
-                SELECT form_no,pdf FROM form_secure_application WHERE tenant_id=? AND applicant_id=? AND id=? AND voided_at IS NULL
-                """, tenant, applicant, id);
+                SELECT form_no,pdf FROM form_secure_application WHERE tenant_id=? AND id=? AND voided_at IS NULL
+                AND (applicant_id=? OR (CAST(? AS bigint) IS NULL AND submitted_at IS NOT NULL))
+                """, tenant, id, applicant, applicant);
     }
 }

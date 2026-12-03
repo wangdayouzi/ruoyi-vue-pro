@@ -98,9 +98,10 @@ public class SecureDiskFormController {
     }
 
     @PostMapping("/generate-pdf")
-    @PreAuthorize("@ss.hasPermission('form:secure-disk:apply')")
-    public CommonResult<Boolean> generatePdf(@RequestParam @Positive long id) throws Exception {
-        return success(service.generatePdf(id));
+    @PreAuthorize("#p1 ? @ss.hasPermission('form:secure-disk:issue') : @ss.hasPermission('form:secure-disk:apply')")
+    public CommonResult<Boolean> generatePdf(@RequestParam @Positive long id,
+                                             @RequestParam(defaultValue = "false") boolean issuedView) throws Exception {
+        return success(service.generatePdf(id, issuedView));
     }
 
     @PostMapping("/void-own")
@@ -139,9 +140,10 @@ public class SecureDiskFormController {
     }
 
     @GetMapping("/pdf")
-    @PreAuthorize("@ss.hasPermission('form:secure-disk:apply')")
-    public ResponseEntity<byte[]> pdf(@RequestParam long id) {
-        var file = service.pdf(id);
+    @PreAuthorize("#p1 ? @ss.hasPermission('form:secure-disk:issue') : @ss.hasPermission('form:secure-disk:apply')")
+    public ResponseEntity<byte[]> pdf(@RequestParam @Positive long id,
+                                     @RequestParam(defaultValue = "false") boolean issuedView) {
+        var file = service.pdf(id, issuedView);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + file.filename())
                 .body(file.content());

@@ -85,7 +85,8 @@ public class KbOfficePreview {
                         "copy", true, "review", false)));
         config.put("documentType", type);
         config.put("editorConfig", Map.of("mode", "view", "lang", "zh-CN",
-                "customization", Map.of("plugins", false, "chat", false, "ai", Map.of("disabled", true))));
+                "customization", Map.of("plugins", false, "chat", false, "ai", Map.of("disabled", true),
+                        "anonymous", Map.of("request", false))));
         config.put("height", "100%");
         config.put("width", "100%");
         try {

@@ -72,7 +72,7 @@
 
     <select id="countExistingLinesMissingFromBatch" resultType="long">
         SELECT count(*)
-        FROM reagent_base_flat f
+        FROM public.reagent_base_flat f
         WHERE f.status = 0 AND f.deleted = 0 AND f.src_receipt_id IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM public.reagent_erp_inbound_snapshot s WHERE s.src_line_id = f.src_line_id
                           AND s.last_refresh_batch = #{batch})

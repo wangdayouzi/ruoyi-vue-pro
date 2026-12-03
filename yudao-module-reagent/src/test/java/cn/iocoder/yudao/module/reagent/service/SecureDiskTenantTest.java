@@ -1,12 +1,15 @@
 package cn.iocoder.yudao.module.reagent.service;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.reagent.dal.pg.SecureDiskFormRepository;
 import cn.iocoder.yudao.module.reagent.service.securedisk.SecureDiskFormService;
 import cn.iocoder.yudao.module.reagent.service.securedisk.SecureDiskPdfRenderer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
@@ -24,6 +27,7 @@ class SecureDiskTenantTest {
     @AfterEach
     void clearTenant() {
         TenantContextHolder.clear();
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -61,5 +65,27 @@ class SecureDiskTenantTest {
         service.rules();
         verify(repository).findEnabledRules(1L);
         verify(repository, never()).findSite(anyLong());
+    }
+
+    @Test
+    void pdfActionsUseTheSelectedTenantAndApplicationScope() throws Exception {
+        ReflectionTestUtils.setField(service, "tenantEnabled", true);
+        TenantContextHolder.setTenantId(302L);
+        when(repository.findSite(302L)).thenReturn(List.of(Map.of("site", "NINGBO", "number_prefix", "NB")));
+        var login = new LoginUser();
+        login.setId(55L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(login, null, List.of()));
+
+        byte[] pdf = {1, 2, 3};
+        when(repository.findPdf(302L, null, 42L)).thenReturn(List.of(Map.of("pdf", pdf)));
+        when(repository.lockPdfSource(302L, null, 42L)).thenReturn(List.of(Map.of("has_pdf", true)));
+
+        assertThrows(ServiceException.class, () -> service.pdf(42L, false));
+        assertThrows(ServiceException.class, () -> service.generatePdf(42L, false));
+        assertArrayEquals(pdf, service.pdf(42L, true).content());
+        assertTrue(service.generatePdf(42L, true));
+        verify(repository).findPdf(302L, 55L, 42L);
+        verify(repository).lockPdfSource(302L, 55L, 42L);
     }
 }

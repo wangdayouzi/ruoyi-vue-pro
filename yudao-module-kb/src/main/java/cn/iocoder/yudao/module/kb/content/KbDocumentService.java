@@ -21,8 +21,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.jsoup.Jsoup;
-import org.jsoup.safety.Safelist;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,10 +45,6 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 public class KbDocumentService {
 
     private static final ErrorCode CONFLICT = new ErrorCode(409, "文档版本已变化，请刷新或另存草稿");
-    private static final Safelist RICH_TEXT = Safelist.relaxed()
-            .removeProtocols("img", "src", "http", "https").addProtocols("img", "src", "kb")
-            .addTags("s", "del", "u");
-
     private final KbDocumentStore documents;
     private final KbNodeStore nodeStore;
     private final KbNodeService nodes;
@@ -153,6 +147,27 @@ public class KbDocumentService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public void publishImported(Principal actor, long id, long expectedVersion) {
+        var node = nodes.requireLocked(actor, id, Action.PUBLISH);
+        Document document = requireDocument(id, expectedVersion);
+        if (!node.draft() || document.publishedAt() != null) throw exception(CONFLICT);
+        attributes.assertPublishable(id, node.spaceId());
+        String number = issueNumber(node);
+        try {
+            if (!documents.publishCurrent(id, expectedVersion, number)) throw exception(CONFLICT);
+        } catch (DuplicateKeyException conflict) {
+            throw invalidParamException("文档编号与库内现有文档冲突");
+        }
+        documents.index(id);
+        audit(actor, node.spaceId(), id, "DOCUMENT_PUBLISHED");
+    }
+
+    private String issueNumber(KbNodeStore.Node node) {
+        var rule = documents.issue(node.spaceId(), topFolder(node));
+        return rule.prefix() + String.format(java.util.Locale.ROOT, "%0" + rule.width() + "d", rule.nextNumber());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public long rename(Principal actor, long id, KbNodeService.Rename input) {
         var node = nodes.requireLocked(actor, id, Action.EDIT);
         if (node.revision() != input.revision()) throw exception(CONFLICT);
@@ -177,8 +192,7 @@ public class KbDocumentService {
         String number = null;
         if (publish) attributes.assertPublishable(node.id(), node.spaceId());
         if (publish && document.number() == null) {
-            var rule = documents.issue(node.spaceId(), topFolder(node));
-            number = rule.prefix() + String.format(java.util.Locale.ROOT, "%0" + rule.width() + "d", rule.nextNumber());
+            number = issueNumber(node);
         }
         try {
             if (!documents.update(node.id(), document.versionNo(), title.trim(), number, publish)) {
@@ -328,29 +342,15 @@ public class KbDocumentService {
             return null;
         }
         if (attachment != null) {
-            throw invalidParamException("富文本不能替换为文件");
+            throw invalidParamException("Markdown 文档不能替换为文件");
         }
-        return sanitizeRichText(body);
-    }
-
-    public static String sanitizeRichText(String body) {
-        return Jsoup.clean(body == null ? "" : body, RICH_TEXT);
+        return body == null ? "" : body;
     }
 
     private void bindImages(Principal actor, long spaceId, Long parentId, long id, long version, String body) {
-        if (body == null) {
-            return;
-        }
-        List<UUID> imageIds = Jsoup.parseBodyFragment(body).select("img[src]").stream()
-                .map(image -> {
-                    String src = image.attr("src");
-                    try {
-                        if (!src.startsWith("kb:")) throw new IllegalArgumentException();
-                        return UUID.fromString(src.substring(3));
-                    } catch (IllegalArgumentException invalid) {
-                        throw invalidParamException("请从知识库编辑器上传正文图片");
-                    }
-                }).distinct().toList();
+        if (body == null) return;
+        var imageIds = new java.util.LinkedHashSet<UUID>();
+        KbMarkdown.validate(body, destination -> imageIds.add(KbMarkdown.privateImageId(destination)));
         if (imageIds.size() > 100) {
             throw invalidParamException("正文图片超过 100 张");
         }
@@ -361,7 +361,7 @@ public class KbDocumentService {
             }
             bind(actor, spaceId, parentId, id, imageId);
         }
-        documents.linkImages(id, version, imageIds);
+        documents.linkImages(id, version, List.copyOf(imageIds));
     }
 
     private Long topFolder(KbNodeStore.Node node) {

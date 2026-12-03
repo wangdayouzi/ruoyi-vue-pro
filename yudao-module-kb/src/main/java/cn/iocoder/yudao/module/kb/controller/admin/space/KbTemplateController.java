@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.kb.controller.admin.space;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
+import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
 import cn.iocoder.yudao.module.kb.space.KbTemplateService;
 import cn.iocoder.yudao.module.kb.space.KbTemplateStore.Template;
@@ -34,6 +35,11 @@ public class KbTemplateController {
     public CommonResult<List<Template>> list(@RequestParam long orgId,
                                              @RequestParam(defaultValue = "false") boolean onlyEnabled) {
         return success(templates.list(actor(), orgId, onlyEnabled));
+    }
+
+    @GetMapping("/organizations")
+    public CommonResult<List<KbStore.Organization>> managementOrganizations() {
+        return success(templates.managementOrganizations(actor()));
     }
 
     @GetMapping("/get")

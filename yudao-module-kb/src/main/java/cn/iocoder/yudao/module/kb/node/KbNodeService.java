@@ -345,16 +345,42 @@ public class KbNodeService {
         }
     }
 
+    public record RecycleImpact(int folders, int documents) {
+    }
+
+    public RecycleImpact recycleImpact(Principal actor, long id, long revision) {
+        var items = recyclableItems(treeFor(actor, located(id).spaceId()), id, revision);
+        int folders = (int) items.stream().filter(item -> item.type() == NodeType.FOLDER).count();
+        return new RecycleImpact(folders, items.size() - folders);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void recycle(Principal actor, long id, long revision, Integer expectedCount) {
+        Tree tree = lockedTree(actor, id);
+        var items = recyclableItems(tree, id, revision);
+        if (expectedCount != null && expectedCount != items.size()) {
+            throw invalidParamException("目录内容已变化，请重新确认删除范围");
+        }
+        nodes.recycle(id, items.stream().map(Node::id).toList());
+        audit(actor, tree.space().id(), id, "NODE_RECYCLED");
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void recycle(Principal actor, long id, long revision) {
-        Tree tree = lockedTree(actor, id);
-        Node node = requireVersion(tree, id, revision, Action.DELETE);
-        Set<Long> subtree = descendants(tree, id);
-        subtree.stream().filter(child -> tree.items().get(child).recycledAt() == null)
-                .forEach(child -> requireAction(tree, child, Action.DELETE));
-        subtree.add(id);
-        nodes.recycle(id, subtree);
-        audit(actor, node.spaceId(), id, "NODE_RECYCLED");
+        recycle(actor, id, revision, null);
+    }
+
+    private List<Node> recyclableItems(Tree tree, long id, long revision) {
+        Node root = requireVersion(tree, id, revision, Action.DELETE);
+        var items = new ArrayList<Node>();
+        items.add(root);
+        for (long childId : descendants(tree, id)) {
+            Node child = tree.items().get(childId);
+            if (child.recycledAt() != null) continue;
+            requireAction(tree, childId, Action.DELETE);
+            items.add(child);
+        }
+        return items;
     }
 
     public AclView acl(Principal actor, long id) {

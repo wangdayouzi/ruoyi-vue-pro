@@ -61,6 +61,14 @@ public class KbShareController {
         return success(true);
     }
 
+    @GetMapping("/access-status")
+    @TenantIgnore
+    @PermitAll
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
+    public CommonResult<KbShareService.AccessStatus> accessStatus(@RequestHeader("X-KB-Share") String token) {
+        return success(shares.accessStatus(token, getLoginUserId()));
+    }
+
     @GetMapping("/read")
     @TenantIgnore
     @PermitAll

@@ -129,6 +129,20 @@ public class KbShareService {
         audit(actor, node.spaceId(), id, "SHARE_REVOKED");
     }
 
+    public record AccessStatus(boolean loginRequired, boolean codeRequired) {
+    }
+
+    public AccessStatus accessStatus(String token, Long userId) {
+        Share share = findByToken(token);
+        try {
+            requireActive(share, userId, Action.VIEW);
+        } catch (ServiceException denied) {
+            if (denied.getCode() == UNAUTHORIZED.getCode()) return new AccessStatus(true, false);
+            throw denied;
+        }
+        return new AccessStatus(false, share.accessCodeHash() != null);
+    }
+
     public SharedDocument read(String token, String code, Long userId) {
         Share share = authenticate(token, code, userId, Action.VIEW);
         var document = documents.document(share.nodeId());
@@ -169,9 +183,7 @@ public class KbShareService {
     }
 
     private Share authenticate(String token, String code, Long userId, Action action) {
-        if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw exception(INVALID);
-        Share share = jdbc.query("SELECT * FROM kb_share WHERE token_digest=?", SHARE, digest(token))
-                .stream().findFirst().orElse(null);
+        Share share = findByToken(token);
         requireActive(share, userId, action);
         if (share.accessCodeHash() != null) {
             if (code == null || code.getBytes(StandardCharsets.UTF_8).length > 72) throw exception(INVALID);
@@ -189,11 +201,17 @@ public class KbShareService {
         return share;
     }
 
+    private Share findByToken(String token) {
+        if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw exception(INVALID);
+        return jdbc.query("SELECT * FROM kb_share WHERE token_digest=?", SHARE, digest(token))
+                .stream().findFirst().orElse(null);
+    }
+
     private void requireActive(Share share, Long userId, Action action) {
         if (share == null || share.revokedAt() != null || !share.expiresAt().isAfter(Instant.now())) throw exception(INVALID);
         var node = nodeStore.find(share.nodeId());
         var document = documents.document(share.nodeId());
-        if (node == null || node.recycledAt() != null || node.draft() || document == null
+        if (node == null || store.space(node.spaceId(), false) == null || node.recycledAt() != null || node.draft() || document == null
                 || document.publishedAt() == null) throw exception(INVALID);
         if (share.scope() == Scope.MEMBER) {
             if (userId == null) throw exception(UNAUTHORIZED);

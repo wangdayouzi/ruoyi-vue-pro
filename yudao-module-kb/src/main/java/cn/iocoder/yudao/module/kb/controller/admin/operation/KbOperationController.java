@@ -4,6 +4,7 @@ import cn.iocoder.yudao.module.kb.operation.*;
 
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
@@ -34,6 +35,7 @@ import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUti
 public class KbOperationController {
 
     private final KbIdentityService identity;
+    private final SecurityFrameworkService security;
     private final KbRecycleService recycle;
     private final KbArchiveService archives;
     private final KbSpaceService spaces;
@@ -43,13 +45,21 @@ public class KbOperationController {
     }
 
     @GetMapping("/recycle")
-    @PreAuthorize("@ss.hasPermission('kb:operation:recycle')")
+    @PreAuthorize("@ss.hasAnyPermissions('kb:operation:recycle', 'kb:node:update')")
     public CommonResult<List<KbRecycleService.Item>> recycled(@RequestParam long spaceId) {
-        return success(recycle.list(actor(), spaceId));
+        return success(recycle.list(actor(), spaceId, security.hasPermission("kb:operation:recycle")));
+    }
+
+    @GetMapping("/recycle/entries")
+    @PreAuthorize("@ss.hasAnyPermissions('kb:operation:recycle', 'kb:node:update')")
+    public CommonResult<List<KbRecycleService.BatchEntry>> recycleEntries(@RequestParam long spaceId,
+                                                                          @RequestParam long id,
+                                                                          @RequestParam long revision) {
+        return success(recycle.entries(actor(), spaceId, id, revision));
     }
 
     @PostMapping("/recycle/restore")
-    @PreAuthorize("@ss.hasPermission('kb:operation:recycle')")
+    @PreAuthorize("@ss.hasAnyPermissions('kb:operation:recycle', 'kb:node:update')")
     public CommonResult<Boolean> restore(@RequestParam long id, @Valid @RequestBody KbRecycleService.Restore input) {
         recycle.restore(actor(), id, input);
         return success(true);
@@ -65,11 +75,13 @@ public class KbOperationController {
     @GetMapping(value = "/archive", produces = "application/zip")
     @PreAuthorize("@ss.hasPermission('kb:operation:archive')")
     @ApiAccessLog(requestEnable = false, responseEnable = false)
-    public void exportArchive(@RequestParam long spaceId, @RequestParam(defaultValue = "false") boolean history,
+    public void exportArchive(@RequestParam long spaceId, @RequestParam(required = false) Long nodeId,
+                              @RequestParam(defaultValue = "false") boolean history,
+                              @RequestParam(defaultValue = "ARCHIVE") KbArchiveService.ExportFormat format,
                               HttpServletResponse response) throws IOException {
         Path archive = Files.createTempFile("kb-export-", ".zip");
         try {
-            archives.export(actor(), spaceId, history, archive);
+            archives.export(actor(), spaceId, nodeId, history, format, archive);
             response.setContentType("application/zip");
             response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
                     ContentDisposition.attachment().filename("knowledge-base.zip").build().toString());

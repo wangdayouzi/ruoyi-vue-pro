@@ -14,7 +14,7 @@ import cn.iocoder.yudao.module.kb.node.KbNodeStore.NodeType;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
-import org.jsoup.Jsoup;
+import cn.iocoder.yudao.module.kb.content.KbMarkdown;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,14 +25,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.springframework.util.FileSystemUtils;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -45,7 +48,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 @RequiredArgsConstructor
 public class KbArchiveService {
 
-    private static final String FORMAT = "kb-platform-v1";
+    private static final String FORMAT = "kb-platform-v2";
     private static final long MAX_SIZE = 95L * 1024 * 1024;
     private static final int MAX_NODES = 1000;
     private static final int MAX_ENTRIES = 5000;
@@ -71,11 +74,23 @@ public class KbArchiveService {
     public record Revision(String title, String body, String file) {
     }
 
+    public enum ExportFormat { ARCHIVE, FILES }
+
     @Transactional(rollbackFor = Exception.class)
     public void export(Principal actor, long spaceId, boolean history, Path target) throws IOException {
+        export(actor, spaceId, null, history, ExportFormat.ARCHIVE, target);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void export(Principal actor, long spaceId, Long folderId, boolean history, ExportFormat format, Path target)
+            throws IOException {
         authorize(actor, spaceId);
-        var visible = nodes.tree(actor, spaceId).nodes();
+        var visible = exportNodes(actor, spaceId, folderId);
         if (visible.size() > MAX_NODES) throw invalidParamException("归档超出 1000 个节点");
+        if (format == ExportFormat.FILES) {
+            exportFiles(actor, spaceId, visible, target);
+            return;
+        }
         var entries = new LinkedHashMap<Long, Entry>();
         var names = new LinkedHashMap<String, String>();
         long[] size = {0};
@@ -101,17 +116,12 @@ public class KbArchiveService {
                     String file = attachment == null ? null : addFile(zip, names, size, attachment);
                     String body = version.body();
                     if (body != null) {
-                        var html = Jsoup.parseBodyFragment(body);
-                        for (var image : html.select("img[src]")) {
-                            if (!canDownload) {
-                                image.remove();
-                                continue;
-                            }
-                            UUID imageId = UUID.fromString(image.attr("src").substring(3));
-                            String ref = addFile(zip, names, size, documents.readImage(actor, node.id(), number, imageId));
-                            image.attr("src", "archive:" + ref);
-                        }
-                        body = html.body().html();
+                        body = rewriteArchiveImages(body, source -> {
+                            if (!canDownload) return null;
+                            UUID imageId = KbMarkdown.privateImageId(source);
+                            return "archive:" + addFile(zip, names, size,
+                                    documents.readImage(actor, node.id(), number, imageId));
+                        });
                     }
                     revisions.add(new Revision(version.title(), body, file));
                     if (revisions.size() > MAX_ENTRIES) throw invalidParamException("版本数量超出归档限制");
@@ -139,6 +149,117 @@ public class KbArchiveService {
         boolean exportedHistory = entries.values().stream().anyMatch(entry -> entry.revisions().size() > 1);
         audit.audit(actor.userId(), actorOrganization(actor), spaceId,
                 "ARCHIVE_EXPORTED_" + count + "_NODES_" + entries.size() + (exportedHistory ? "_HISTORY" : "_CURRENT"));
+    }
+
+    private List<KbNodeService.NodeView> exportNodes(Principal actor, long spaceId, Long folderId) {
+        var visible = nodes.tree(actor, spaceId).nodes();
+        if (folderId == null) return visible;
+        var folder = visible.stream().filter(node -> node.id() == folderId && node.type() == NodeType.FOLDER)
+                .findFirst().orElseThrow(() -> invalidParamException("导出目录不存在或不可访问"));
+        var children = visible.stream().filter(node -> node.parentId() != null)
+                .collect(Collectors.groupingBy(KbNodeService.NodeView::parentId));
+        var scoped = new ArrayList<KbNodeService.NodeView>();
+        var pending = new ArrayDeque<KbNodeService.NodeView>();
+        pending.add(folder);
+        while (!pending.isEmpty()) {
+            var node = pending.removeFirst();
+            scoped.add(node);
+            pending.addAll(children.getOrDefault(node.id(), List.of()));
+        }
+        return scoped;
+    }
+
+    private void exportFiles(Principal actor, long spaceId, List<KbNodeService.NodeView> visible, Path target)
+            throws IOException {
+        var children = visible.stream().collect(Collectors.groupingBy(node -> node.parentId() == null ? 0L : node.parentId()));
+        var ids = visible.stream().map(KbNodeService.NodeView::id).collect(Collectors.toSet());
+        var pending = new ArrayDeque<KbNodeService.NodeView>();
+        visible.stream().filter(node -> !ids.contains(node.parentId())).forEach(pending::add);
+        Map<Long, String> folders = new LinkedHashMap<>();
+        Set<String> names = new HashSet<>();
+        long[] size = {0};
+        try (var zip = new ZipOutputStream(Files.newOutputStream(target))) {
+            while (!pending.isEmpty()) {
+                var node = pending.removeFirst();
+                String parent = folders.getOrDefault(node.parentId(), "");
+                if (node.type() == NodeType.FOLDER) {
+                    String path = uniquePath(names, parent, node.title()) + "/";
+                    folders.put(node.id(), path);
+                    zip.putNextEntry(new ZipEntry(path));
+                    zip.closeEntry();
+                    pending.addAll(children.getOrDefault(node.id(), List.of()));
+                    continue;
+                }
+                var raw = nodeStore.find(node.id());
+                if (raw == null || raw.draft() && raw.createdBy() != actor.userId()) continue;
+                var item = documents.get(actor, node.id());
+                boolean canDownload = node.actions().contains(Action.DOWNLOAD);
+                if (item.type() == DocumentType.FILE) {
+                    if (!canDownload || item.attachment() == null) continue;
+                    var file = documents.readAttachment(actor, node.id(), item.versionNo(), false);
+                    writeFile(zip, uniquePath(names, parent, file.filename()), file, size);
+                    continue;
+                }
+                String markdownPath = uniquePath(names, parent, node.title() + ".md");
+                String markdown = rewriteArchiveImages(item.body() == null ? "" : item.body(), source -> {
+                    if (!canDownload) return null;
+                    UUID imageId = KbMarkdown.privateImageId(source);
+                    var file = documents.readImage(actor, node.id(), item.versionNo(), imageId);
+                    String path = uniquePath(names, parent, "image-" + file.id() + "-" + file.filename());
+                    writeFile(zip, path, file, size);
+                    return path.substring(parent.length());
+                });
+                byte[] body = markdown.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                addSize(size, body.length);
+                zip.putNextEntry(new ZipEntry(markdownPath));
+                zip.write(body);
+                zip.closeEntry();
+            }
+        }
+        if (Files.size(target) > MAX_SIZE) throw invalidParamException("归档超过 95 MB");
+        audit.audit(actor.userId(), actorOrganization(actor), spaceId, "ARCHIVE_FILES_EXPORTED");
+    }
+
+    @FunctionalInterface
+    private interface ImageRewrite {
+        String rewrite(String source) throws IOException;
+    }
+
+    private String rewriteArchiveImages(String body, ImageRewrite rewrite) throws IOException {
+        try {
+            return KbMarkdown.rewriteImages(body, source -> {
+                try {
+                    return rewrite.rewrite(source);
+                } catch (IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+            });
+        } catch (java.io.UncheckedIOException failure) {
+            throw failure.getCause();
+        }
+    }
+
+    private void writeFile(ZipOutputStream zip, String path, KbDocumentStore.Attachment attachment, long[] size)
+            throws IOException {
+        addSize(size, attachment.sizeBytes());
+        zip.putNextEntry(new ZipEntry(path));
+        Files.copy(files.path(attachment.id()), zip);
+        zip.closeEntry();
+    }
+
+    private String uniquePath(Set<String> names, String parent, String title) {
+        String clean = title.replaceAll("[\\p{Cntrl}\\\\/:*?\"<>|]", "_").replaceAll("[. ]+$", "").strip();
+        if (clean.isEmpty()) clean = "未命名";
+        if (clean.length() > 120) clean = clean.substring(0, 120).replaceAll("[. ]+$", "");
+        if (clean.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?")) clean = "_" + clean;
+        String path = parent + clean;
+        int suffix = 2;
+        while (!names.add(path.toLowerCase(Locale.ROOT))) {
+            if (names.size() >= MAX_ENTRIES) throw invalidParamException("归档条目数量超限");
+            path = parent + suffix++ + "-" + clean;
+        }
+        if (names.size() > MAX_ENTRIES) throw invalidParamException("归档条目数量超限");
+        return path;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -225,18 +346,14 @@ public class KbArchiveService {
                     || revision.body() != null && revision.body().length() > 1_000_000) {
                 throw invalidParamException("归档版本无效");
             }
-            boolean publish = item.published() && index == item.revisions().size() - 1;
             UUID attachment = revision.file() == null ? null
                     : stage(actor, spaceId, parent, revision.file(), names, entries, staged);
             String body = revision.body();
             if (body != null) {
-                var html = Jsoup.parseBodyFragment(body);
-                for (var image : html.select("img[src]")) {
-                    String source = image.attr("src");
+                body = rewriteArchiveImages(body, source -> {
                     if (!source.startsWith("archive:")) throw invalidParamException("归档图片引用无效");
-                    image.attr("src", "kb:" + stage(actor, spaceId, parent, source.substring(8), names, entries, staged));
-                }
-                body = html.body().html();
+                    return "kb:" + stage(actor, spaceId, parent, source.substring(8), names, entries, staged);
+                });
             }
             if (index == 0) {
                 id = documents.create(actor, new KbDocumentService.Create(spaceId, parent, revision.title(),
@@ -250,12 +367,11 @@ public class KbArchiveService {
                 if (!values.isEmpty() || !item.labels().isEmpty()) {
                     attributes.update(actor, id, new KbAttributeService.Update(target.revision(), values, item.labels()));
                 }
-                if (publish) documents.update(actor, id,
-                        new KbDocumentService.Update(1, revision.title(), body, attachment, true));
             } else {
-                documents.update(actor, id, new KbDocumentService.Update(index, revision.title(), body, attachment, publish));
+                documents.update(actor, id, new KbDocumentService.Update(index, revision.title(), body, attachment, false));
             }
         }
+        if (item.published()) documents.publishImported(actor, id, item.revisions().size());
         return id;
     }
 

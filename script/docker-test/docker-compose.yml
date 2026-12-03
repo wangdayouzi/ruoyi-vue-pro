@@ -103,6 +103,7 @@ services:
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?请在测试 .env 设置独立的 ONLYOFFICE_JWT_SECRET}
       FILE_STORAGE_PATH: ${FILE_STORAGE_PATH:-/data/yudao/uploadfile}
       YUDAO_KB_PRIVATE_STORAGE: /data/yudao/kb-private
+      YUDAO_KB_REVIEW_CRON: "${YUDAO_KB_REVIEW_CRON:-0 0 8 * * *}"
     volumes:
       - ./yudao-server/yudao-server.jar:/app.jar:ro
       - type: bind

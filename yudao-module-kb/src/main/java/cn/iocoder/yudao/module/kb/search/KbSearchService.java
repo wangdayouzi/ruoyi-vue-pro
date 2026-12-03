@@ -21,12 +21,11 @@ import org.apache.tika.Tika;
 import org.apache.tika.io.TikaInputStream;
 import org.apache.tika.metadata.Metadata;
 import org.apache.tika.metadata.TikaCoreProperties;
-import org.jsoup.Jsoup;
+import cn.iocoder.yudao.module.kb.content.KbMarkdown;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -62,7 +61,7 @@ public class KbSearchService {
 
     public record Query(@Positive Long spaceId, @Size(max = 160) String keyword,
                         @Size(max = 64) String label, @Size(max = 64) String attributeCode,
-                        @Size(max = 500) String attributeValue, @Size(max = 16) String reviewStatus,
+                        @Size(max = 500) String attributeValue, @Size(max = 128) String reviewStatus,
                         @Min(1) @Max(100000) int pageNo, @Min(1) @Max(100) int pageSize,
                         @Size(max = 80) String documentCode, @Positive Long creatorUserId,
                         @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
@@ -107,7 +106,7 @@ public class KbSearchService {
         List<Result> page = new ArrayList<>();
         for (Candidate candidate : candidates.rows()) {
             var version = documents.version(candidate.id(), candidate.versionNo());
-            String body = version == null || version.body() == null ? "" : Jsoup.parse(version.body()).text();
+            String body = version == null ? "" : KbMarkdown.text(version.body());
             page.add(new Result(candidate.id(), candidate.spaceId(), candidate.title(), candidate.number(),
                     excerpt(body, query.keyword()), attributes.labels(candidate.id()), candidate.reviewStatus(),
                     candidate.type(), candidate.creatorUserId(), candidate.updatedAt(), attributes.values(candidate.id())));
@@ -245,8 +244,12 @@ public class KbSearchService {
                     .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
         }
         if (query.reviewStatus() != null && !query.reviewStatus().isBlank()) {
-            where += " AND COALESCE(r.result,'UNREVIEWED')=:status";
-            params.put("status", query.reviewStatus());
+            List<String> statuses = java.util.Arrays.stream(query.reviewStatus().split(","))
+                    .map(String::strip).filter(status -> !status.isEmpty()).distinct().toList();
+            if (!statuses.isEmpty()) {
+                where += " AND COALESCE(r.result,'UNREVIEWED') IN (:statuses)";
+                params.put("statuses", statuses);
+            }
         }
         params.put("limit", query.pageSize());
         params.put("offset", (query.pageNo() - 1L) * query.pageSize());
@@ -318,44 +321,67 @@ public class KbSearchService {
                     SELECT pg_try_advisory_xact_lock(hashtext('kb-search-generation'))
                     """, Boolean.class))) return;
             long generation = jdbc.queryForObject("SELECT generation_id FROM kb_search_alias WHERE name='active'", Long.class);
-            boolean syncIndex = searchIndex.initialize(() -> jdbc.query("""
-                    SELECT node_id,space_id,version_no,event_id,searchable_text FROM kb_search_entry WHERE generation_id=?
-                    """, (row, index) -> new KbSearchIndex.Entry(row.getLong(1), row.getLong(2),
-                    row.getLong(3), row.getLong(4), row.getString(5)), generation));
+            boolean indexEnabled = searchIndex.enabled();
+            boolean syncIndex = indexEnabled && searchIndex.initialize(afterId -> indexPage(generation, afterId));
             List<Event> events = jdbc.query("""
                     SELECT id,node_id FROM kb_search_event
                     WHERE delivered_at IS NULL AND dead_at IS NULL AND available_at<=CURRENT_TIMESTAMP
                     ORDER BY id LIMIT 40 FOR UPDATE SKIP LOCKED
                     """, (row, index) -> new Event(row.getLong(1), row.getLong(2)));
+            List<KbSearchIndex.Change> changes = new ArrayList<>();
             for (Event event : events) {
                 Object savepoint = status.createSavepoint();
-                boolean projected = false;
                 try {
-                    var entry = project(generation, event.nodeId(), event.id());
-                    projected = true;
-                    if (syncIndex) {
-                        if (entry == null) searchIndex.delete(event.nodeId());
-                        else searchIndex.upsert(entry);
-                    }
-                    jdbc.update("UPDATE kb_search_event SET delivered_at=CURRENT_TIMESTAMP WHERE id=?", event.id());
+                    Long indexedEvent = jdbc.queryForObject("""
+                            SELECT MAX(event_id) FROM kb_search_entry WHERE generation_id=? AND node_id=?
+                            """, Long.class, generation, event.nodeId());
+                    var entry = project(generation, event.nodeId(),
+                            indexedEvent == null ? event.id() : Math.max(event.id(), indexedEvent));
+                    changes.add(new KbSearchIndex.Change(event.id(), event.nodeId(), entry));
                     status.releaseSavepoint(savepoint);
                 } catch (RuntimeException failure) {
-                    if (!projected || failure instanceof org.springframework.dao.DataAccessException) {
-                        status.rollbackToSavepoint(savepoint);
-                    }
+                    status.rollbackToSavepoint(savepoint);
                     status.releaseSavepoint(savepoint);
-                    jdbc.update("""
-                            UPDATE kb_search_event SET attempts=attempts+1,
-                              available_at=CURRENT_TIMESTAMP+(LEAST(3600,5*(1 << LEAST(attempts,10)))*INTERVAL '1 second'),
-                              dead_at=CASE WHEN attempts>=7 THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=?
-                            """, event.id());
-                    log.warn("知识库搜索事件处理失败，事件 {}，类型 {}", event.id(), failure.getClass().getSimpleName());
+                    retrySearchEvent(event.id(), false);
+                    log.warn("知识库搜索投影失败，事件 {}，类型 {}", event.id(), failure.getClass().getSimpleName());
+                }
+            }
+            Set<Long> delivered = Set.of();
+            if (syncIndex) {
+                try {
+                    delivered = searchIndex.sync(changes);
+                } catch (RuntimeException failure) {
+                    log.warn("知识库 OpenSearch 批量同步失败，保留待同步事件", failure);
+                }
+            }
+            for (var change : changes) {
+                if (!indexEnabled || delivered.contains(change.eventId())) {
+                    jdbc.update("UPDATE kb_search_event SET delivered_at=CURRENT_TIMESTAMP WHERE id=?", change.eventId());
+                } else {
+                    retrySearchEvent(change.eventId(), true);
                 }
             }
         });
     }
 
-    @Transactional(rollbackFor = Exception.class, isolation = Isolation.REPEATABLE_READ)
+    private void retrySearchEvent(long eventId, boolean retryIndex) {
+        jdbc.update("""
+                UPDATE kb_search_event SET attempts=LEAST(attempts+1, 1000),
+                  available_at=CURRENT_TIMESTAMP+
+                    (LEAST(CASE WHEN ? THEN 60 ELSE 3600 END,5*(1 << LEAST(attempts,10)))*INTERVAL '1 second'),
+                  dead_at=CASE WHEN NOT ? AND attempts>=7 THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=?
+                """, retryIndex, retryIndex, eventId);
+    }
+
+    private List<KbSearchIndex.Entry> indexPage(long generation, long afterId) {
+        return jdbc.query("""
+                SELECT node_id,space_id,version_no,event_id,searchable_text
+                FROM kb_search_entry WHERE generation_id=? AND node_id>? ORDER BY node_id LIMIT 100
+                """, (row, index) -> new KbSearchIndex.Entry(row.getLong(1), row.getLong(2),
+                row.getLong(3), row.getLong(4), row.getString(5)), generation, afterId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public long rebuild(Principal actor) {
         if (!actor.platformAdmin()) throw exception(FORBIDDEN);
         jdbc.query("SELECT pg_advisory_xact_lock(hashtext('kb-search-generation'))", (row, index) -> 0);
@@ -363,6 +389,7 @@ public class KbSearchService {
         long generation = jdbc.queryForObject("INSERT INTO kb_search_generation DEFAULT VALUES RETURNING id", Long.class);
         List<Long> nodes = jdbc.queryForList("""
                 SELECT n.id FROM kb_node n JOIN kb_document d ON d.node_id=n.id
+                JOIN kb_space s ON s.id=n.space_id AND s.deleted_at IS NULL
                 WHERE n.recycled_at IS NULL AND NOT n.draft AND d.published_at IS NOT NULL
                 """, Long.class);
         // A transaction may commit an already allocated event ID after this snapshot.
@@ -372,11 +399,8 @@ public class KbSearchService {
         if (projected != nodes.size()) throw new IllegalStateException("索引代次校验未通过");
         jdbc.update("UPDATE kb_search_alias SET generation_id=? WHERE name='active'", generation);
         jdbc.update("DELETE FROM kb_search_generation WHERE id NOT IN (?,?)", generation, previous);
-        jdbc.update("""
-                INSERT INTO kb_search_event(node_id,operation)
-                SELECT node_id,'UPSERT' FROM kb_search_entry WHERE generation_id=?
-                """, generation);
         store.audit(actor.userId(), null, null, "SEARCH_GENERATION_REBUILT");
+        searchIndex.rebuild(afterId -> indexPage(generation, afterId));
         return projected;
     }
 
@@ -394,7 +418,8 @@ public class KbSearchService {
     private KbSearchIndex.Entry project(long generation, long id, long eventId) {
         var node = nodeStore.find(id);
         var document = documents.document(id);
-        if (node == null || node.recycledAt() != null || node.draft() || document == null
+        if (node == null || store.space(node.spaceId(), false) == null
+                || node.recycledAt() != null || node.draft() || document == null
                 || document.publishedAt() == null) {
             jdbc.update("DELETE FROM kb_search_entry WHERE generation_id=? AND node_id=? AND event_id<=?",
                     generation, id, eventId);
@@ -402,7 +427,7 @@ public class KbSearchService {
         }
         var version = documents.version(id, document.versionNo());
         String body = document.type() == DocumentType.FILE ? extracted(version.attachmentId())
-                : version.body() == null ? "" : Jsoup.parse(version.body()).text();
+                : KbMarkdown.text(version.body());
         String text = String.join("\n", node.title(), document.number() == null ? "" : document.number(), body,
                 String.join(" ", attributes.labels(id)), String.join(" ", attributes.values(id).values()));
         String normalizedText = text.toLowerCase(Locale.ROOT);

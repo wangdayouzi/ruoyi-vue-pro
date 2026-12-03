@@ -10,6 +10,9 @@ import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.framework.KbLegacyCutoverFilter;
 import cn.iocoder.yudao.module.kb.review.KbReviewService;
+import cn.iocoder.yudao.module.kb.review.KbReviewNotificationGuard;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import cn.iocoder.yudao.module.kb.search.KbSearchService;
 import cn.iocoder.yudao.module.kb.search.KbSearchIndex;
 import cn.iocoder.yudao.module.kb.content.KbDocumentService;
@@ -35,6 +38,8 @@ import cn.iocoder.yudao.module.kb.org.KbSubjectService;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import cn.iocoder.yudao.module.system.api.dingtalk.DingTalkNotificationQueue;
+import cn.iocoder.yudao.module.system.api.dingtalk.dto.DingTalkMessageSendReqDTO;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,6 +69,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import java.io.ByteArrayOutputStream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -88,6 +95,8 @@ class KbSpacePostgresTest {
     private KbDocumentStore documentStore;
     private KbAttributeService attributes;
     private KbReviewService reviews;
+    private AdminUserApi reviewUsers;
+    private DingTalkNotificationQueue reviewNotifications;
     private KbSearchService search;
     private KbShareService shares;
     private KbRecycleService recycle;
@@ -115,6 +124,7 @@ class KbSpacePostgresTest {
         String migration = Files.readString(Path.of("../sql/postgresql/增量/2026-11-30-kb-m1.sql"));
         jdbc.execute(migration);
         jdbc.execute(migration);
+        jdbc.execute(Files.readString(Path.of("../sql/postgresql/增量/2026-12-03-kb-space-recycle.sql")));
         var nodeSql = Files.readString(Path.of("../sql/postgresql/增量/2026-11-30-kb-m2.sql"));
         jdbc.execute(nodeSql);
         jdbc.execute(nodeSql);
@@ -125,8 +135,10 @@ class KbSpacePostgresTest {
         var operationsSql = Files.readString(Path.of("../sql/postgresql/增量/2026-11-30-kb-m5.sql"));
         jdbc.execute(metadataSql);
         jdbc.execute(metadataSql);
-        var labelColorSql = Files.readString(Path.of("../sql/postgresql/增量/2026-12-02-kb-label-color.sql"))
-                .replace("SET LOCAL search_path = mes, public;", "");
+        // The release script also upgrades the real tenant directory. Apply just its label schema change here.
+        var labelColorSql = Files.readAllLines(Path.of("../sql/postgresql/增量/2026-12-02-kb-release.sql")).stream()
+                .filter(line -> line.startsWith("ALTER TABLE kb_label ADD COLUMN IF NOT EXISTS color"))
+                .findFirst().orElseThrow();
         jdbc.execute(labelColorSql);
         jdbc.execute(labelColorSql);
         jdbc.execute(operationsSql);
@@ -158,7 +170,9 @@ class KbSpacePostgresTest {
         attributes = new KbAttributeService(jdbc, new ObjectMapper(), nodes, service, store, identity);
         documents = new KbDocumentService(documentStore, nodeStore, nodes, store, service, identity,
                 new KbPrivateFiles(privateFiles.toString()), tx, attributes);
-        reviews = new KbReviewService(jdbc, nodes, nodeStore, documentStore, service, store, identity);
+        reviewUsers = users;
+        reviewNotifications = mock(DingTalkNotificationQueue.class);
+        reviews = new KbReviewService(jdbc, nodes, nodeStore, documentStore, service, store, identity, reviewNotifications);
         search = new KbSearchService(jdbc, new NamedParameterJdbcTemplate(jdbc), tx, service, nodes, nodeStore,
                 documentStore, new KbPrivateFiles(privateFiles.toString()), attributes, store, mock(KbSearchIndex.class));
         shares = new KbShareService(jdbc, store, nodeStore, nodes, documentStore, identity);
@@ -212,7 +226,7 @@ class KbSpacePostgresTest {
         Principal reader = identity.resolve(20);
         long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
         long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, null,
-                "草稿协作", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "<p>未发布</p>", null, false)));
+                "草稿协作", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 未发布", null, false)));
         assertTrue(documents.get(owner, id).canManageDraftCollaborators());
         assertThrows(ServiceException.class, () -> documents.get(reader, id));
         tx.executeWithoutResult(status -> documents.draftCollaborators(owner, id, List.of(20L)));
@@ -266,7 +280,7 @@ class KbSpacePostgresTest {
         var owner = identity.resolve(10);
         long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
         long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, null,
-                "共享人员搜索", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "<p>内容</p>", null, true)));
+                "共享人员搜索", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 内容", null, true)));
         var subjects = new KbSubjectController(identity, new KbSubjectService(jdbc, new KbStore(jdbc), identity, service, nodes));
         try (var login = mockStatic(SecurityFrameworkUtils.class)) {
             login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(10L);
@@ -304,7 +318,7 @@ class KbSpacePostgresTest {
         folder(owner, source, top, "模板二级");
         tx.executeWithoutResult(status -> {
             documents.create(owner, new KbDocumentService.Create(source, top, "源文档", UUID.randomUUID(),
-                    KbDocumentStore.DocumentType.RICH_TEXT, "<p>源正文</p>", null, true));
+                    KbDocumentStore.DocumentType.RICH_TEXT, "# 源正文", null, true));
             documents.numberRule(owner, source, new KbDocumentService.NumberRuleInput(top, "TMP-", 4, 88));
         });
         var template = new KbTemplateService(new KbTemplateStore(jdbc), service, new KbStore(jdbc), nodes,
@@ -326,7 +340,7 @@ class KbSpacePostgresTest {
             assertEquals(1, documents.numberRules(owner, copy).get(0).nextNumber());
             assertEquals(KbStore.Cover.GREEN, service.get(owner, copy).cover());
             assertThrows(ServiceException.class, () -> service.get(identity.resolve(20), copy));
-            var starters = List.of(new KbTemplateService.Starter("模板文档", "<p>模板正文</p>"));
+            var starters = List.of(new KbTemplateService.Starter("模板文档", "# 模板正文"));
             long starterTemplate = tx.execute(status -> assertDoesNotThrow(() -> template.save(owner, group, null,
                     new KbTemplateService.Save("入门模板", "含预设文档", true, 1, KbStore.Cover.BLUE, starters))));
             assertEquals(starters, assertDoesNotThrow(() -> template.get(owner, group, starterTemplate)).documents());
@@ -405,11 +419,11 @@ class KbSpacePostgresTest {
             attributes.saveDefinition(owner, destination, definition);
         });
         long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(source, null, "归档制度",
-                UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "<p>归档正文</p>", null, false)));
+                UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 归档正文", null, false)));
         tx.executeWithoutResult(status -> {
             attributes.update(owner, id, new KbAttributeService.Update(nodes.get(owner, id).revision(),
                     java.util.Map.of("site", "上海"), List.of("制度")));
-            documents.update(owner, id, new KbDocumentService.Update(1, "归档制度", "<p>归档正文</p>", null, true));
+            documents.update(owner, id, new KbDocumentService.Update(1, "归档制度", "# 归档正文", null, true));
         });
         long comment = tx.execute(status -> interactions.addComment(reader, id,
                 new KbInteractionService.AddComment(null, "来自另一组织")));
@@ -449,7 +463,115 @@ class KbSpacePostgresTest {
         assertEquals("上海", attributes.metadata(owner, copy).values().get("site"));
         assertEquals(List.of("制度"), attributes.metadata(owner, copy).labels());
         assertTrue(documents.get(owner, copy).body().contains("归档正文"));
+        assertEquals(2, documents.versions(owner, copy).size());
         assertThrows(ServiceException.class, () -> interactions.get(reader, copy));
+    }
+
+    @Test
+    void storesMarkdownAndRestoresPrivateImagesFromArchive() throws Exception {
+        var owner = identity.resolve(10);
+        long space = create(owner, group, 10, Visibility.INTERNAL, List.of());
+        byte[] pixel = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCNsAAAAASUVORK5CYII=");
+        var file = documents.stage(owner, space, null, "图示.png", new ByteArrayInputStream(pixel));
+        String markdown = """
+                # 流程说明
+
+                | 步骤 | 说明 |
+                | --- | --- |
+                | 1 | **发布** |
+
+                ![流程图][image]
+
+                [image]: kb:%s
+                """.formatted(file.id());
+        long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(
+                space, null, "操作手册", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, markdown, null, true)));
+        var document = documents.get(owner, id);
+        assertEquals(markdown, document.body());
+        assertEquals(file.id(), documents.readImage(owner, id, document.versionNo(), file.id()).id());
+        assertThrows(ServiceException.class, () -> tx.execute(status -> documents.create(owner, new KbDocumentService.Create(
+                space, null, "外链", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT,
+                "![外链](https://example.org/image.png)", null, true))));
+
+        Path files = privateFiles.resolve("markdown-files.zip");
+        archives.export(owner, space, null, false, KbArchiveService.ExportFormat.FILES, files);
+        try (var zip = new java.util.zip.ZipFile(files.toFile())) {
+            var image = zip.stream().filter(entry -> entry.getName().endsWith("图示.png")).findFirst().orElseThrow();
+            assertArrayEquals(pixel, zip.getInputStream(image).readAllBytes());
+            String exported = new String(zip.getInputStream(zip.getEntry("操作手册.md")).readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(exported.contains("# 流程说明"));
+            assertTrue(exported.contains(image.getName()));
+            assertFalse(exported.contains("kb:"));
+        }
+
+        Path archive = privateFiles.resolve("markdown-archive.zip");
+        archives.export(owner, space, false, archive);
+        long target = create(owner, group, 10, Visibility.INTERNAL, List.of());
+        assertEquals(1, (int) tx.execute(status -> {
+            try (var input = Files.newInputStream(archive)) {
+                return archives.importArchive(owner, target, null, input);
+            } catch (java.io.IOException failure) {
+                throw new java.io.UncheckedIOException(failure);
+            }
+        }));
+        long restored = nodes.tree(owner, target).nodes().get(0).id();
+        var restoredDocument = documents.get(owner, restored);
+        List<String> sources = new java.util.ArrayList<>();
+        cn.iocoder.yudao.module.kb.content.KbMarkdown.validate(restoredDocument.body(), sources::add);
+        assertEquals(1, sources.size());
+        UUID restoredImage = UUID.fromString(sources.get(0).substring(3));
+        assertFalse(file.id().equals(restoredImage));
+        assertArrayEquals(pixel, Files.readAllBytes(privateFiles.resolve(
+                documents.readImage(owner, restored, restoredDocument.versionNo(), restoredImage).id().toString())));
+    }
+
+    @Test
+    void exportsOnlySelectedFolderAndKeepsOriginalAttachmentsAndHistory() throws Exception {
+        Principal owner = identity.resolve(10);
+        long source = create(owner, group, 10, Visibility.INTERNAL, List.of());
+        long parent = folder(owner, source, null, "项目资料");
+        long other = folder(owner, source, null, "其他目录");
+        tx.execute(status -> documents.create(owner, new KbDocumentService.Create(source, other, "不应导出",
+                UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 其他内容", null, true)));
+        byte[] initial = "first version".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] latest = "current version".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var first = documents.stage(owner, source, parent, "原始文件.txt", new ByteArrayInputStream(initial));
+        long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(source, parent, "资料",
+                UUID.randomUUID(), KbDocumentStore.DocumentType.FILE, null, first.id(), false)));
+        var second = documents.stage(owner, source, parent, "原始文件.txt", new ByteArrayInputStream(latest));
+        tx.execute(status -> documents.update(owner, id, new KbDocumentService.Update(1, "资料", null, second.id(), true)));
+
+        Path readable = privateFiles.resolve("files-test.zip");
+        archives.export(owner, source, parent, false, KbArchiveService.ExportFormat.FILES, readable);
+        try (var zip = new java.util.zip.ZipFile(readable.toFile())) {
+            assertEquals(2, zip.size());
+            assertArrayEquals(latest, zip.getInputStream(zip.getEntry("项目资料/原始文件.txt")).readAllBytes());
+            assertNull(zip.getEntry("manifest.json"));
+        }
+
+        Path archive = privateFiles.resolve("history-test.zip");
+        archives.export(owner, source, parent, true, KbArchiveService.ExportFormat.ARCHIVE, archive);
+        long destination = create(owner, group, 10, Visibility.INTERNAL, List.of());
+        int imported = tx.execute(status -> {
+            try (var input = Files.newInputStream(archive)) {
+                return archives.importArchive(owner, destination, null, input);
+            } catch (java.io.IOException failure) {
+                throw new java.io.UncheckedIOException(failure);
+            }
+        });
+        assertEquals(1, imported);
+        var importedNodes = nodes.tree(owner, destination).nodes();
+        assertEquals(Set.of("项目资料", "资料"), importedNodes.stream().map(KbNodeService.NodeView::title)
+                .collect(java.util.stream.Collectors.toSet()));
+        long restored = importedNodes.stream().filter(node -> node.type() == KbNodeStore.NodeType.DOCUMENT)
+                .findFirst().orElseThrow().id();
+        assertEquals(2, documents.versions(owner, restored).size());
+        assertArrayEquals(initial, Files.readAllBytes(privateFiles.resolve(
+                documents.readAttachment(owner, restored, 1, false).id().toString())));
+        assertArrayEquals(latest, Files.readAllBytes(privateFiles.resolve(
+                documents.readAttachment(owner, restored, 2, false).id().toString())));
     }
 
     @Test
@@ -457,12 +579,23 @@ class KbSpacePostgresTest {
         Principal owner = identity.resolve(10);
         long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
         long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, null, "版本发布",
-                UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "<p>内容</p>", null, true)));
+                UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 内容", null, true)));
         Instant expiry = Instant.now().plusSeconds(600);
         var member = tx.execute(status -> shares.create(owner, id,
                 new KbShareService.Create(KbShareService.Scope.MEMBER, expiry, null, List.of(20L))));
         var publicShare = tx.execute(status -> shares.create(owner, id,
                 new KbShareService.Create(KbShareService.Scope.PUBLIC, expiry, null, List.of())));
+        assertEquals(new KbShareService.AccessStatus(true, false), shares.accessStatus(member.token(), null));
+        assertEquals(new KbShareService.AccessStatus(false, false), shares.accessStatus(member.token(), 20L));
+        assertThrows(ServiceException.class, () -> shares.accessStatus(member.token(), 30L));
+        assertEquals(new KbShareService.AccessStatus(false, false), shares.accessStatus(publicShare.token(), null));
+        var protectedShare = tx.execute(status -> shares.create(owner, id,
+                new KbShareService.Create(KbShareService.Scope.PUBLIC, expiry, "demo-code", List.of())));
+        assertEquals(new KbShareService.AccessStatus(false, true), shares.accessStatus(protectedShare.token(), null));
+        assertThrows(ServiceException.class, () -> shares.read(protectedShare.token(), null, null));
+        assertEquals("版本发布", shares.read(protectedShare.token(), "demo-code", null).title());
+        tx.executeWithoutResult(status -> shares.revoke(owner, id, protectedShare.id()));
+        assertThrows(ServiceException.class, () -> shares.accessStatus(protectedShare.token(), null));
         assertEquals("版本发布", shares.read(member.token(), null, 20L).title());
         assertThrows(ServiceException.class, () -> shares.read(member.token(), null, null));
         assertThrows(ServiceException.class, () -> shares.read(member.token(), null, 30L));
@@ -499,15 +632,15 @@ class KbSpacePostgresTest {
         assertThrows(ServiceException.class, () -> shares.read(nodeAclShare.token(), null, null));
         assertEquals("版本发布", shares.read(member.token(), null, 20L).title());
         tx.executeWithoutResult(status -> nodes.recycle(owner, id, nodes.get(owner, id).revision()));
-        var recycled = recycle.list(owner, space).get(0);
+        var recycled = recycle.list(owner, space, true).get(0);
         assertThrows(ServiceException.class, () -> shares.read(member.token(), null, 20L));
         tx.executeWithoutResult(status -> recycle.restore(owner, id,
                 new KbRecycleService.Restore(space, null, recycled.revision())));
         assertEquals("版本发布", shares.read(member.token(), null, 20L).title());
         tx.executeWithoutResult(status -> nodes.recycle(owner, id, nodes.get(owner, id).revision()));
-        var entry = recycle.list(owner, space).get(0);
+        var entry = recycle.list(owner, space, true).get(0);
         tx.executeWithoutResult(status -> recycle.purge(owner, space, id, entry.revision()));
-        assertTrue(recycle.list(owner, space).isEmpty());
+        assertTrue(recycle.list(owner, space, true).isEmpty());
         assertThrows(ServiceException.class, () -> shares.read(member.token(), null, 20L));
     }
 
@@ -516,6 +649,7 @@ class KbSpacePostgresTest {
     void recallsFromOpenSearchAndFiltersAttributesAndAccess() throws Exception {
         String endpoint = System.getenv("KB_TEST_OPENSEARCH_URL");
         String indexName = "kb-test-" + UUID.randomUUID();
+        String alias = indexName + "-active";
         var config = new cn.iocoder.yudao.framework.opensearch.config.YudaoOpenSearchAutoConfiguration();
         try (var transport = config.openSearchTransport(java.net.URI.create(endpoint), "", "", "",
                 java.time.Duration.ofSeconds(2), java.time.Duration.ofSeconds(10))) {
@@ -536,15 +670,24 @@ class KbSpacePostgresTest {
                 long parent = folder(owner, space, null, "项目资料");
                 long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, parent,
                         "OpenSearch", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT,
-                        "<p>索引检索词</p>", null, true)));
+                        "# 索引检索词\n\n试剂需要按规程管理", null, true)));
                 long revision = attributes.metadata(owner, id).revision();
                 tx.executeWithoutResult(status -> attributes.update(owner, id, new KbAttributeService.Update(
                         revision, java.util.Map.of("site", "[\"上海\",\"浦东\"]"), List.of())));
                 indexedSearch.consume();
-                client.indices().refresh(request -> request.index(indexName));
+                client.indices().refresh(request -> request.index(alias));
                 assertEquals(List.of(id), index.search("索引检索词", Set.of(space)).stream()
                         .map(KbSearchIndex.Match::id).toList());
                 assertTrue(index.search("索引检索词", Set.of(space + 1)).isEmpty());
+                assertEquals(List.of(id), index.search("试剂 管理", Set.of(space)).stream()
+                        .map(KbSearchIndex.Match::id).toList());
+                var before = client.indices().getAlias(request -> request.name(alias)).result().keySet();
+                var platform = new Principal(10, true, owner.organizations(), owner.ancestorOrganizations(),
+                        Set.of(), Set.of(), owner.administeredOrganizations());
+                assertEquals(1L, tx.execute(status -> indexedSearch.rebuild(platform)).longValue());
+                assertFalse(before.equals(client.indices().getAlias(request -> request.name(alias)).result().keySet()));
+                assertEquals(List.of(id), index.search("试剂 管理", Set.of(space)).stream()
+                        .map(KbSearchIndex.Match::id).toList());
                 var json = new ObjectMapper();
                 String filters = json.writeValueAsString(java.util.Map.of(
                         "site", json.writeValueAsString(List.of("浦东", "上海"))));
@@ -574,9 +717,36 @@ class KbSpacePostgresTest {
                 tx.executeWithoutResult(status -> service.replaceGrants(owner, space,
                         new KbSpaceService.UpdateGrants(1, List.of(allActions(10)))));
                 assertTrue(indexedSearch.search(reader, query).getList().isEmpty());
+
+                client.indices().putSettings(request -> request.index(alias)
+                        .settings(settings -> settings.blocksWrite(true)));
+                long duringOutage = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(
+                        space, parent, "补发验证", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT,
+                        "备份需要定期检查", null, true)));
+                long outageEvents = jdbc.queryForObject(
+                        "SELECT count(*) FROM kb_search_event WHERE node_id=?", Long.class, duringOutage);
+                assertTrue(outageEvents > 0);
+                indexedSearch.consume();
+                assertEquals(outageEvents, jdbc.queryForObject("""
+                        SELECT count(*) FROM kb_search_event
+                        WHERE node_id=? AND delivered_at IS NULL AND dead_at IS NULL AND attempts>0
+                        """, Long.class, duringOutage).longValue());
+                client.indices().putSettings(request -> request.index(alias)
+                        .settings(settings -> settings.blocksWrite(false)));
+                jdbc.update("UPDATE kb_search_event SET available_at=CURRENT_TIMESTAMP WHERE node_id=?", duringOutage);
+                indexedSearch.consume();
+                assertEquals(outageEvents, jdbc.queryForObject("""
+                        SELECT count(*) FROM kb_search_event WHERE node_id=? AND delivered_at IS NOT NULL
+                        """, Long.class, duringOutage).longValue());
+                client.indices().refresh(request -> request.index(alias));
+                assertEquals(List.of(duringOutage), index.search("备份 检查", Set.of(space)).stream()
+                        .map(KbSearchIndex.Match::id).toList());
             } finally {
-                if (client.indices().exists(request -> request.index(indexName)).value()) {
-                    client.indices().delete(request -> request.index(indexName));
+                String generations = indexName + "-gen-*";
+                if (client.indices().exists(request -> request.index(generations)).value()) {
+                    for (String physical : client.indices().get(request -> request.index(generations)).result().keySet()) {
+                        client.indices().delete(request -> request.index(physical));
+                    }
                 }
             }
         }
@@ -593,7 +763,7 @@ class KbSpacePostgresTest {
         assertEquals("#409EFF", labels.list(space).get(0).color());
         assertTrue(labels.update(space, label.id(), "已受控", "#67C23A"));
         long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, null,
-                "标签验证", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "<p>正文</p>", null, true)));
+                "标签验证", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 正文", null, true)));
         jdbc.update("INSERT INTO kb_document_label(node_id,label_id) VALUES (?,?)", id, label.id());
         assertEquals("#67C23A", attributes.metadata(owner, id).labelColors().get("已受控"));
     }
@@ -628,8 +798,8 @@ class KbSpacePostgresTest {
             reviews.saveRule(owner, space, new KbReviewService.RuleInput(folder, 1, 30, true));
         });
         long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, folder, "制度", UUID.randomUUID(),
-                KbDocumentStore.DocumentType.RICH_TEXT, "<p>正文专用检索词</p>", null, false)));
-        var publish = new KbDocumentService.Update(1, "制度", "<p>正文专用检索词</p>", null, true);
+                KbDocumentStore.DocumentType.RICH_TEXT, "# 正文专用检索词", null, false)));
+        var publish = new KbDocumentService.Update(1, "制度", "# 正文专用检索词", null, true);
         assertThrows(ServiceException.class, () -> tx.execute(status -> documents.update(owner, id, publish)));
         long revision = attributes.metadata(owner, id).revision();
         tx.executeWithoutResult(status -> attributes.update(owner, id,
@@ -643,13 +813,48 @@ class KbSpacePostgresTest {
         jdbc.update("UPDATE kb_review_record SET reviewed_on=? WHERE node_id=? AND result='VALID'", today.minusMonths(1), id);
         reviews.generateReminders();
         reviews.generateReminders();
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM kb_review_reminder WHERE node_id=?", Integer.class, id));
-        assertEquals(List.of(id), reviews.reminders(owner, space).stream().map(KbReviewService.Summary::nodeId).toList());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM kb_review_reminder WHERE node_id=?", Integer.class, id));
+        assertTrue(reviews.reminders(owner, space).isEmpty());
+        org.mockito.Mockito.verifyNoInteractions(reviewNotifications);
         assertTrue(reviews.reminders(reader, space).isEmpty());
+        jdbc.update("INSERT INTO kb_org_department_source(source_tenant_id,org_id) VALUES (123,?)", shanghai);
+        when(reviewUsers.getUserTenantId(20L)).thenReturn(123L);
+        tx.executeWithoutResult(status ->
+                reviews.saveRule(owner, space, new KbReviewService.RuleInput(folder, 1, 30, true, 20L)));
+        assertEquals(20L, reviews.listRules(owner, space).get(1).reminderUserId());
+        when(reviewNotifications.exists(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq("kb-periodic-review"), org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(false, true);
+        reviews.generateReminders();
+        reviews.generateReminders();
+        var request = org.mockito.ArgumentCaptor.forClass(DingTalkMessageSendReqDTO.class);
+        org.mockito.Mockito.verify(reviewNotifications).enqueue(request.capture(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq("kb-periodic-review"));
+        assertEquals(List.of(20L), request.getValue().getUserIds());
+        assertEquals("kb_periodic_review", request.getValue().getTemplateCode());
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("reviews", reviews);
+        var guard = new KbReviewNotificationGuard(beans.getBeanProvider(KbReviewService.class));
+        String businessId = request.getValue().getBusinessId();
+        assertTrue(TenantUtils.execute(123L, () -> guard.applicable(businessId, null)));
+        assertFalse(TenantUtils.execute(124L, () -> guard.applicable(businessId, null)));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM kb_review_reminder WHERE node_id=? AND recipient_id=20
+                """, Integer.class, id));
+        assertTrue(reviews.reminders(owner, space).isEmpty());
+        assertEquals(List.of(id), reviews.reminders(reader, space).stream()
+                .map(KbReviewService.Summary::nodeId).toList());
         search.consume();
         assertEquals(List.of("制度"), search.searchLabels(reader, space));
         var query = new KbSearchService.Query(space, "专用检索词", "制度", "site", "上海", "PENDING", 1, 10);
         assertEquals(List.of(id), search.search(reader, query).getList().stream().map(KbSearchService.Result::id).toList());
+        var multipleStatuses = new KbSearchService.Query(space, "专用检索词", "制度", "site", "上海",
+                "UNREVIEWED,PENDING", 1, 10);
+        assertEquals(List.of(id), search.search(reader, multipleStatuses).getList().stream()
+                .map(KbSearchService.Result::id).toList());
+        var excludingStatuses = new KbSearchService.Query(space, "专用检索词", "制度", "site", "上海",
+                "UNREVIEWED,ABOLISHED", 1, 10);
+        assertTrue(search.search(reader, excludingStatuses).getList().isEmpty());
         var now = java.time.OffsetDateTime.now();
         var creatorAndDate = new KbSearchService.Query(space, null, null, null, null, null, 1, 10,
                 null, 10L, now.minusDays(1), now.plusDays(1), "{\"site\":\"上海\"}");
@@ -666,6 +871,7 @@ class KbSpacePostgresTest {
                 new KbSpaceService.UpdateGrants(1, List.of(allActions(10)))));
         assertEquals(0L, search.search(reader, query).getTotal().longValue());
         assertEquals(404, assertThrows(ServiceException.class, () -> reviews.summary(reader, id)).getCode());
+        assertFalse(TenantUtils.execute(123L, () -> guard.applicable(businessId, null)));
         assertTrue(search.searchLabels(reader, space).isEmpty());
     }
 
@@ -720,7 +926,7 @@ class KbSpacePostgresTest {
         jdbc.update("UPDATE kb_node SET recycled_at=CURRENT_TIMESTAMP-INTERVAL '31 days' WHERE id=?", id);
         recycle.cleanupFiles();
         assertTrue(Files.exists(privateFiles.resolve(attachment.id().toString())));
-        assertEquals(id, recycle.list(owner, space).get(0).id());
+        assertEquals(id, recycle.list(owner, space, true).get(0).id());
     }
 
     @Test
@@ -840,6 +1046,99 @@ class KbSpacePostgresTest {
         assertEquals(secondGroupSpace, nodes.get(owner, explicit).spaceId());
     }
 
+    @Test
+    void deletingSpaceBlocksAccessAndRestoringPreservesContentsAndRecycleBatches() {
+        Principal owner = identity.resolve(10);
+        Principal reader = identity.resolve(20);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
+        long document = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(
+                space, null, "整库回收测试", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 正文", null, true)));
+        long recycled = folder(owner, space, null, "previously deleted");
+        tx.executeWithoutResult(status -> nodes.recycle(owner, recycled, nodes.get(owner, recycled).revision()));
+        var share = tx.execute(status -> shares.create(owner, document, new KbShareService.Create(
+                KbShareService.Scope.PUBLIC, Instant.now().plusSeconds(600), null, List.of())));
+        search.consume();
+        var query = new KbSearchService.Query(null, "整库回收测试", null, null, null, null, 1, 10);
+        assertEquals(List.of(document), search.search(reader, query).getList().stream()
+                .map(KbSearchService.Result::id).toList());
+        var before = service.get(owner, space);
+        var removal = new KbSpaceService.DeleteSpace(before.revision(), before.name());
+        assertThrows(ServiceException.class, () -> tx.executeWithoutResult(
+                status -> service.deleteSpace(reader, space, removal)));
+        tx.executeWithoutResult(status -> service.deleteSpace(owner, space, removal));
+        assertFalse(service.readableSpaceIds(reader).contains(space));
+        assertTrue(search.search(reader, query).getList().isEmpty());
+        search.consume();
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM kb_search_entry WHERE node_id=?", Long.class, document));
+        assertThrows(ServiceException.class, () -> documents.get(reader, document));
+        assertThrows(ServiceException.class, () -> shares.read(share.token(), null, null));
+        assertTrue(service.deletedSpaces(reader).isEmpty());
+        var entry = service.deletedSpaces(owner).get(0);
+        assertThrows(ServiceException.class, () -> tx.executeWithoutResult(
+                status -> service.restoreSpace(reader, space, entry.revision())));
+        tx.executeWithoutResult(status -> service.restoreSpace(owner, space, entry.revision()));
+
+        search.consume();
+        assertEquals(List.of(document), search.search(reader, query).getList().stream()
+                .map(KbSearchService.Result::id).toList());
+        assertEquals("整库回收测试", documents.get(reader, document).node().title());
+        assertEquals("整库回收测试", shares.read(share.token(), null, null).title());
+        assertEquals(recycled, recycle.list(owner, space, true).get(0).id());
+    }
+
+    @Test
+    void purgingParentKeepsIndependentRecycleBatchRestorable() {
+        long org = orgId("GROUP");
+        Principal owner = identity.resolve(10);
+        long space = create(owner, org, 10, Visibility.INTERNAL, List.of(allActions(10)));
+        long parent = folder(owner, space, null, "parent");
+        long independent = folder(owner, space, parent, "independent");
+        long included = folder(owner, space, parent, "included");
+        tx.executeWithoutResult(status -> nodes.recycle(owner, independent, nodes.get(owner, independent).revision()));
+        tx.executeWithoutResult(status -> nodes.recycle(owner, parent, nodes.get(owner, parent).revision()));
+
+        var parentBatch = recycle.list(owner, space, true).stream().filter(item -> item.id() == parent)
+                .findFirst().orElseThrow();
+        assertEquals(2, parentBatch.itemCount());
+        tx.executeWithoutResult(status -> recycle.purge(owner, space, parent, parentBatch.revision()));
+
+        var entry = recycle.list(owner, space, true).get(0);
+        assertEquals(independent, entry.id());
+        assertTrue(entry.originalParentPurged());
+        assertThrows(ServiceException.class, () -> nodes.get(owner, included));
+        tx.executeWithoutResult(status -> recycle.restore(owner, independent,
+                new KbRecycleService.Restore(space, null, entry.revision())));
+        assertEquals(independent, nodes.get(owner, independent).id());
+    }
+
+    @Test
+    void deletingUserCanRestoreOriginalLocationWithoutRecycleMaintenancePermission() {
+        Principal owner = identity.resolve(10);
+        Principal editor = identity.resolve(20);
+        long space = create(owner, group, 10, Visibility.INTERNAL, List.of(allActions(10), allActions(20)));
+        long parent = folder(owner, space, null, "parent");
+        long child = folder(editor, space, parent, "child");
+        long other = folder(owner, space, null, "other");
+        tx.executeWithoutResult(status -> nodes.recycle(owner, other, nodes.get(owner, other).revision()));
+        long revision = nodes.get(editor, child).revision();
+        var impact = nodes.recycleImpact(editor, child, revision);
+        assertEquals(1, impact.folders());
+        assertThrows(ServiceException.class, () -> tx.executeWithoutResult(
+                status -> nodes.recycle(editor, child, revision, 2)));
+        tx.executeWithoutResult(status -> nodes.recycle(editor, child, revision, 1));
+
+        var items = recycle.list(editor, space, false);
+        assertEquals(List.of(child), items.stream().map(KbRecycleService.Item::id).toList());
+        var entry = items.get(0);
+        assertTrue(entry.canRestore());
+        assertFalse(entry.canPurge());
+        assertThrows(ServiceException.class, () -> tx.executeWithoutResult(status -> recycle.restore(editor, child,
+                new KbRecycleService.Restore(space, null, entry.revision()))));
+        tx.executeWithoutResult(status -> recycle.restore(editor, child,
+                new KbRecycleService.Restore(space, parent, entry.revision())));
+        assertEquals(parent, nodes.get(editor, child).parentId());
+    }
+
     private long folder(Principal actor, long space, Long parent, String title) {
         return tx.execute(status -> nodes.createFolder(actor,
                 new KbNodeService.Create(space, parent, title, UUID.randomUUID())));
@@ -873,6 +1172,14 @@ class KbSpacePostgresTest {
         assertEquals(Set.of(group, shanghai, ningbo), service.creationOrganizations(platform).stream()
                 .map(KbStore.Organization::id).collect(java.util.stream.Collectors.toSet()));
 
+        Principal regularCreator = identity.resolve(40);
+        assertTrue(regularCreator.administeredOrganizations().isEmpty());
+        assertEquals(Set.of(shanghai, ningbo), service.creationOrganizations(regularCreator).stream()
+                .map(KbStore.Organization::id).collect(java.util.stream.Collectors.toSet()));
+        long ownLibrary = create(regularCreator, shanghai, 40, Visibility.ORGANIZATION, List.of());
+        assertTrue(service.get(regularCreator, ownLibrary).canManage());
+        assertThrows(ServiceException.class, () -> create(regularCreator, group, 10, Visibility.INTERNAL, List.of()));
+
         Principal maintainer = identity.resolve(20);
         Principal reader = identity.resolve(30);
         long space = create(platform, shanghai, 20, Visibility.GRANTED, List.of(allActions(30)));
@@ -890,7 +1197,7 @@ class KbSpacePostgresTest {
         long parent = folder(maintainer, space, null, "发布目录");
         assertThrows(ServiceException.class, () -> folder(reader, space, null, "不允许新建"));
         long id = tx.execute(status -> documents.create(maintainer, new KbDocumentService.Create(space, parent,
-                "跨租户验收", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "<p>上线检查词</p>", null, true)));
+                "跨租户验收", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 上线检查词", null, true)));
         assertEquals(id, documents.get(reader, id).node().id());
         assertThrows(ServiceException.class, () -> documents.get(platform, id));
         search.consume();
@@ -921,7 +1228,7 @@ class KbSpacePostgresTest {
 
         long parent = folder(owner, space, null, "项目资料");
         long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, parent,
-                "公司制度", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "<p>全公司可读</p>", null, true)));
+                "公司制度", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 全公司可读", null, true)));
         assertEquals(id, documents.get(outsideDirectory, id).node().id());
         assertFalse(nodes.tree(outsideDirectory, space).rootActions().contains(Action.UPLOAD));
 

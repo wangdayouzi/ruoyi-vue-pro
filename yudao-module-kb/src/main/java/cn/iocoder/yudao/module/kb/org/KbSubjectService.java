@@ -30,7 +30,7 @@ public class KbSubjectService {
     private final KbSpaceService spaces;
     private final KbNodeService nodes;
 
-    public enum Scope { CREATE, SPACE, ADMIN, ROOT_ACL, NODE_ACL, SHARE }
+    public enum Scope { CREATE, SPACE, ADMIN, ROOT_ACL, NODE_ACL, SHARE, REVIEW }
 
     public record Option(long id, String name) {
     }
@@ -44,7 +44,7 @@ public class KbSubjectService {
                 }
             }
             case SPACE -> spaces.grants(actor, resourceId);
-            case ADMIN -> spaces.administrators(actor, resourceId);
+            case ADMIN, REVIEW -> spaces.administrators(actor, resourceId);
             case ROOT_ACL -> nodes.defaultAcl(actor, resourceId);
             case NODE_ACL -> nodes.require(actor, resourceId, Action.GRANT);
             case SHARE -> nodes.require(actor, resourceId, Action.SHARE);

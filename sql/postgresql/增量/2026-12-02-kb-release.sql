@@ -1,8 +1,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- Keep the same schema lookup order as the application datasource.
-SET LOCAL search_path = mes, public;
+-- 在应用数据源使用的 schema 执行。
 
 CREATE TEMP TABLE kb_directory_input ON COMMIT DROP AS
 SELECT t.id AS tenant_id, o.id AS org_id, o.code

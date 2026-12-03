@@ -81,6 +81,32 @@ public class KbSpaceService {
     public record UpdateAdmins(@Positive long revision, @NotEmpty @Size(max = 100) List<@NotNull @Positive Long> admins) {
     }
 
+    public record DeleteSpace(@Positive long revision, @NotBlank @Size(max = 120) String name) {
+    }
+
+    public List<KbStore.DeletedSpace> deletedSpaces(Principal actor) {
+        return store.deletedSpaces(actor.userId()).stream()
+                .filter(space -> canAdministerOrganization(actor, space.orgId())).toList();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteSpace(Principal actor, long id, DeleteSpace input) {
+        Space space = requireAdministrator(actor, id, input.revision());
+        if (!space.name().equals(input.name())) throw invalidParamException("请输入完整的知识库名称");
+        store.markSpaceDeleted(id, actor.userId());
+        audit(actor, id, "SPACE_RECYCLED");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void restoreSpace(Principal actor, long id, long revision) {
+        var space = store.lockDeletedSpace(id);
+        if (space == null || !store.admins(id).contains(actor.userId())
+                || !canAdministerOrganization(actor, space.orgId())) throw exception(NOT_FOUND);
+        if (space.revision() != revision) throw exception(CONFLICT);
+        store.markSpaceDeleted(id, null);
+        audit(actor, id, "SPACE_RESTORED");
+    }
+
     public List<SpaceView> list(Principal actor) {
         Set<Long> managed = new HashSet<>(store.administeredSpaces(actor.userId()));
         Map<Long, List<Grant>> grants = store.grants().stream().collect(Collectors.groupingBy(KbStore.SpaceGrant::spaceId,
@@ -119,7 +145,7 @@ public class KbSpaceService {
     /** Only enabled organizations can receive new spaces. */
     public List<KbStore.Organization> creationOrganizations(Principal actor) {
         return store.organizations().stream()
-                .filter(org -> actor.platformAdmin() || actor.administeredOrganizations().contains(org.id())).toList();
+                .filter(org -> actor.platformAdmin() || actor.organizations().contains(org.id())).toList();
     }
 
     @Transactional(rollbackFor = Exception.class)

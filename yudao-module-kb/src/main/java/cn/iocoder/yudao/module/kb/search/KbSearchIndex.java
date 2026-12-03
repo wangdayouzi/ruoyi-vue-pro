@@ -4,29 +4,35 @@ import lombok.extern.slf4j.Slf4j;
 import org.opensearch.client.opensearch.OpenSearchClient;
 import org.opensearch.client.opensearch._types.FieldValue;
 import org.opensearch.client.opensearch._types.OpenSearchException;
+import org.opensearch.client.opensearch._types.query_dsl.Operator;
+import org.opensearch.client.opensearch._types.query_dsl.Query;
+import org.opensearch.client.opensearch.core.bulk.BulkOperation;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.LongFunction;
 
 @Slf4j
 @Component
 public class KbSearchIndex {
 
     private final ObjectProvider<OpenSearchClient> clients;
-    private final String index;
-    private boolean initialized;
-    private boolean needsBackfill;
+    private final String alias;
+    private final String generationPrefix;
 
     public KbSearchIndex(ObjectProvider<OpenSearchClient> clients,
                          @Value("${kb.search.index:kb-document-v1}") String index) {
         this.clients = clients;
-        this.index = index;
+        this.alias = index + "-active";
+        this.generationPrefix = index + "-gen-";
     }
 
     public record Entry(long id, long spaceId, long version, long eventId, String text) {
@@ -35,30 +41,75 @@ public class KbSearchIndex {
     public record Match(long id, long version, long eventId) {
     }
 
-    public synchronized boolean initialize(java.util.function.Supplier<List<Entry>> currentEntries) {
+    public record Change(long eventId, long nodeId, Entry entry) {
+    }
+
+    public boolean enabled() {
+        return clients.getIfAvailable() != null;
+    }
+
+    public boolean initialize(LongFunction<List<Entry>> page) {
         OpenSearchClient client = clients.getIfAvailable();
         if (client == null) return false;
-        if (initialized) return true;
         try {
-            if (!client.indices().exists(request -> request.index(index)).value()) {
-                needsBackfill = true;
-                client.indices().create(request -> request.index(index)
-                        .settings(settings -> settings.numberOfShards(1).numberOfReplicas(0))
-                        .mappings(mapping -> mapping
-                                .properties("search_text", property -> property.wildcard(value -> value.docValues(false)))
-                                .properties("space_id", property -> property.long_(value -> value))
-                                .properties("version", property -> property.long_(value -> value))
-                                .properties("event_id", property -> property.long_(value -> value))));
-            }
-            if (needsBackfill) {
-                for (Entry entry : currentEntries.get()) upsert(entry);
-                needsBackfill = false;
-            }
-            initialized = true;
+            if (!client.indices().existsAlias(request -> request.name(alias)).value()) rebuild(page);
             return true;
         } catch (IOException | RuntimeException failure) {
             log.warn("知识库 OpenSearch 初始化失败，使用数据库搜索", failure);
             return false;
+        }
+    }
+
+    public void rebuild(LongFunction<List<Entry>> page) {
+        OpenSearchClient client = clients.getIfAvailable();
+        if (client == null) return;
+        String staging = generationPrefix + UUID.randomUUID();
+        boolean publishing = false;
+        try {
+            var previous = client.indices().existsAlias(request -> request.name(alias)).value()
+                    ? Set.copyOf(client.indices().getAlias(request -> request.name(alias)).result().keySet())
+                    : Set.<String>of();
+            client.indices().create(request -> request.index(staging)
+                    .settings(settings -> settings.numberOfShards(1))
+                    .mappings(mapping -> mapping
+                            .properties("search_text", property -> property.wildcard(value ->
+                                    value.docValues(false).copyTo("search_text_words")))
+                            .properties("search_text_words", property -> property.text(value ->
+                                    value.analyzer("icu_analyzer")))
+                            .properties("space_id", property -> property.long_(value -> value))
+                            .properties("version", property -> property.long_(value -> value))
+                            .properties("event_id", property -> property.long_(value -> value))));
+            long afterId = 0;
+            while (true) {
+                List<Entry> entries = page.apply(afterId);
+                if (entries.isEmpty()) break;
+                var operations = entries.stream().map(entry -> BulkOperation.of(operation ->
+                        operation.index(item -> item.id(Long.toString(entry.id())).document(document(entry))))).toList();
+                if (client.bulk(request -> request.index(staging).operations(operations)).errors()) {
+                    throw new IllegalStateException("知识库重建索引批量写入失败");
+                }
+                afterId = entries.get(entries.size() - 1).id();
+            }
+            if (client.indices().refresh(request -> request.index(staging)).shards().failed() > 0) {
+                throw new IllegalStateException("知识库重建索引刷新失败");
+            }
+            publishing = true;
+            if (!client.indices().updateAliases(request -> {
+                previous.forEach(name -> request.actions(action ->
+                        action.remove(remove -> remove.index(name).alias(alias))));
+                return request.actions(action -> action.add(add -> add.index(staging).alias(alias)));
+            }).acknowledged()) {
+                throw new IllegalStateException("知识库索引别名切换未确认");
+            }
+        } catch (IOException | RuntimeException failure) {
+            if (!publishing) {
+                try {
+                    client.indices().delete(request -> request.index(staging));
+                } catch (IOException | RuntimeException cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            throw new IllegalStateException("知识库 OpenSearch 重建失败", failure);
         }
     }
 
@@ -71,11 +122,13 @@ public class KbSearchIndex {
             var spaceIds = spaces.stream().map(FieldValue::of).toList();
             var scope = org.opensearch.client.opensearch._types.query_dsl.Query.of(query ->
                     query.terms(terms -> terms.field("space_id").terms(values -> values.value(spaceIds))));
-            var term = org.opensearch.client.opensearch._types.query_dsl.Query.of(query ->
+            var term = Query.of(query ->
                     query.wildcard(wildcard -> wildcard.field("search_text").value(pattern)));
-            var response = client.search(request -> request.index(index).size(2000)
+            var words = Query.of(query -> query.match(match -> match.field("search_text_words")
+                    .query(FieldValue.of(keyword.strip())).operator(Operator.And)));
+            var response = client.search(request -> request.index(alias).size(2000)
                     .source(source -> source.filter(filter -> filter.includes(List.of("version", "event_id"))))
-                    .query(query -> query.bool(bool -> bool.filter(scope).must(term))),
+                    .query(query -> query.bool(bool -> bool.filter(scope).should(term, words).minimumShouldMatch("1"))),
                     com.fasterxml.jackson.databind.JsonNode.class);
             if (response.timedOut() || response.shards().failed() > 0) return List.of();
             return response.hits().hits().stream().filter(hit -> hit.source() != null && hit.source().has("event_id"))
@@ -89,26 +142,37 @@ public class KbSearchIndex {
         return List.of();
     }
 
-    public void upsert(Entry entry) {
+    public Set<Long> sync(List<Change> changes) {
+        if (changes.isEmpty()) return Set.of();
         OpenSearchClient client = clients.getIfAvailable();
-        if (client == null) return;
         try {
-            client.index(request -> request.index(index).id(Long.toString(entry.id())).document(Map.of(
-                    "space_id", entry.spaceId(), "version", entry.version(), "event_id", entry.eventId(), "search_text", entry.text())));
+            List<BulkOperation> operations = new ArrayList<>();
+            for (Change change : changes) {
+                String id = Long.toString(change.nodeId());
+                operations.add(change.entry() == null
+                        ? BulkOperation.of(operation -> operation.delete(item -> item.id(id)))
+                        : BulkOperation.of(operation -> operation.index(item ->
+                                item.id(id).document(document(change.entry())))));
+            }
+            var result = client.bulk(request -> request.index(alias).requireAlias(true).operations(operations));
+            if (result.items().size() != changes.size()) {
+                throw new IllegalStateException("知识库 OpenSearch 批量同步响应条数不匹配");
+            }
+            Set<Long> delivered = new java.util.HashSet<>();
+            for (int i = 0; i < changes.size(); i++) {
+                var item = result.items().get(i);
+                if (item.error() == null) delivered.add(changes.get(i).eventId());
+                else log.warn("知识库 OpenSearch 同步失败，事件 {}，类型 {}",
+                        changes.get(i).eventId(), item.error().type());
+            }
+            return delivered;
         } catch (IOException failure) {
-            throw new IllegalStateException("知识库 OpenSearch 写入失败", failure);
+            throw new IllegalStateException("知识库 OpenSearch 批量同步失败", failure);
         }
     }
 
-    public void delete(long id) {
-        OpenSearchClient client = clients.getIfAvailable();
-        if (client == null) return;
-        try {
-            client.delete(request -> request.index(index).id(Long.toString(id)));
-        } catch (OpenSearchException failure) {
-            if (failure.status() != 404) throw failure;
-        } catch (IOException failure) {
-            throw new IllegalStateException("知识库 OpenSearch 删除失败", failure);
-        }
+    private Map<String, Object> document(Entry entry) {
+        return Map.of("space_id", entry.spaceId(), "version", entry.version(),
+                "event_id", entry.eventId(), "search_text", entry.text());
     }
 }

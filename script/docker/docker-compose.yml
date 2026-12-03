@@ -72,6 +72,7 @@ services:
       YANGBEN_DB_PASSWORD: ${YANGBEN_DB_PASSWORD:-Dt6cz5r2FtaMFSMN}
       REDIS_HOST: ${REDIS_HOST:-yudao-redis}
       YUDAO_KB_PRIVATE_STORAGE: /data/yudao/kb-private
+      YUDAO_KB_REVIEW_CRON: "${YUDAO_KB_REVIEW_CRON:-0 0 8 * * *}"
       YUDAO_KB_RETIRE_LEGACY: ${YUDAO_KB_RETIRE_LEGACY:-false}
       KB_SEARCH_INDEX: kb-document-v1
       YUDAO_OPENSEARCH_URL: ${YUDAO_OPENSEARCH_URL-https://opensearch:9200}

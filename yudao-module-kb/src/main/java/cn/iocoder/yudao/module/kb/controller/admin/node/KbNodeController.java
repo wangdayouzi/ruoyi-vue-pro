@@ -76,10 +76,17 @@ public class KbNodeController {
         return success(nodes.moveSpaces(actor(), id));
     }
 
+    @GetMapping("/recycle-impact")
+    @PreAuthorize("@ss.hasPermission('kb:node:update')")
+    public CommonResult<KbNodeService.RecycleImpact> recycleImpact(@RequestParam long id, @RequestParam long revision) {
+        return success(nodes.recycleImpact(actor(), id, revision));
+    }
+
     @DeleteMapping("/recycle")
     @PreAuthorize("@ss.hasPermission('kb:node:update')")
-    public CommonResult<Boolean> recycle(@RequestParam long id, @RequestParam long revision) {
-        nodes.recycle(actor(), id, revision);
+    public CommonResult<Boolean> recycle(@RequestParam long id, @RequestParam long revision,
+                                         @RequestParam(required = false) Integer expectedCount) {
+        nodes.recycle(actor(), id, revision, expectedCount);
         return success(true);
     }
 

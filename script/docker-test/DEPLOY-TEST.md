@@ -70,7 +70,10 @@ grep -E '^(DB_NAME|SLAVE_DB_NAME|STG_PM_DB_NAME|REDIS_HOST|REDIS_PORT)=' .env
 
 更新到使用 OpenSearch 的后端前，先完成下方的 [OpenSearch 部署说明的测试接入步骤](../opensearch/README.md#先接入测试环境)，准备测试网络、CA 和数据库增量。
 
-新版知识库索引固定为 `kb-test-document-v1`，服务账号使用现有的 `pms_search`。更新部署目录中的 Compose 后，用 `docker compose --env-file .env up -d --no-deps --force-recreate server` 让容器加载索引配置。通过 `docker compose --env-file .env exec -T server printenv KB_SEARCH_INDEX YUDAO_OPENSEARCH_USERNAME` 核对实际值。若对应索引仍返回 403，按 OpenSearch 部署说明核对服务账号角色。
+新版知识库的索引名前缀为 `kb-test-document-v1`，应用首次同步时创建 `kb-test-document-v1-active` 别名及 `kb-test-document-v1-gen-*` 实体索引。独立 OpenSearch 需要已安装 `analysis-icu`，现有 `pms_search` 账号需要对 `kb-test-document-*` 有建索引、切换别名和读写权限。仓库提供的 OpenSearch 镜像及权限脚本已包含这些配置。通过 `docker compose --env-file .env exec -T server printenv KB_SEARCH_INDEX YUDAO_OPENSEARCH_USERNAME` 核对应用实际值。
+
+已安装新版知识库与钉钉通知模块的环境先执行 `2026-12-02-kb-review-reminder-user.sql`，再更新前后端。此 Compose 默认每天北京时间 08:00 生成周期审阅提醒，可在 `.env` 用 `YUDAO_KB_REVIEW_CRON` 覆盖，设为 `-` 可暂停。管理员在库的「更多 → 审阅规则」里设置钉钉提醒人。配置的账号需已绑定本租户钉钉，且具备文档查看权限。留空不发送。钉钉消息由现有发送队列投递，确认定时任务 `dingTalkNotificationSendJob` 已启用，接收人也可从「审阅工作台 → 我的提醒」查看。
+
 
 ```bash
 cd /home/yudao-test

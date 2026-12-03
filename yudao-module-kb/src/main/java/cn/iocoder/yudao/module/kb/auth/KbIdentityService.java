@@ -36,7 +36,7 @@ public class KbIdentityService {
         if (account == null || !Integer.valueOf(0).equals(account.getStatus())) {
             throw exception(FORBIDDEN);
         }
-        Long tenantId = TenantUtils.executeIgnore(() -> users.getUserTenantId(userId));
+        Long tenantId = tenantId(userId);
         boolean tenantAccount = tenantId != null && tenantId > 0;
         Long organization = tenantAccount ? store.organizationForTenant(tenantId) : null;
         List<KbStore.Membership> memberships = tenantAccount ? List.of() : store.memberships(userId);
@@ -58,6 +58,10 @@ public class KbIdentityService {
                         ? store.liveDepartmentAncestors(tenantId, account.getDeptId())
                         : ancestors(departments, store.departments(), KbStore.Department::id, KbStore.Department::parentId),
                 adminOrganizations);
+    }
+
+    public Long tenantId(long userId) {
+        return TenantUtils.executeIgnore(() -> users.getUserTenantId(userId));
     }
 
     public String displayName(long userId) {

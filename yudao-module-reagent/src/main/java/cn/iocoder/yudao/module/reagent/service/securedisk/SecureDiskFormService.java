@@ -262,9 +262,9 @@ public class SecureDiskFormService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public boolean generatePdf(long id) throws Exception {
+    public boolean generatePdf(long id, boolean issuedView) throws Exception {
         long tenant = tenant();
-        var rows = repository.lockPdfSource(tenant, getLoginUserId(), id);
+        var rows = repository.lockPdfSource(tenant, issuedView ? null : getLoginUserId(), id);
         if (rows.isEmpty()) {
             throw invalid("申请不存在或已作废");
         }
@@ -388,8 +388,8 @@ public class SecureDiskFormService {
                 (code.startsWith("R") ? "读取" : "写入") + code.substring(1)).toList());
     }
 
-    public PdfFile pdf(long id) {
-        var rows = repository.findPdf(tenant(), getLoginUserId(), id);
+    public PdfFile pdf(long id, boolean issuedView) {
+        var rows = repository.findPdf(tenant(), issuedView ? null : getLoginUserId(), id);
         if (rows.isEmpty()) {
             throw invalid("申请不存在");
         }

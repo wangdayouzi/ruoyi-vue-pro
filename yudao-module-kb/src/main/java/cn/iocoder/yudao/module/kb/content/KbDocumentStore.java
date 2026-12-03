@@ -123,6 +123,16 @@ public class KbDocumentStore {
         return true;
     }
 
+    public boolean publishCurrent(long id, long expectedVersion, String number) {
+        int updated = jdbc.update("""
+                UPDATE kb_document SET number=?, published_at=CURRENT_TIMESTAMP
+                WHERE node_id=? AND version_no=? AND published_at IS NULL
+                """, number, id, expectedVersion);
+        if (updated != 1) return false;
+        jdbc.update("UPDATE kb_node SET draft=false, revision=revision+1 WHERE id=?", id);
+        return true;
+    }
+
     public void index(long nodeId) {
         jdbc.update("INSERT INTO kb_search_event(node_id,operation) VALUES (?,'UPSERT')", nodeId);
     }
