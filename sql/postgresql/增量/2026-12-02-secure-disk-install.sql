@@ -4,6 +4,14 @@
 -- 拿到宁波正式表单后，将 ningbo_version 改成对应版本再执行同一文件。
 BEGIN;
 
+CREATE TABLE IF NOT EXISTS form_secure_instrument_option (
+    tenant_id bigint NOT NULL,
+    instrument varchar(128) NOT NULL,
+    label varchar(128) NOT NULL,
+    sort_order integer NOT NULL CHECK (sort_order >= 0),
+    PRIMARY KEY (tenant_id, instrument)
+);
+
 CREATE TABLE IF NOT EXISTS form_secure_site (
     tenant_id bigint PRIMARY KEY,
     site varchar(16) NOT NULL UNIQUE CHECK (site IN ('SHANGHAI', 'NINGBO')),

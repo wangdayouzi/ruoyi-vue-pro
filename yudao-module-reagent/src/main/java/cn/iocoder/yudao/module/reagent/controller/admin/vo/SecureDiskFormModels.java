@@ -24,7 +24,11 @@ public final class SecureDiskFormModels {
 
     public record SiteInfo(String site, String siteName, String numberPrefix, boolean templateReady) {}
 
-    public record Settings(List<Map<String, Object>> rules, List<Map<String, Object>> numbering) {}
+    public record Settings(List<Map<String, Object>> rules, List<Map<String, Object>> numbering,
+                           List<InstrumentOption> instruments) {}
+
+    public record InstrumentOption(@NotBlank @Size(max = 128) String instrument,
+                                   @NotBlank @Size(max = 128) String label, @Min(0) int sortOrder) {}
 
     public record IssueExport(List<List<String>> columns, List<List<Object>> rows) {}
 
@@ -46,5 +50,6 @@ public final class SecureDiskFormModels {
 
     public record Application(@NotNull UUID requestId, @NotEmpty @Size(max = 2, message = "每张申请表最多选择两个目录") List<@NotNull @Positive Long> ruleIds,
                               @Pattern(regexp = "[A-Za-z0-9_-]{0,40}") String project,
-                              @Positive Long changeId, boolean submit, @NotEmpty @Size(max = 20) List<@NotNull @Positive Long> participantIds) {}
+                              @Positive Long changeId, boolean submit, @NotEmpty @Size(max = 20) List<@NotNull @Positive Long> participantIds,
+                              @Size(max = 121) String otherInstrument, @Size(max = 512) String otherPath) {}
 }

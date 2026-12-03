@@ -22,12 +22,6 @@
         <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
             <pattern>${FILE_LOG_PATTERN}</pattern>
         </encoder>
-        <!-- 正常日志：过滤掉 ERROR，ERROR 单独写入 .error.log -->
-        <filter class="ch.qos.logback.classic.filter.LevelFilter">
-            <level>ERROR</level>
-            <onMatch>DENY</onMatch>
-            <onMismatch>NEUTRAL</onMismatch>
-        </filter>
         <!-- 日志文件名 -->
         <file>${LOG_FILE}</file>
         <!-- 滚动策略：基于【每天 + 大小】创建日志文件 -->
@@ -35,6 +29,8 @@
             <fileNamePattern>${LOG_FILE}.%d{yyyy-MM-dd}.%i.log</fileNamePattern> <!-- 日志文件输出的文件名 -->
             <maxHistory>30</maxHistory> <!-- 日志文件的保留天数 -->
             <maxFileSize>10MB</maxFileSize> <!-- 日志文件，到达多少容量，进行滚动 -->
+            <totalSizeCap>2GB</totalSizeCap>
+            <cleanHistoryOnStart>true</cleanHistoryOnStart>
         </rollingPolicy>
     </appender>
     <!-- 异步写入日志，提升性能 -->
@@ -44,7 +40,7 @@
         <appender-ref ref="FILE"/>
     </appender>
 
-    <!-- 错误日志 Appender：只写 ERROR，与正常日志区分，方便快速排查问题 -->
+    <!-- 错误日志 Appender：单独归档 ERROR，方便快速排查问题 -->
     <appender name="FILE_ERROR" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
             <pattern>${FILE_LOG_PATTERN}</pattern>
@@ -61,6 +57,8 @@
             <fileNamePattern>${LOG_ERROR_FILE}.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
             <maxHistory>30</maxHistory>
             <maxFileSize>10MB</maxFileSize>
+            <totalSizeCap>512MB</totalSizeCap>
+            <cleanHistoryOnStart>true</cleanHistoryOnStart>
         </rollingPolicy>
     </appender>
     <!-- 异步写入错误日志，提升性能 -->

@@ -13,6 +13,19 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SecureDiskFormRepository {
 
+    public List<Map<String, Object>> findInstrumentOptions(long tenant) {
+        return jdbc.queryForList("""
+                SELECT instrument,label,sort_order FROM form_secure_instrument_option WHERE tenant_id=?
+                """, tenant);
+    }
+
+    public void saveInstrumentOption(long tenant, String instrument, String label, int sortOrder) {
+        jdbc.update("""
+                INSERT INTO form_secure_instrument_option(tenant_id,instrument,label,sort_order) VALUES (?,?,?,?)
+                ON CONFLICT (tenant_id,instrument) DO UPDATE SET label=EXCLUDED.label,sort_order=EXCLUDED.sort_order
+                """, tenant, instrument, label, sortOrder);
+    }
+
     private static final String APPLICATION_FILTER = """
             FROM form_secure_application
             WHERE tenant_id = ?

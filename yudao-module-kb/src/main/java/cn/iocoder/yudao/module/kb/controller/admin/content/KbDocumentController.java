@@ -8,6 +8,8 @@ import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import jakarta.servlet.http.HttpServletRequest;
+import cn.iocoder.yudao.module.kb.operation.KbRecycleService;
+import cn.iocoder.yudao.module.kb.operation.KbRecycleService.PreviewTarget;
 import jakarta.annotation.security.PermitAll;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -50,6 +52,7 @@ public class KbDocumentController {
     private final KbIdentityService identity;
     private final KbPrivateFiles files;
     private final KbOfficePreview office;
+    private final KbRecycleService recycle;
 
     public record Restore(@Positive long versionNo, @Positive long expectedVersion) {
     }
@@ -144,6 +147,48 @@ public class KbDocumentController {
     @ApiAccessLog(requestEnable = false)
     public ResponseEntity<Resource> officeSource(@RequestParam String ticket) {
         return fileResponse(office.resolve(ticket), false);
+    }
+
+    @GetMapping("/recycle-preview")
+    @PreAuthorize("@ss.hasAnyPermissions('kb:operation:recycle', 'kb:node:update')")
+    public CommonResult<KbRecycleService.Preview> recyclePreview(PreviewTarget target) {
+        return success(recycle.preview(actor(), target));
+    }
+
+    @GetMapping("/recycle-attachment")
+    @PreAuthorize("@ss.hasAnyPermissions('kb:operation:recycle', 'kb:node:update')")
+    public ResponseEntity<Resource> recycleAttachment(PreviewTarget target, @RequestParam long versionNo) {
+        var attachment = recycle.previewAttachment(actor(), target, versionNo);
+        if (!KbPrivateFiles.canPreviewInline(attachment.contentType())) {
+            throw invalidParamException("该附件需通过 Office 预览打开");
+        }
+        return fileResponse(attachment, true);
+    }
+
+    @GetMapping("/recycle-image")
+    @PreAuthorize("@ss.hasAnyPermissions('kb:operation:recycle', 'kb:node:update')")
+    public ResponseEntity<Resource> recycleImage(PreviewTarget target, @RequestParam long versionNo,
+                                                  @RequestParam UUID imageId) {
+        return fileResponse(recycle.previewImage(actor(), target, versionNo, imageId), true);
+    }
+
+    @GetMapping("/recycle-office-preview")
+    @PreAuthorize("@ss.hasAnyPermissions('kb:operation:recycle', 'kb:node:update')")
+    public CommonResult<Map<String, Object>> recycleOfficePreview(PreviewTarget target, @RequestParam long versionNo) {
+        var actor = actor();
+        long revision = recycle.officeRevision(target);
+        var attachment = recycle.previewAttachment(actor, target, versionNo);
+        return success(office.recycleConfiguration(actor.userId(), target.nodeId(), revision, attachment));
+    }
+
+    @GetMapping("/recycle-office-source")
+    @PermitAll
+    @TenantIgnore
+    @ApiAccessLog(requestEnable = false)
+    public ResponseEntity<Resource> recycleOfficeSource(@RequestParam String ticket) {
+        var payload = office.recycleTicket(ticket);
+        return fileResponse(recycle.resolveOfficePreview(identity.resolve(payload.actor()), payload.resource(),
+                payload.version()), false);
     }
 
     private ResponseEntity<Resource> fileResponse(KbDocumentStore.Attachment attachment, boolean preview) {

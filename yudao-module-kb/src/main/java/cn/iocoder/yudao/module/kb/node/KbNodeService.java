@@ -226,6 +226,14 @@ public class KbNodeService {
         requirePlacement(treeFor(actor, spaceId), parentId, action);
     }
 
+    public void requireRecycledAction(Principal actor, long spaceId, long id, Action action) {
+        Tree tree = treeFor(actor, spaceId);
+        Node node = tree.items().get(id);
+        if (node == null || node.recycledAt() == null || !has(tree.actions(id, true), action)) {
+            throw exception(NOT_FOUND);
+        }
+    }
+
     public Set<Long> manageableRecycledNodes(Principal actor, long spaceId) {
         Tree tree = treeFor(actor, spaceId);
         return tree.items().values().stream().filter(node -> node.recycledAt() != null)

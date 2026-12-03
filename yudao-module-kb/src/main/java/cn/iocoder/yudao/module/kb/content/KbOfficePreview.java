@@ -61,6 +61,16 @@ public class KbOfficePreview {
         return configuration(attachment, endpoint, issueTicket("share", userId == null ? 0 : userId, shareId, version));
     }
 
+    public Map<String, Object> recycleConfiguration(long actor, long nodeId, long revision,
+                                                     KbDocumentStore.Attachment attachment) {
+        String endpoint = source.replace("/kb/document/office-source", "/kb/document/recycle-office-source");
+        return configuration(attachment, endpoint, issueTicket("recycle", actor, nodeId, revision));
+    }
+
+    public Ticket recycleTicket(String ticket) {
+        return decode(ticket, "recycle");
+    }
+
     private String issueTicket(String kind, long actor, long resource, long version) {
         if (secret.isBlank()) throw invalidParamException("Office 预览尚未配置");
         String body = kind + ":" + actor + ":" + resource + ":" + version + ":" + Instant.now().plusSeconds(180).getEpochSecond();

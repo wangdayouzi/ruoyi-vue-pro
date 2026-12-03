@@ -49,7 +49,41 @@ public class SecureDiskFormService {
     }
 
     public Settings settings() {
-        return new Settings(withPermissions(repository.findRules(tenant())), repository.findCounters(tenant()));
+        long tenant = tenant();
+        return new Settings(withPermissions(repository.findRules(tenant)), repository.findCounters(tenant),
+                "SHANGHAI".equals(siteInfo().site()) ? instrumentOptions(tenant) : List.of());
+    }
+
+    private List<InstrumentOption> instrumentOptions(long tenant) {
+        var instruments = new LinkedHashSet<>(SecureDiskPdfRenderer.SHANGHAI_INSTRUMENT_ORDER);
+        repository.findEnabledRules(tenant).stream().map(rule -> (String) rule.get("instrument"))
+                .filter(instrument -> !"Other".equalsIgnoreCase(instrument)).forEach(instruments::add);
+        Map<String, InstrumentOption> configured = new HashMap<>();
+        repository.findInstrumentOptions(tenant).forEach(row -> {
+            String instrument = (String) row.get("instrument");
+            configured.put(instrument, new InstrumentOption(instrument, (String) row.get("label"),
+                    ((Number) row.get("sort_order")).intValue()));
+        });
+        List<InstrumentOption> options = new ArrayList<>();
+        for (String instrument : instruments) {
+            options.add(configured.getOrDefault(instrument, new InstrumentOption(instrument, instrument,
+                    (options.size() + 1) * 10)));
+        }
+        options.sort(Comparator.comparingInt(InstrumentOption::sortOrder));
+        return options;
+    }
+
+    public boolean saveInstrumentOption(InstrumentOption option) {
+        long tenant = tenant();
+        if (!"SHANGHAI".equals(siteInfo().site()) || instrumentOptions(tenant).stream()
+                .noneMatch(item -> item.instrument().equals(option.instrument()))) {
+            throw invalid("当前站点没有这个仪器，请先启用对应的目录规则");
+        }
+        if (option.label().codePoints().anyMatch(Character::isISOControl)) {
+            throw invalid("显示名称不能包含换行或控制字符");
+        }
+        repository.saveInstrumentOption(tenant, option.instrument(), option.label().strip(), option.sortOrder());
+        return true;
     }
 
     public boolean saveRule(Rule rule) {
@@ -58,6 +92,9 @@ public class SecureDiskFormService {
         }
         if (rule.enabled() && (!rule.path().startsWith("\\\\") || rule.path().contains("......"))) {
             throw invalid("启用规则前请填写完整的 UNC 路径");
+        }
+        if (rule.enabled() && "Other".equalsIgnoreCase(rule.instrument())) {
+            normalizeUnc(rule.path());
         }
         String permissions = JsonUtils.toJsonString(rule.permissions().stream().sorted().toList());
         try {
@@ -203,6 +240,19 @@ public class SecureDiskFormService {
             paths.add(directoryRule.replace("{project}", project));
         }
         String path = String.join("\n", paths);
+        if ("Other".equalsIgnoreCase(instrument)) {
+            if (paths.size() != 1) {
+                throw invalid("其他仪器请选择一条目录规则");
+            }
+            String otherInstrument = Objects.toString(input.otherInstrument(), "").strip();
+            if (otherInstrument.isEmpty() || otherInstrument.codePoints().anyMatch(Character::isISOControl)) {
+                throw invalid("请填写其他仪器名称，名称不能包含换行或控制字符");
+            }
+            instrument = SecureDiskPdfRenderer.OTHER_PREFIX + otherInstrument;
+            path = otherPath(paths.get(0), input.otherPath());
+        } else if (input.otherInstrument() != null || input.otherPath() != null) {
+            throw invalid("请选择 Other 后再填写自定义仪器或目录");
+        }
         String permissions = JsonUtils.toJsonString(assignedPermissions);
         String formProject = projectMissing ? "NA" : project;
         String peopleIds = JsonUtils.toJsonString(participantIds);
@@ -228,6 +278,31 @@ public class SecureDiskFormService {
         return name.isEmpty() ? Objects.toString(person.get("username"), "") : name;
     }
 
+    static String otherPath(String rulePath, String input) {
+        String root = normalizeUnc(rulePath);
+        String path = normalizeUnc(Objects.toString(input, "").strip());
+        String rootKey = root.toLowerCase(Locale.ROOT);
+        String pathKey = path.toLowerCase(Locale.ROOT);
+        if (!pathKey.equals(rootKey) && !pathKey.startsWith(rootKey + "\\")) {
+            throw invalid("实际目录必须在所选规则的目录范围内");
+        }
+        return path;
+    }
+
+    private static String normalizeUnc(String path) {
+        if (!path.startsWith("\\\\") || path.length() <= 2) {
+            throw invalid("请填写含服务器和共享名称的完整 UNC 路径");
+        }
+        String value = path.endsWith("\\") ? path.substring(0, path.length() - 1) : path;
+        String[] segments = value.substring(2).split("\\\\", -1);
+        if (segments.length < 2 || Arrays.stream(segments).anyMatch(segment ->
+                segment.isBlank() || segment.endsWith(".") || !segment.equals(segment.strip())
+                        || segment.codePoints().anyMatch(c -> Character.isISOControl(c) || "/:*?\"<>|".indexOf(c) >= 0))) {
+            throw invalid("目录包含无效字符、空路径段或上级目录");
+        }
+        return value;
+    }
+
     @Transactional
     public boolean submitDraft(long id) {
         var row = application(id, true);
@@ -249,14 +324,15 @@ public class SecureDiskFormService {
             throw invalid("请先在当前租户上传宁波正式申请表模板");
         }
         try (InputStream original = new ClassPathResource("templates/secure-disk-shanghai.docx").getInputStream()) {
-            return pdfRenderer.render(original.readAllBytes(), project, accounts, instrument, path, permissions);
+            return renderForSite(site, original.readAllBytes(), project, accounts, instrument, path, permissions);
         }
     }
 
     private byte[] renderForSite(SiteInfo site, byte[] bytes, String project, String accounts, String instrument,
                                  String path, List<String> permissions) throws Exception {
         if ("SHANGHAI".equals(site.site())) {
-            return pdfRenderer.render(bytes, project, accounts, instrument, path, permissions);
+            return pdfRenderer.render(bytes, project, accounts, instrument, path, permissions,
+                    instrumentOptions(contextTenant()));
         }
         return pdfRenderer.renderNingbo(bytes, project, accounts, instrument, path, permissionDisplay(permissions));
     }

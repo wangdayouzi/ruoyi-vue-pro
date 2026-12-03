@@ -104,6 +104,12 @@ public class SecureDiskFormController {
         return success(service.generatePdf(id, issuedView));
     }
 
+    @PostMapping("/instrument-option")
+    @PreAuthorize("@ss.hasPermission('form:secure-disk:manage')")
+    public CommonResult<Boolean> saveInstrumentOption(@Valid @RequestBody InstrumentOption option) {
+        return success(service.saveInstrumentOption(option));
+    }
+
     @PostMapping("/void-own")
     @PreAuthorize("@ss.hasPermission('form:secure-disk:apply')")
     public CommonResult<Boolean> voidOwn(@Valid @RequestBody VoidInput input) {

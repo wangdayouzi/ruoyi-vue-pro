@@ -52,7 +52,7 @@ public class KbSearchIndex {
         OpenSearchClient client = clients.getIfAvailable();
         if (client == null) return false;
         try {
-            if (!client.indices().existsAlias(request -> request.name(alias)).value()) rebuild(page);
+            if (publishedGenerations(client).isEmpty()) rebuild(page);
             return true;
         } catch (IOException | RuntimeException failure) {
             log.warn("知识库 OpenSearch 初始化失败，使用数据库搜索", failure);
@@ -66,9 +66,7 @@ public class KbSearchIndex {
         String staging = generationPrefix + UUID.randomUUID();
         boolean publishing = false;
         try {
-            var previous = client.indices().existsAlias(request -> request.name(alias)).value()
-                    ? Set.copyOf(client.indices().getAlias(request -> request.name(alias)).result().keySet())
-                    : Set.<String>of();
+            var previous = publishedGenerations(client);
             client.indices().create(request -> request.index(staging)
                     .settings(settings -> settings.numberOfShards(1))
                     .mappings(mapping -> mapping
@@ -110,6 +108,16 @@ public class KbSearchIndex {
                 }
             }
             throw new IllegalStateException("知识库 OpenSearch 重建失败", failure);
+        }
+    }
+
+    private Set<String> publishedGenerations(OpenSearchClient client) throws IOException {
+        try {
+            return client.indices().getAlias(request -> request.index(generationPrefix + "*").name(alias))
+                    .result().keySet();
+        } catch (OpenSearchException failure) {
+            if (failure.status() == 404) return Set.of();
+            throw failure;
         }
     }
 

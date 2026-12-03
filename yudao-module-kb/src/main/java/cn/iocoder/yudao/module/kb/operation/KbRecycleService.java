@@ -3,6 +3,8 @@ package cn.iocoder.yudao.module.kb.operation;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.content.KbPrivateFiles;
+import cn.iocoder.yudao.module.kb.content.KbDocumentStore;
+import cn.iocoder.yudao.module.kb.content.KbDocumentStore.Attachment;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.node.KbNodeService;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
@@ -43,6 +45,7 @@ public class KbRecycleService {
     private final KbSpaceService spaces;
     private final KbStore store;
     private final TransactionTemplate transactions;
+    private final KbDocumentStore documents;
 
     public record Item(long id, long spaceId, Long parentId, String title, long revision, Instant recycledAt,
                        String nodeType, String deletedBy, long itemCount, boolean originalParentPurged,
@@ -103,6 +106,76 @@ public class KbRecycleService {
                 """, (row, index) -> new BatchEntry(row.getLong("id"), row.getObject("parent_id", Long.class),
                 row.getString("title"), row.getString("node_type")), spaceId, id, id)
                 .stream().filter(entry -> visible.contains(entry.id())).toList();
+    }
+
+    public record PreviewTarget(long spaceId, long batchId, long revision, long nodeId) {
+    }
+
+    public record Preview(String title, String body, String filename, String contentType, long versionNo) {
+    }
+
+    public Preview preview(Principal actor, PreviewTarget target) {
+        var version = previewVersion(actor, target);
+        Attachment attachment = version.attachmentId() == null ? null : boundAttachment(target, version.attachmentId());
+        return new Preview(version.title(), version.body(), attachment == null ? null : attachment.filename(),
+                attachment == null ? null : attachment.contentType(), version.versionNo());
+    }
+
+    public Attachment previewAttachment(Principal actor, PreviewTarget target, long versionNo) {
+        var version = previewVersion(actor, target);
+        if (version.versionNo() != versionNo || version.attachmentId() == null) throw exception(NOT_FOUND);
+        return boundAttachment(target, version.attachmentId());
+    }
+
+    public Attachment previewImage(Principal actor, PreviewTarget target, long versionNo, UUID imageId) {
+        var version = previewVersion(actor, target);
+        if (version.versionNo() != versionNo || !documents.hasImage(target.nodeId(), versionNo, imageId)) {
+            throw exception(NOT_FOUND);
+        }
+        var attachment = boundAttachment(target, imageId);
+        if (!attachment.contentType().startsWith("image/")) throw exception(NOT_FOUND);
+        return attachment;
+    }
+
+    public Attachment resolveOfficePreview(Principal actor, long nodeId, long revision) {
+        PreviewTarget target = jdbc.query("""
+                SELECT n.space_id,n.recycle_root_id,batch.revision,n.id
+                FROM kb_node n JOIN kb_node batch ON batch.id=n.recycle_root_id
+                WHERE n.id=? AND n.revision=?
+                """, (row, index) -> new PreviewTarget(row.getLong(1), row.getLong(2), row.getLong(3), row.getLong(4)),
+                nodeId, revision).stream().findFirst().orElseThrow(() -> exception(NOT_FOUND));
+        var version = previewVersion(actor, target);
+        if (version.attachmentId() == null) throw exception(NOT_FOUND);
+        return boundAttachment(target, version.attachmentId());
+    }
+
+    public long officeRevision(PreviewTarget target) {
+        return jdbc.queryForList("SELECT revision FROM kb_node WHERE id=? AND space_id=? AND recycle_root_id=?",
+                Long.class, target.nodeId(), target.spaceId(), target.batchId())
+                .stream().findFirst().orElseThrow(() -> exception(NOT_FOUND));
+    }
+
+    private Attachment boundAttachment(PreviewTarget target, UUID id) {
+        Attachment attachment = documents.attachment(id, false);
+        if (attachment == null || !Objects.equals(attachment.boundNodeId(), target.nodeId())) throw exception(NOT_FOUND);
+        return attachment;
+    }
+
+    private KbDocumentStore.Version previewVersion(Principal actor, PreviewTarget target) {
+        var space = spaces.get(actor, target.spaceId());
+        Batch batch = requireRoot(target.batchId(), target.spaceId(), target.revision());
+        if (!owns(actor, batch)) {
+            if (!space.canManage() || !space.actions().contains(Action.DELETE)) throw exception(NOT_FOUND);
+            nodes.requireRecycledAction(actor, target.spaceId(), batch.id(), Action.DELETE);
+        }
+        if (!exists("SELECT EXISTS(SELECT 1 FROM kb_node WHERE space_id=? AND recycle_root_id=? AND id=?)",
+                target.spaceId(), target.batchId(), target.nodeId())) throw exception(NOT_FOUND);
+        nodes.requireRecycledAction(actor, target.spaceId(), target.nodeId(), Action.PREVIEW);
+        var document = documents.document(target.nodeId());
+        if (document == null) throw exception(NOT_FOUND);
+        var version = documents.version(target.nodeId(), document.versionNo());
+        if (version == null) throw exception(NOT_FOUND);
+        return version;
     }
 
     private Batch mapBatch(ResultSet row, int index) throws SQLException {

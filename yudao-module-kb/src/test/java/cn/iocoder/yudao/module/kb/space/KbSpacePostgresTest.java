@@ -177,7 +177,7 @@ class KbSpacePostgresTest {
                 documentStore, new KbPrivateFiles(privateFiles.toString()), attributes, store, mock(KbSearchIndex.class));
         shares = new KbShareService(jdbc, store, nodeStore, nodes, documentStore, identity);
         recycle = new KbRecycleService(jdbc, new NamedParameterJdbcTemplate(jdbc),
-                new KbPrivateFiles(privateFiles.toString()), nodes, service, store, tx);
+                new KbPrivateFiles(privateFiles.toString()), nodes, service, store, tx, documentStore);
         archives = new KbArchiveService(nodes, nodeStore, service, documents, documentStore,
                 new KbPrivateFiles(privateFiles.toString()), store, new ObjectMapper(), attributes);
         interactions = new KbInteractionService(jdbc, nodes, store);
@@ -633,9 +633,15 @@ class KbSpacePostgresTest {
         assertEquals("版本发布", shares.read(member.token(), null, 20L).title());
         tx.executeWithoutResult(status -> nodes.recycle(owner, id, nodes.get(owner, id).revision()));
         var recycled = recycle.list(owner, space, true).get(0);
+        var preview = new KbRecycleService.PreviewTarget(space, id, recycled.revision(), id);
+        assertEquals("# 内容", recycle.preview(owner, preview).body());
+        assertThrows(ServiceException.class, () -> recycle.preview(identity.resolve(20), preview));
+        assertThrows(ServiceException.class, () -> recycle.preview(owner,
+                new KbRecycleService.PreviewTarget(space, id, recycled.revision(), id + 1)));
         assertThrows(ServiceException.class, () -> shares.read(member.token(), null, 20L));
         tx.executeWithoutResult(status -> recycle.restore(owner, id,
                 new KbRecycleService.Restore(space, null, recycled.revision())));
+        assertThrows(ServiceException.class, () -> recycle.preview(owner, preview));
         assertEquals("版本发布", shares.read(member.token(), null, 20L).title());
         tx.executeWithoutResult(status -> nodes.recycle(owner, id, nodes.get(owner, id).revision()));
         var entry = recycle.list(owner, space, true).get(0);
