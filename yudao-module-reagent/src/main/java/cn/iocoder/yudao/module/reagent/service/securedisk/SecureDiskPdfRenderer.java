@@ -7,7 +7,9 @@ import com.aspose.words.FindReplaceOptions;
 import com.aspose.words.SaveFormat;
 import com.aspose.words.Cell;
 import com.aspose.words.NodeType;
+import com.aspose.words.Paragraph;
 import com.aspose.words.Row;
+import com.aspose.words.Run;
 import com.aspose.words.Table;
 import org.springframework.stereotype.Component;
 
@@ -45,7 +47,8 @@ public class SecureDiskPdfRenderer {
         fillPermissions(document, permissions, "read", "R", 5);
         fillPermissions(document, permissions, "write", "W", 6);
         var options = instrumentOptions(instrument, instruments);
-        if (!fillInstrumentTable(document, options)) {
+        Table instrumentTable = fillInstrumentTable(document, options);
+        if (instrumentTable == null) {
             int dynamic = document.getRange().replace(Pattern.compile(token("instrument_options")),
                     replacement(String.join("　", options)), replaceOptions());
             if (dynamic == 0) {
@@ -53,6 +56,8 @@ public class SecureDiskPdfRenderer {
             } else if (dynamic != 1) {
                 throw invalid("仪器列表占位符只能出现一次");
             }
+        } else if (options.size() > 25 && document.getPageCount() > 1) {
+            compactInstrumentTable(instrumentTable);
         }
         return savePdf(document);
     }
@@ -74,7 +79,7 @@ public class SecureDiskPdfRenderer {
         return options;
     }
 
-    private static boolean fillInstrumentTable(Document document, List<String> options) throws Exception {
+    private static Table fillInstrumentTable(Document document, List<String> options) throws Exception {
         Table instrumentTable = null;
         for (var node : document.getChildNodes(NodeType.TABLE, true)) {
             Table table = (Table) node;
@@ -83,7 +88,7 @@ public class SecureDiskPdfRenderer {
             }
         }
         if (instrumentTable == null) {
-            return false;
+            return null;
         }
         List<Cell> slots = instrumentSlots(instrumentTable);
         Row prototype = instrumentTable.getFirstRow();
@@ -111,7 +116,23 @@ public class SecureDiskPdfRenderer {
             slots.get(i).getRange().replace(INSTRUMENT_SLOT,
                     replacement(i < options.size() ? options.get(i) : ""), replaceOptions());
         }
-        return true;
+        return instrumentTable;
+    }
+
+    private static void compactInstrumentTable(Table table) {
+        for (var node : table.getChildNodes(NodeType.CELL, true)) {
+            Cell cell = (Cell) node;
+            cell.getCellFormat().setTopPadding(0);
+            cell.getCellFormat().setBottomPadding(0);
+        }
+        for (var node : table.getChildNodes(NodeType.PARAGRAPH, true)) {
+            Paragraph paragraph = (Paragraph) node;
+            paragraph.getParagraphFormat().setSpaceBefore(0);
+            paragraph.getParagraphFormat().setSpaceAfter(0);
+            for (Run run : paragraph.getRuns()) {
+                run.getFont().setSize(Math.min(run.getFont().getSize(), 8));
+            }
+        }
     }
 
     private static List<Cell> instrumentSlots(Table table) {

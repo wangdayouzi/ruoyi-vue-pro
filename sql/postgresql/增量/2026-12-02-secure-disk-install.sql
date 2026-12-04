@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS form_secure_application (
 CREATE INDEX IF NOT EXISTS idx_form_secure_my_application ON form_secure_application(tenant_id,applicant_id,id DESC);
 
 ALTER TABLE form_secure_rule ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false;
+ALTER TABLE form_secure_rule ADD COLUMN IF NOT EXISTS path_editable boolean NOT NULL DEFAULT false;
 
 CREATE OR REPLACE FUNCTION pg_temp.secure_disk_permissions(legacy text) RETURNS jsonb
 LANGUAGE sql IMMUTABLE STRICT AS $fn$
@@ -179,8 +180,8 @@ $secure_disk_sites$;
 
 -- 多租户先配置站点绑定。本脚本只导入上海租户，单租户保留内部数据标识 1。
 SET LOCAL standard_conforming_strings=on;
-INSERT INTO form_secure_rule(tenant_id,category,instrument,path,permissions,enabled)
-SELECT target.tenant_id, seed.* FROM (
+INSERT INTO form_secure_rule(tenant_id,category,instrument,path,permissions,enabled,path_editable)
+SELECT target.tenant_id, seed.*, strpos(seed.path, '......') > 0 FROM (
     SELECT tenant_id FROM form_secure_site WHERE site='SHANGHAI'
     UNION ALL SELECT 1::bigint WHERE NOT EXISTS (SELECT 1 FROM form_secure_site)
 ) target
@@ -275,9 +276,9 @@ CROSS JOIN (VALUES
 ('CP','Winnonlin-002','\\192.168.30.103\CP\{project}\Raw data-002','["R1","R2","R3","R4","R5","W1","W5"]'::jsonb,true),
 ('CP','Winnonlin-002','\\192.168.30.103\CP\{project}\WNL-002','["R1","R2","R3","R4","R5","W1","W5"]'::jsonb,true),
 ('CP','Winnonlin-002','\\192.168.30.103\CP\{project}\EDC database-002','["R1","R2","R3","R4","R5","W1","W5"]'::jsonb,true),
-('文件上传','file upload','\\192.168.30.103\......\{project}\file upload','["R1","R2","R3","R4","R5","W1"]'::jsonb,false),
-('文件夹上传','folder upload','\\192.168.30.103\......\{project}\folder upload','["R1","R2","R3","R4","R5","W1","W2"]'::jsonb,false),
-('Data transfer','DT','\\192.168.30.103\......\{project}\Data transfer','["R1","R2","R3","R4","R5","W1"]'::jsonb,false),
+('文件上传','file upload','\\192.168.30.103\......\{project}\file upload','["R1","R2","R3","R4","R5","W1"]'::jsonb,true),
+('文件夹上传','folder upload','\\192.168.30.103\......\{project}\folder upload','["R1","R2","R3","R4","R5","W1","W2"]'::jsonb,true),
+('Data transfer','DT','\\192.168.30.103\......\{project}\Data transfer','["R1","R2","R3","R4","R5","W1"]'::jsonb,true),
 ('QC','QC','\\192.168.30.103\QC','["R1","R2","R3","R4","R5","W1","W2"]'::jsonb,true)
 ) AS seed(category,instrument,path,permissions,enabled)
 WHERE NOT EXISTS (

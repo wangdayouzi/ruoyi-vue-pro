@@ -74,14 +74,14 @@ public class SecureDiskFormRepository {
 
     public List<Map<String, Object>> findEnabledRules(long tenant) {
         return jdbc.queryForList("""
-                SELECT id, category, instrument, path, permissions FROM form_secure_rule
+                SELECT id, category, instrument, path, permissions, path_editable AS "pathEditable" FROM form_secure_rule
                 WHERE tenant_id=? AND enabled AND NOT deleted ORDER BY category,instrument,id
                 """, tenant);
     }
 
     public List<Map<String, Object>> findRules(long tenant) {
         return jdbc.queryForList("""
-                SELECT id,category,instrument,path,permissions,enabled FROM form_secure_rule
+                SELECT id,category,instrument,path,permissions,enabled,path_editable AS "pathEditable" FROM form_secure_rule
                 WHERE tenant_id=? AND NOT deleted ORDER BY category,instrument,id
                 """, tenant);
     }
@@ -93,18 +93,19 @@ public class SecureDiskFormRepository {
                 """, tenant);
     }
 
-    public int insertRule(long tenant, String category, String instrument, String path, String permissions, boolean enabled) {
+    public int insertRule(long tenant, String category, String instrument, String path, String permissions, boolean enabled, boolean pathEditable) {
         return jdbc.update("""
-                INSERT INTO form_secure_rule(tenant_id,category,instrument,path,permissions,enabled)
-                VALUES (?,?,?,?,CAST(? AS jsonb),?)
-                """, tenant, category, instrument, path, permissions, enabled);
+                INSERT INTO form_secure_rule(tenant_id,category,instrument,path,permissions,enabled,path_editable)
+                VALUES (?,?,?,?,CAST(? AS jsonb),?,?)
+                """, tenant, category, instrument, path, permissions, enabled, pathEditable);
     }
 
-    public int updateRule(String category, String instrument, String path, String permissions, boolean enabled, long tenant, long id) {
+    public int updateRule(String category, String instrument, String path, String permissions, boolean enabled,
+                          boolean pathEditable, long tenant, long id) {
         return jdbc.update("""
-                UPDATE form_secure_rule SET category=?,instrument=?,path=?,permissions=CAST(? AS jsonb),enabled=?
+                UPDATE form_secure_rule SET category=?,instrument=?,path=?,permissions=CAST(? AS jsonb),enabled=?,path_editable=?
                 WHERE tenant_id=? AND id=? AND NOT deleted
-                """, category, instrument, path, permissions, enabled, tenant, id);
+                """, category, instrument, path, permissions, enabled, pathEditable, tenant, id);
     }
 
     public int deleteRule(long tenant, long id) {
@@ -136,7 +137,7 @@ public class SecureDiskFormRepository {
 
     public List<Map<String, Object>> lockEnabledRule(long tenant, long id) {
         return jdbc.queryForList("""
-                SELECT category,instrument,path,permissions FROM form_secure_rule
+                SELECT category,instrument,path,permissions,path_editable FROM form_secure_rule
                 WHERE tenant_id=? AND id=? AND enabled AND NOT deleted FOR SHARE
                 """, tenant, id);
     }

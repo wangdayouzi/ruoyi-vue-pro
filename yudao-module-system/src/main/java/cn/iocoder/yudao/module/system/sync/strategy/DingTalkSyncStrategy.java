@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 钉钉同步策略实现
@@ -87,9 +88,14 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
     private static final String USER_DETAIL_URL      = "https://oapi.dingtalk.com/topapi/v2/user/get";
 
     // ---------- QPS 控制 ----------
-    /** 用户详情接口调用间隔（毫秒），避免短时间大量请求触发限流 */
-    private static final long USER_DETAIL_DELAY_MS = 200;
-    private static final long DEPT_LIST_DELAY_MS = 100;
+    /** 同一应用的各租户共享短期部门快照，避免重复遍历整棵树。 */
+    private static final long DEPARTMENT_TREE_REUSE_MS = 30_000;
+    private static final long DEPARTMENT_FAILURE_REUSE_MS = 5_000;
+    private static final long DIRECTORY_REQUEST_INTERVAL_MS = 200;
+    private static final int DIRECTORY_TIMEOUT_MS = 10_000;
+    private final Object directoryRequestLock = new Object();
+    private long nextDirectoryRequestNanos = System.nanoTime();
+    private final Map<String, DepartmentTreeSnapshot> departmentTrees = new ConcurrentHashMap<>();
     /** 被限流时的最大重试次数 */
     private static final int MAX_RETRIES = 3;
     /** 被限流后的初始等待时间（毫秒），指数退避 */
@@ -123,18 +129,28 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
     /** 拉取部门并记录结果是否完整，便于排查通讯录同步异常。 */
     public DepartmentFetchResult fetchDepartmentsWithResult(SocialClientDO client) {
         if (!shouldSyncCurrentTenant()) return new DepartmentFetchResult(List.of(), false, Set.of());
-        String token = getAccessToken(client);
-        List<ThirdPartyDeptDTO> result = new ArrayList<>();
-        // 从根部门(1)开始递归拉取
-        boolean complete = fetchDeptTree(token, 1L, result);
+        DepartmentTreeSnapshot snapshot = departmentTrees.compute(client.getClientId(), (appKey, existing) -> {
+            if (existing != null && System.currentTimeMillis() < existing.reuseUntil()) {
+                return existing;
+            }
+            String token = getAccessToken(client);
+            List<ThirdPartyDeptDTO> departments = new ArrayList<>();
+            boolean complete = token != null && fetchDeptTree(token, 1L, departments);
+            long reuseMs = complete ? DEPARTMENT_TREE_REUSE_MS : DEPARTMENT_FAILURE_REUSE_MS;
+            return new DepartmentTreeSnapshot(List.copyOf(departments), complete,
+                    System.currentTimeMillis() + reuseMs);
+        });
+        List<ThirdPartyDeptDTO> result = snapshot.departments();
+        boolean complete = snapshot.complete();
         log.info("[DingTalk][fetchDepartments] 共拉取 {} 个部门，完整性={}", result.size(), complete);
-        if (!tenantEnabled) return new DepartmentFetchResult(result, complete, Set.of());
         if (!complete) {
             // 部门树不完整时无法保证上海/宁波的切分正确，本轮直接跳过；这里用 error 明确记录，避免只留一条 info
             log.error("[DingTalk][fetchDepartments] 部门树拉取不完整（已拉取 {} 个部门），本轮跳过同步，请检查钉钉接口限流/网络/通讯录权限",
                     result.size());
             return new DepartmentFetchResult(List.of(), false, Set.of());
         }
+
+        if (!tenantEnabled) return new DepartmentFetchResult(result, true, Set.of());
 
         Set<String> ningbo = expandDepartments(result, NINGBO_DEPT_ROOTS);
         Set<String> shanghai = expandDepartments(result, SHANGHAI_DEPT_ROOTS);
@@ -259,48 +275,66 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
         List<ThirdPartyDeptDTO> children = fetchResult.departments();
         if (CollUtil.isEmpty(children)) return true;
 
-        boolean complete = true;
         for (ThirdPartyDeptDTO child : children) {
             result.add(child);
             // 递归拉子部门
             if (!fetchDeptTree(token, Long.parseLong(child.getSourceDeptId()), result)) {
-                complete = false;
+                return false;
             }
         }
-        return complete;
+        return true;
     }
 
     /**
      * 调用 listsub 接口，一次获取指定部门下的所有子部门（含完整信息）
      */
     private DepartmentChildrenFetchResult fetchSubDepts(String token, Long deptId) {
-        String url = DEPT_LISTSUB_URL + "?access_token=" + token;
-        for (int retry = 0; retry <= MAX_RETRIES; retry++) {
-            safeSleep(DEPT_LIST_DELAY_MS);
-            if (Thread.currentThread().isInterrupted()) {
-                return new DepartmentChildrenFetchResult(List.of(), false);
-            }
-            try (HttpResponse response = HttpRequest.post(url)
-                    .body(JsonUtils.toJsonString(Map.of("dept_id", deptId))).execute()) {
-                int status = response.getStatus();
-                JsonNode json = status == 429 ? null : JsonUtils.parseObject(response.body(), JsonNode.class);
-                int code = json == null ? -1 : json.path("errcode").asInt(-1);
-                if (status == 200 && code == 0) {
-                    return parseSubDepts(json.get("result"));
-                }
-                if ((status != 429 && (code != 88 || !"90018".equals(json.path("sub_code").asText())))
-                        || retry == MAX_RETRIES) {
-                    log.warn("[DingTalk][fetchSubDepts] deptId={} 拉取失败: HTTP={}, errcode={}", deptId, status, code);
-                    return new DepartmentChildrenFetchResult(List.of(), false);
-                }
-                log.warn("[DingTalk][fetchSubDepts] deptId={} 触发限流，退避后重试 {}/{}",
-                        deptId, retry + 1, MAX_RETRIES);
-            }
-            sleepBeforeRetry(retry);
-        }
-        return new DepartmentChildrenFetchResult(List.of(), false);
+        JsonNode json = requestDirectory(DEPT_LISTSUB_URL, token, Map.of("dept_id", deptId));
+        return !directoryRequestSucceeded(json) ? new DepartmentChildrenFetchResult(List.of(), false)
+                : parseSubDepts(json.get("result"));
     }
 
+    private boolean directoryRequestSucceeded(JsonNode json) {
+        return json != null && json.path("errcode").asInt(-1) == 0;
+    }
+
+    private JsonNode requestDirectory(String endpoint, String token, Map<String, ?> body) {
+        if (token == null) {
+            return null;
+        }
+        synchronized (directoryRequestLock) {
+            for (int retry = 0; retry <= MAX_RETRIES; retry++) {
+                long waitNanos = nextDirectoryRequestNanos - System.nanoTime();
+                if (waitNanos > 0) {
+                    safeSleep(TimeUnit.NANOSECONDS.toMillis(waitNanos - 1) + 1);
+                }
+                if (Thread.currentThread().isInterrupted()) {
+                    return null;
+                }
+                nextDirectoryRequestNanos = System.nanoTime()
+                        + TimeUnit.MILLISECONDS.toNanos(DIRECTORY_REQUEST_INTERVAL_MS);
+                try (HttpResponse response = HttpRequest.post(endpoint + "?access_token=" + token)
+                        .contentType("application/json").timeout(DIRECTORY_TIMEOUT_MS)
+                        .body(JsonUtils.toJsonString(body)).execute()) {
+                    int status = response.getStatus();
+                    JsonNode json = status == 429 ? null : JsonUtils.parseObject(response.body(), JsonNode.class);
+                    int code = json == null ? -1 : json.path("errcode").asInt(-1);
+                    if (status == 200 && code == 0) {
+                        return json;
+                    }
+                    String subCode = json == null ? "" : json.path("sub_code").asText();
+                    log.warn("[DingTalk] 通讯录接口调用失败: endpoint={}, HTTP={}, errcode={}, sub_code={}, attempt={}/{}",
+                            endpoint, status, code, subCode, retry + 1, MAX_RETRIES + 1);
+                    if (status != 429 && code != 88) {
+                        return status == 200 ? json : null;
+                    }
+                    nextDirectoryRequestNanos = System.nanoTime() + TimeUnit.MILLISECONDS
+                            .toNanos(RATE_LIMIT_BASE_WAIT_MS * (1L << retry));
+                }
+            }
+            return null;
+        }
+    }
     private DepartmentChildrenFetchResult parseSubDepts(JsonNode deptArray) {
         if (deptArray == null || !deptArray.isArray()) {
             return new DepartmentChildrenFetchResult(List.of(), false);
@@ -326,18 +360,14 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
         int size = 100;
 
         while (true) {
-            String url = USER_LIST_URL + "?access_token=" + token;
             Map<String, Object> body = new java.util.HashMap<>();
             body.put("dept_id", deptId);
             body.put("cursor", cursor);
             body.put("size", size);
 
-            HttpResponse resp = HttpRequest.post(url)
-                    .body(JsonUtils.toJsonString(body))
-                    .execute();
-            JsonNode json = JsonUtils.parseObject(resp.body(), JsonNode.class);
-            if (json == null || json.get("errcode").asInt() != 0) {
-                log.warn("[DingTalk][fetchUsersByDept] deptId={} 拉取失败: {}", deptId, resp.body());
+            JsonNode json = requestDirectory(USER_LIST_URL, token, body);
+            if (!directoryRequestSucceeded(json)) {
+                log.warn("[DingTalk][fetchUsersByDept] deptId={} 拉取失败", deptId);
                 return false;
             }
 
@@ -367,8 +397,6 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
                 } else {
                     return false;
                 }
-                // QPS 控制：每次用户详情调用后等待
-                safeSleep(USER_DETAIL_DELAY_MS);
             }
 
             // 翻页
@@ -387,17 +415,9 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
     }
 
     private boolean isUserNotFound(SocialClientDO client, String url, Map<String, String> params) {
-        try (HttpResponse response = HttpRequest.post(url + "?access_token=" + getAccessToken(client))
-                .contentType("application/json").timeout(10000)
-                .body(JsonUtils.toJsonString(params)).execute()) {
-            JsonNode result = JsonUtils.parseObject(response.body(), JsonNode.class);
-            int code = result == null ? -1 : result.path("errcode").asInt(-1);
-            if (response.getStatus() == 200 && code == 60121) {
-                return true;
-            }
-            if (response.getStatus() != 200 || code != 0) {
-                log.warn("[DingTalk] 缺失成员复查失败，保留账号状态: HTTP={}, errcode={}", response.getStatus(), code);
-            }
+        try {
+            JsonNode result = requestDirectory(url, getAccessToken(client), params);
+            return result != null && result.path("errcode").asInt(-1) == 60121;
         } catch (Exception ex) {
             log.warn("[DingTalk] 缺失成员复查异常，保留账号状态: {}", ex.getClass().getSimpleName());
         }
@@ -405,63 +425,28 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
     }
 
     private ThirdPartyUserDTO fetchUserDetail(String token, String userId) {
-        for (int retry = 0; retry < MAX_RETRIES; retry++) {
-            String url = USER_DETAIL_URL + "?access_token=" + token;
-            Map<String, Object> body = Map.of("userid", userId);
-
-            HttpResponse resp = HttpRequest.post(url)
-                    .body(JsonUtils.toJsonString(body))
-                    .execute();
-            JsonNode json = JsonUtils.parseObject(resp.body(), JsonNode.class);
-            if (json == null) {
-                log.warn("[DingTalk][fetchUserDetail] userId={} 响应为空，重试 {}/{}", userId, retry + 1, MAX_RETRIES);
-                sleepBeforeRetry(retry);
-                continue;
-            }
-            int errcode = json.get("errcode").asInt();
-            if (errcode == 0) {
-                JsonNode result = json.get("result");
-                ThirdPartyUserDTO dto = new ThirdPartyUserDTO();
-                dto.setSourceUserId(result.get("userid").asText());
-                dto.setOpenid(result.has("unionid") ? result.get("unionid").asText() : result.get("userid").asText());
-                dto.setNickname(result.get("name").asText());
-                dto.setAvatar(result.has("avatar") ? result.get("avatar").asText() : null);
-                dto.setMobile(result.has("mobile") ? result.get("mobile").asText() : null);
-                dto.setEmail(result.has("email") ? result.get("email").asText() : null);
-                dto.setEmployeeNo(result.hasNonNull("job_number") ? result.get("job_number").asText() : null);
-                List<String> departmentIds = new ArrayList<>();
-                result.path("dept_id_list").forEach(dept -> departmentIds.add(dept.asText()));
-                dto.setDeptIds(departmentIds);
-                return dto;
-            }
-            // errcode=88 表示 QPS 限流，需要退避重试
-            if (errcode == 88) {
-                JsonNode subCode = json.get("sub_code");
-                log.warn("[DingTalk][fetchUserDetail] userId={} QPS限流(sub_code={}), 重试 {}/{}",
-                        userId, subCode != null ? subCode.asText() : "N/A", retry + 1, MAX_RETRIES);
-                sleepBeforeRetry(retry);
-                continue;
-            }
-            log.warn("[DingTalk][fetchUserDetail] userId={} 拉取失败: {}", userId, resp.body());
+        JsonNode json = requestDirectory(USER_DETAIL_URL, token, Map.of("userid", userId));
+        if (!directoryRequestSucceeded(json)) {
+            log.warn("[DingTalk][fetchUserDetail] userId={} 拉取失败", userId);
             return null;
         }
-        log.error("[DingTalk][fetchUserDetail] userId={} 重试{}次后仍失败", userId, MAX_RETRIES);
-        return null;
+        JsonNode result = json.get("result");
+        ThirdPartyUserDTO dto = new ThirdPartyUserDTO();
+        dto.setSourceUserId(result.get("userid").asText());
+        dto.setOpenid(result.has("unionid") ? result.get("unionid").asText() : result.get("userid").asText());
+        dto.setNickname(result.get("name").asText());
+        dto.setAvatar(result.has("avatar") ? result.get("avatar").asText() : null);
+        dto.setMobile(result.has("mobile") ? result.get("mobile").asText() : null);
+        dto.setEmail(result.has("email") ? result.get("email").asText() : null);
+        dto.setEmployeeNo(result.hasNonNull("job_number") ? result.get("job_number").asText() : null);
+        List<String> departmentIds = new ArrayList<>();
+        result.path("dept_id_list").forEach(dept -> departmentIds.add(dept.asText()));
+        dto.setDeptIds(departmentIds);
+        return dto;
     }
 
-    // ==================== 限流与重试工具方法 ====================
-
     /**
-     * 被限流后的指数退避等待
-     * @param retry 当前重试次数（0-based）
-     */
-    private void sleepBeforeRetry(int retry) {
-        long waitMs = RATE_LIMIT_BASE_WAIT_MS * (1L << retry); // 1s, 2s, 4s
-        safeSleep(waitMs);
-    }
-
-    /**
-     * 安全的 sleep，忽略中断
+     * 等待请求间隔，并保留线程中断状态。
      */
     private void safeSleep(long millis) {
         try {
@@ -473,6 +458,8 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
     }
 
     // ==================== 内部类 ====================
+
+    private record DepartmentTreeSnapshot(List<ThirdPartyDeptDTO> departments, boolean complete, long reuseUntil) {}
 
     private record TokenCache(String token, long expireTime) {}
 

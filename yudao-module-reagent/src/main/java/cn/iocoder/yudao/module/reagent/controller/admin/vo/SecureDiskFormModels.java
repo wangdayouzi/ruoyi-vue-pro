@@ -36,7 +36,8 @@ public final class SecureDiskFormModels {
 
     public record Rule(Long id, @NotBlank @Size(max = 64) String category,
                        @NotBlank @Size(max = 128) String instrument, @NotBlank @Size(max = 512) String path,
-                       @NotEmpty @Size(max = 11) List<@NotBlank String> permissions, boolean enabled) {}
+                       @NotEmpty @Size(max = 11) List<@NotBlank String> permissions, boolean enabled,
+                       boolean pathEditable) {}
 
     public record VoidInput(@Positive long id, @NotBlank @Size(max = 200) String reason) {}
 
@@ -50,6 +51,7 @@ public final class SecureDiskFormModels {
 
     public record Application(@NotNull UUID requestId, @NotEmpty @Size(max = 2, message = "每张申请表最多选择两个目录") List<@NotNull @Positive Long> ruleIds,
                               @Pattern(regexp = "[A-Za-z0-9_-]{0,40}") String project,
-                              @Positive Long changeId, boolean submit, @NotEmpty @Size(max = 20) List<@NotNull @Positive Long> participantIds,
-                              @Size(max = 121) String otherInstrument, @Size(max = 512) String otherPath) {}
+                              @Positive Long changeId, boolean submit, @Size(max = 20) List<@NotNull @Positive Long> participantIds,
+                              @Size(max = 121) String otherInstrument, @Size(max = 512) String otherPath,
+                              @Size(max = 200) String participantAccounts) {}
 }

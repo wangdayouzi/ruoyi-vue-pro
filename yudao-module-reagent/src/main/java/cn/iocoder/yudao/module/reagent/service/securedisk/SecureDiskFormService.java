@@ -56,7 +56,8 @@ public class SecureDiskFormService {
 
     private List<InstrumentOption> instrumentOptions(long tenant) {
         var instruments = new LinkedHashSet<>(SecureDiskPdfRenderer.SHANGHAI_INSTRUMENT_ORDER);
-        repository.findEnabledRules(tenant).stream().map(rule -> (String) rule.get("instrument"))
+        repository.findEnabledRules(tenant).stream()
+                .map(rule -> (String) rule.get("instrument"))
                 .filter(instrument -> !"Other".equalsIgnoreCase(instrument)).forEach(instruments::add);
         Map<String, InstrumentOption> configured = new HashMap<>();
         repository.findInstrumentOptions(tenant).forEach(row -> {
@@ -90,17 +91,21 @@ public class SecureDiskFormService {
         if (!validPermissions(rule.permissions())) {
             throw invalid("请选择有效且不重复的目录权限");
         }
-        if (rule.enabled() && (!rule.path().startsWith("\\\\") || rule.path().contains("......"))) {
+        if (rule.enabled() && !rule.path().startsWith("\\\\")) {
             throw invalid("启用规则前请填写完整的 UNC 路径");
         }
-        if (rule.enabled() && "Other".equalsIgnoreCase(rule.instrument())) {
+        if (rule.enabled() && rule.path().contains("......")) {
+            if (!rule.pathEditable()) {
+                throw invalid("使用 ...... 占位符的规则必须开启允许修改路径");
+            }
+        } else if (rule.enabled() && rule.pathEditable()) {
             normalizeUnc(rule.path());
         }
         String permissions = JsonUtils.toJsonString(rule.permissions().stream().sorted().toList());
         try {
             if (rule.id() == null) {
-                repository.insertRule(tenant(), rule.category(), rule.instrument(), rule.path(), permissions, rule.enabled());
-            } else if (repository.updateRule(rule.category(), rule.instrument(), rule.path(), permissions, rule.enabled(), tenant(), rule.id()) != 1) {
+                repository.insertRule(tenant(), rule.category(), rule.instrument(), rule.path(), permissions, rule.enabled(), rule.pathEditable());
+            } else if (repository.updateRule(rule.category(), rule.instrument(), rule.path(), permissions, rule.enabled(), rule.pathEditable(), tenant(), rule.id()) != 1) {
                 throw invalid("规则已删除或不存在");
             }
         } catch (DuplicateKeyException exception) {
@@ -186,20 +191,26 @@ public class SecureDiskFormService {
             }
         }
         var applicant = currentApplicant();
-        var participantIds = new LinkedHashSet<>(input.participantIds());
+        var participantIds = new LinkedHashSet<>(Objects.requireNonNullElse(input.participantIds(), List.<Long>of()));
         List<String> participantNames = new ArrayList<>();
         Set<String> usernames = new LinkedHashSet<>();
-        for (Long participantId : participantIds) {
-            var matches = person(participantId);
-            if (matches.isEmpty()) {
-                throw invalid("所选预约人已停用或不存在，请重新选择");
+        if (input.participantAccounts() != null) {
+            participantIds.clear();
+            participantNames.addAll(parseParticipantAccounts(input.participantAccounts()));
+            usernames.addAll(participantNames);
+        } else {
+            for (Long participantId : participantIds) {
+                var matches = person(participantId);
+                if (matches.isEmpty()) {
+                    throw invalid("所选预约人已停用或不存在，请重新选择");
+                }
+                var participant = matches.get(0);
+                participantNames.add(personName(participant));
+                usernames.add(Objects.toString(participant.get("username"), ""));
             }
-            var participant = matches.get(0);
-            participantNames.add(personName(participant));
-            usernames.add(Objects.toString(participant.get("username"), ""));
         }
         String accounts = String.join(",", usernames);
-        if (accounts.length() > 200 || usernames.contains("")) {
+        if (accounts.isEmpty() || accounts.length() > 200 || usernames.contains("")) {
             throw invalid("预约人的账号为空或合计长度超过表单限制，请检查人员");
         }
         Set<Long> ids = new LinkedHashSet<>(input.ruleIds());
@@ -212,6 +223,7 @@ public class SecureDiskFormService {
         Set<String> assignedPermissions = new LinkedHashSet<>();
         String category = null;
         String instrument = null;
+        boolean pathEditable = false;
         for (long id : ids) {
             var rules = repository.lockEnabledRule(tenant, id);
             if (rules.isEmpty()) {
@@ -234,24 +246,31 @@ public class SecureDiskFormService {
                 throw invalid("所选目录的权限不同，请分开申请");
             }
             String directoryRule = (String) rule.get("path");
+            pathEditable |= Boolean.TRUE.equals(rule.get("path_editable"));
             if (directoryRule.contains("{project}") && projectMissing) {
                 throw invalid("所选目录需要实际项目号，请填写后再生成");
             }
             paths.add(directoryRule.replace("{project}", project));
         }
         String path = String.join("\n", paths);
-        if ("Other".equalsIgnoreCase(instrument)) {
+        boolean otherInstrumentSelected = "Other".equalsIgnoreCase(instrument);
+        boolean pathTemplate = paths.stream().anyMatch(value -> value.contains("......"));
+        if (pathEditable) {
             if (paths.size() != 1) {
-                throw invalid("其他仪器请选择一条目录规则");
+                throw invalid("手填目录时请选择一条目录规则");
             }
+            path = normalizeUnc(Objects.toString(input.otherPath(), "").strip());
+        } else if (pathTemplate || input.otherPath() != null) {
+            throw invalid("所选规则的目录由系统生成");
+        }
+        if (otherInstrumentSelected) {
             String otherInstrument = Objects.toString(input.otherInstrument(), "").strip();
             if (otherInstrument.isEmpty() || otherInstrument.codePoints().anyMatch(Character::isISOControl)) {
                 throw invalid("请填写其他仪器名称，名称不能包含换行或控制字符");
             }
             instrument = SecureDiskPdfRenderer.OTHER_PREFIX + otherInstrument;
-            path = otherPath(paths.get(0), input.otherPath());
-        } else if (input.otherInstrument() != null || input.otherPath() != null) {
-            throw invalid("请选择 Other 后再填写自定义仪器或目录");
+        } else if (input.otherInstrument() != null) {
+            throw invalid("请选择 Other 后再填写自定义仪器");
         }
         String permissions = JsonUtils.toJsonString(assignedPermissions);
         String formProject = projectMissing ? "NA" : project;
@@ -273,23 +292,24 @@ public class SecureDiskFormService {
         return new IssuedForm(id, null);
     }
 
+    static List<String> parseParticipantAccounts(String input) {
+        if (input.codePoints().anyMatch(Character::isISOControl)) {
+            throw invalid("预约人账号不能包含控制字符");
+        }
+        var names = Arrays.stream(input.split("[,，、]")).map(String::strip)
+                .filter(name -> !name.isEmpty()).distinct().toList();
+        if (names.isEmpty() || names.size() > 20) {
+            throw invalid("请填写 1 至 20 个预约人域账号，多个账号用逗号分隔");
+        }
+        return names;
+    }
+
     private String personName(Map<String, Object> person) {
         String name = Objects.toString(person.get("nickname"), "").strip();
         return name.isEmpty() ? Objects.toString(person.get("username"), "") : name;
     }
 
-    static String otherPath(String rulePath, String input) {
-        String root = normalizeUnc(rulePath);
-        String path = normalizeUnc(Objects.toString(input, "").strip());
-        String rootKey = root.toLowerCase(Locale.ROOT);
-        String pathKey = path.toLowerCase(Locale.ROOT);
-        if (!pathKey.equals(rootKey) && !pathKey.startsWith(rootKey + "\\")) {
-            throw invalid("实际目录必须在所选规则的目录范围内");
-        }
-        return path;
-    }
-
-    private static String normalizeUnc(String path) {
+    static String normalizeUnc(String path) {
         if (!path.startsWith("\\\\") || path.length() <= 2) {
             throw invalid("请填写含服务器和共享名称的完整 UNC 路径");
         }
@@ -450,7 +470,7 @@ public class SecureDiskFormService {
         }
         var rows = repository.findIssues(tenant(), startDate.toString(), endDate.toString());
         List<List<String>> head = List.of("申请单ID", "表单号", "建议流水", "项目号", "确认时间", "确认人ID",
-                "路径", "权限", "系统账号", "状态", "作废原因").stream().map(List::of).toList();
+                "路径", "权限", "预约人账号", "状态", "作废原因").stream().map(List::of).toList();
         List<List<Object>> data = rows.stream().map(row -> List.of(row.get("id"), row.get("form_no"),
                 Objects.toString(row.get("suggested_sequence"), ""), row.get("project"),
                 row.get("issued_time"), Objects.toString(row.get("issued_by"), ""), row.get("path"),

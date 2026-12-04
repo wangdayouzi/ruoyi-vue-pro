@@ -8,15 +8,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SecureDiskOtherPathTest {
 
-    private static final String ROOT = "\\\\nas\\Study";
+    @Test
+    void acceptsCompleteUncPaths() {
+        assertEquals("\\\\nas\\Study", SecureDiskFormService.normalizeUnc("\\\\nas\\Study\\"));
+        assertEquals("\\\\another-nas\\Archive\\Run 1",
+                SecureDiskFormService.normalizeUnc("\\\\another-nas\\Archive\\Run 1"));
+    }
 
     @Test
-    void acceptsOnlyTheSelectedRootAndItsDescendants() {
-        assertEquals(ROOT, SecureDiskFormService.otherPath(ROOT, ROOT + "\\"));
-        assertEquals("\\\\NAS\\study\\Run 1", SecureDiskFormService.otherPath(ROOT, "\\\\NAS\\study\\Run 1"));
-        assertThrows(ServiceException.class, () -> SecureDiskFormService.otherPath(ROOT, ROOT + "Archive"));
-        assertThrows(ServiceException.class, () -> SecureDiskFormService.otherPath(ROOT, ROOT + "\\..\\Admin"));
-        assertThrows(ServiceException.class, () -> SecureDiskFormService.otherPath(ROOT, ROOT + "\\.. \\Admin"));
-        assertThrows(ServiceException.class, () -> SecureDiskFormService.otherPath(ROOT, "\\\\"));
+    void rejectsIncompleteOrInvalidUncPaths() {
+        String root = "\\\\nas\\Study";
+        assertThrows(ServiceException.class, () -> SecureDiskFormService.normalizeUnc(root + "\\......\\Target"));
+        assertThrows(ServiceException.class, () -> SecureDiskFormService.normalizeUnc(root + "\\..\\Admin"));
+        assertThrows(ServiceException.class, () -> SecureDiskFormService.normalizeUnc(root + "\\.. \\Admin"));
+        assertThrows(ServiceException.class, () -> SecureDiskFormService.normalizeUnc("\\\\"));
+        assertThrows(ServiceException.class, () -> SecureDiskFormService.normalizeUnc("\\\\nas"));
     }
 }
