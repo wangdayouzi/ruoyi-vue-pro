@@ -28,7 +28,6 @@ import java.util.List;
 @TableName(value = "member_user", autoResultMap = true)
 @KeySequence("member_user_seq") // 用于 Oracle、PostgreSQL、Kingbase、DB2、H2 数据库的主键自增。如果是 MySQL 等数据库，可不写。
 @Data
-@EqualsAndHashCode(callSuper = true)
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -85,6 +84,10 @@ public class MemberUserDO extends TenantBaseDO {
      * 用户昵称
      */
     private String nickname;
+    /**
+     * 个人简介
+     */
+    private String introduction;
     /**
      * 用户头像
      */

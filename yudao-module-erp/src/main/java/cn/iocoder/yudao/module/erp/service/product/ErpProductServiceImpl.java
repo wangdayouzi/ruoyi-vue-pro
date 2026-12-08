@@ -1,10 +1,14 @@
 package cn.iocoder.yudao.module.erp.service.product;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.collection.MapUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.erp.controller.admin.common.vo.ErpImportRespVO;
+import cn.iocoder.yudao.module.erp.controller.admin.product.vo.product.ErpProductImportExcelVO;
 import cn.iocoder.yudao.module.erp.controller.admin.product.vo.product.ErpProductPageReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.product.vo.product.ErpProductRespVO;
 import cn.iocoder.yudao.module.erp.controller.admin.product.vo.product.ProductSaveReqVO;
@@ -24,6 +28,7 @@ import cn.iocoder.yudao.module.erp.service.stock.ErpStockOutService;
 import jakarta.annotation.Resource;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.*;
@@ -78,7 +83,6 @@ public class ErpProductServiceImpl implements ErpProductService {
 
     @Override
     public Long createProduct(ProductSaveReqVO createReqVO) {
-        // TODO 芋艿：校验分类
         // 插入
         ErpProductDO product = BeanUtils.toBean(createReqVO, ErpProductDO.class);
         productMapper.insert(product);
@@ -88,7 +92,6 @@ public class ErpProductServiceImpl implements ErpProductService {
 
     @Override
     public void updateProduct(ProductSaveReqVO updateReqVO) {
-        // TODO 芋艿：校验分类
         // 校验存在
         validateProductExists(updateReqVO.getId());
         // 更新
@@ -133,7 +136,7 @@ public class ErpProductServiceImpl implements ErpProductService {
     }
 
     @Override
-    public List<ErpProductDO> validProductList(Collection<Long> ids) {
+    public List<ErpProductDO> validateProductList(Collection<Long> ids) {
         if (CollUtil.isEmpty(ids)) {
             return Collections.emptyList();
         }
@@ -141,7 +144,7 @@ public class ErpProductServiceImpl implements ErpProductService {
         Map<Long, ErpProductDO> productMap = convertMap(list, ErpProductDO::getId);
         for (Long id : ids) {
             ErpProductDO product = productMap.get(id);
-            if (productMap.get(id) == null) {
+            if (product == null) {
                 throw exception(PRODUCT_NOT_EXISTS);
             }
             if (CommonStatusEnum.isDisable(product.getStatus())) {
@@ -178,11 +181,23 @@ public class ErpProductServiceImpl implements ErpProductService {
     }
 
     @Override
+    public List<ErpProductRespVO> getProductVOListByBarCodes(Collection<String> barCodes) {
+        if (CollUtil.isEmpty(barCodes)) {
+            return Collections.emptyList();
+        }
+        List<ErpProductDO> list = productMapper.selectListByBarCodes(barCodes);
+        return buildProductVOList(list);
+    }
+
+    @Override
     public PageResult<ErpProductRespVO> getProductVOPage(ErpProductPageReqVO pageReqVO) {
         PageResult<ErpProductDO> pageResult = productMapper.selectPage(pageReqVO);
         return new PageResult<>(buildProductVOList(pageResult.getList()), pageResult.getTotal());
     }
 
+    /**
+     * 拼装产品 VO 列表：批量查询产品分类、产品单位后，填充分类名、单位名
+     */
     private List<ErpProductRespVO> buildProductVOList(List<ErpProductDO> list) {
         if (CollUtil.isEmpty(list)) {
             return Collections.emptyList();
@@ -207,6 +222,99 @@ public class ErpProductServiceImpl implements ErpProductService {
     @Override
     public Long getProductCountByUnitId(Long unitId) {
         return productMapper.selectCountByUnitId(unitId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ErpImportRespVO importProductList(List<ErpProductImportExcelVO> importList, boolean updateSupport) {
+        // 1. 参数校验
+        if (CollUtil.isEmpty(importList)) {
+            throw exception(ERP_IMPORT_LIST_IS_EMPTY);
+        }
+
+        // 2. 遍历，逐个创建或更新；单行失败不影响后续行（逐行等值查询，避免 IN 条件超过 1000 条）
+        ErpImportRespVO respVO = ErpImportRespVO.builder()
+                .createNames(new ArrayList<>()).updateNames(new ArrayList<>())
+                .failureNames(new LinkedHashMap<>()).build();
+        for (int i = 0; i < importList.size(); i++) {
+            ErpProductImportExcelVO item = importList.get(i);
+            String name = StrUtil.trimToEmpty(item.getName());
+            String barCode = StrUtil.trimToEmpty(item.getBarCode());
+            String key = StrUtil.isNotBlank(name) ? name : (StrUtil.isNotBlank(barCode) ? barCode : "第" + (i + 1) + "行");
+            try {
+                // 3.1 校验必填字段与关联数据
+                if (StrUtil.isBlank(name)) {
+                    respVO.getFailureNames().put(key, "产品名称不能为空");
+                    continue;
+                }
+                if (StrUtil.isBlank(barCode)) {
+                    respVO.getFailureNames().put(key, "产品条码不能为空");
+                    continue;
+                }
+                // 分类：编码优先（编码可唯一定位）；只有名称时可能匹配多条，需提示用户改填编码
+                String categoryCode = StrUtil.trimToEmpty(item.getCategoryCode());
+                String categoryName = StrUtil.trimToEmpty(item.getCategoryName());
+                if (StrUtil.isBlank(categoryCode) && StrUtil.isBlank(categoryName)) {
+                    respVO.getFailureNames().put(key, "产品分类编码、产品分类名称不能都为空");
+                    continue;
+                }
+                ErpProductCategoryDO category;
+                if (StrUtil.isNotBlank(categoryCode)) {
+                    category = productCategoryService.getProductCategoryByCode(categoryCode);
+                    if (category == null) {
+                        respVO.getFailureNames().put(key, "产品分类编码[" + categoryCode + "]不存在");
+                        continue;
+                    }
+                } else {
+                    List<ErpProductCategoryDO> categories = productCategoryService.getProductCategoryListByName(categoryName);
+                    if (CollUtil.isEmpty(categories)) {
+                        respVO.getFailureNames().put(key, "产品分类名称[" + categoryName + "]不存在");
+                        continue;
+                    }
+                    if (categories.size() > 1) {
+                        respVO.getFailureNames().put(key, "产品分类名称[" + categoryName + "]存在多条，请填写产品分类编码");
+                        continue;
+                    }
+                    category = categories.get(0);
+                }
+                String unitName = StrUtil.trimToEmpty(item.getUnitName());
+                if (StrUtil.isBlank(unitName)) {
+                    respVO.getFailureNames().put(key, "产品单位名称不能为空");
+                    continue;
+                }
+                ErpProductUnitDO unit = productUnitService.getProductUnitByName(unitName);
+                if (unit == null) {
+                    respVO.getFailureNames().put(key, "产品单位名称[" + unitName + "]不存在");
+                    continue;
+                }
+                // 3.2 状态为空时默认启用
+                if (item.getStatus() == null) {
+                    item.setStatus(CommonStatusEnum.ENABLE.getStatus());
+                }
+                ProductSaveReqVO saveReqVO = BeanUtils.toBean(item, ProductSaveReqVO.class);
+                saveReqVO.setName(name);
+                saveReqVO.setBarCode(barCode);
+                saveReqVO.setCategoryId(category.getId());
+                saveReqVO.setUnitId(unit.getId());
+                // 3.3 按产品条码判断创建 or 更新
+                ErpProductDO existProduct = productMapper.selectByBarCode(barCode);
+                if (existProduct != null) {
+                    if (!updateSupport) {
+                        respVO.getFailureNames().put(key, "产品条码已存在");
+                        continue;
+                    }
+                    saveReqVO.setId(existProduct.getId());
+                    updateProduct(saveReqVO);
+                    respVO.getUpdateNames().add(name);
+                } else {
+                    createProduct(saveReqVO);
+                    respVO.getCreateNames().add(name);
+                }
+            } catch (ServiceException ex) {
+                respVO.getFailureNames().put(key, ex.getMessage());
+            }
+        }
+        return respVO;
     }
 
 }

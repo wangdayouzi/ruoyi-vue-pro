@@ -48,10 +48,12 @@ public interface MemberUserMapper extends BaseMapperX<MemberUserDO> {
         }
         // 分页查询
         return selectPage(reqVO, new LambdaQueryWrapperX<MemberUserDO>()
+                .eqIfPresent(MemberUserDO::getId, reqVO.getId())
                 .likeIfPresent(MemberUserDO::getMobile, reqVO.getMobile())
                 .likeIfPresent(MemberUserDO::getEmail, reqVO.getEmail())
                 .betweenIfPresent(MemberUserDO::getLoginDate, reqVO.getLoginDate())
                 .likeIfPresent(MemberUserDO::getNickname, reqVO.getNickname())
+                .eqIfPresent(MemberUserDO::getStatus, reqVO.getStatus())
                 .betweenIfPresent(MemberUserDO::getCreateTime, reqVO.getCreateTime())
                 .eqIfPresent(MemberUserDO::getLevelId, reqVO.getLevelId())
                 .eqIfPresent(MemberUserDO::getGroupId, reqVO.getGroupId())
@@ -81,7 +83,7 @@ public interface MemberUserMapper extends BaseMapperX<MemberUserDO> {
     default void updatePointIncr(Long id, Integer incrCount) {
         Assert.isTrue(incrCount > 0);
         LambdaUpdateWrapper<MemberUserDO> lambdaUpdateWrapper = new LambdaUpdateWrapper<MemberUserDO>()
-                .setSql(" point = point + " + incrCount)
+                .setIncrBy(MemberUserDO::getPoint, incrCount)
                 .eq(MemberUserDO::getId, id);
         update(null, lambdaUpdateWrapper);
     }
@@ -96,7 +98,7 @@ public interface MemberUserMapper extends BaseMapperX<MemberUserDO> {
     default int updatePointDecr(Long id, Integer incrCount) {
         Assert.isTrue(incrCount < 0);
         LambdaUpdateWrapper<MemberUserDO> lambdaUpdateWrapper = new LambdaUpdateWrapper<MemberUserDO>()
-                .setSql(" point = point + " + incrCount) // 负数，所以使用 + 号
+                .setIncrBy(MemberUserDO::getPoint, incrCount) // 负数，所以使用 setIncrBy
                 .eq(MemberUserDO::getId, id)
                 .ge(MemberUserDO::getPoint, -(long) incrCount); // 积分足够才扣减，避免并发扣减为负数；使用 long 避免取反溢出
         return update(null, lambdaUpdateWrapper);

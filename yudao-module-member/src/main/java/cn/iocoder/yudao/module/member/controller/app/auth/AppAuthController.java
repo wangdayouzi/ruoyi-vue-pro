@@ -42,6 +42,13 @@ public class AppAuthController {
     @Resource
     private SecurityProperties securityProperties;
 
+    @PostMapping("/register")
+    @Operation(summary = "使用手机验证码注册")
+    @PermitAll
+    public CommonResult<AppAuthLoginRespVO> register(@RequestBody @Valid AppAuthRegisterReqVO reqVO) {
+        return success(authService.register(reqVO));
+    }
+
     @PostMapping("/login")
     @Operation(summary = "使用手机 + 密码登录")
     @PermitAll
@@ -105,7 +112,7 @@ public class AppAuthController {
     @PermitAll
     public CommonResult<String> socialAuthRedirect(@RequestParam("type") Integer type,
                                                    @RequestParam("redirectUri") String redirectUri) {
-        return CommonResult.success(authService.getSocialAuthorizeUrl(type, redirectUri));
+        return success(authService.getSocialAuthorizeUrl(type, redirectUri));
     }
 
     @PostMapping("/social-login")

@@ -3,8 +3,6 @@ package cn.iocoder.yudao.module.member.controller.admin.user.vo;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-import lombok.EqualsAndHashCode;
-import lombok.ToString;
 import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.LocalDateTime;
@@ -14,9 +12,10 @@ import static cn.iocoder.yudao.framework.common.util.date.DateUtils.FORMAT_YEAR_
 
 @Schema(description = "管理后台 - 会员用户分页 Request VO")
 @Data
-@EqualsAndHashCode(callSuper = true)
-@ToString(callSuper = true)
 public class MemberUserPageReqVO extends PageParam {
+
+    @Schema(description = "会员编号", example = "1024")
+    private Long id;
 
     @Schema(description = "手机号", example = "15601691300")
     private String mobile;
@@ -26,6 +25,9 @@ public class MemberUserPageReqVO extends PageParam {
 
     @Schema(description = "用户昵称", example = "李四")
     private String nickname;
+
+    @Schema(description = "状态", example = "0")
+    private Integer status;
 
     @Schema(description = "最后登录时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)

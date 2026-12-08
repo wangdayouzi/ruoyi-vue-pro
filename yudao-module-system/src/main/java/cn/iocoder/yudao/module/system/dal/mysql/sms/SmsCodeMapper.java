@@ -5,6 +5,11 @@ import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsCodeDO;
 import org.apache.ibatis.annotations.Mapper;
 
+/**
+ * 手机验证码 Mapper
+ *
+ * @author 芋道源码
+ */
 @Mapper
 public interface SmsCodeMapper extends BaseMapperX<SmsCodeDO> {
 
@@ -22,6 +27,12 @@ public interface SmsCodeMapper extends BaseMapperX<SmsCodeDO> {
                 .eq(scene != null, SmsCodeDO::getScene, scene)
                 .eq(code != null, SmsCodeDO::getCode, code)
                 .orderByDesc(SmsCodeDO::getId));
+    }
+
+    default int updateByIdAndUsed(Long id, Boolean whereUsed, SmsCodeDO updateObj) {
+        return update(updateObj, new LambdaQueryWrapperX<SmsCodeDO>()
+                .eq(SmsCodeDO::getId, id)
+                .eq(SmsCodeDO::getUsed, whereUsed));
     }
 
 }

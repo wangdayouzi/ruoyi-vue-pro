@@ -5,6 +5,8 @@ import cn.hutool.core.io.IORuntimeException;
 import cn.iocoder.yudao.module.infra.framework.file.core.client.AbstractFileClient;
 import cn.iocoder.yudao.module.infra.framework.file.core.utils.FilePathUtils;
 
+import java.io.File;
+import java.io.InputStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -36,6 +38,15 @@ public class LocalFileClient extends AbstractFileClient<LocalFileClientConfig> {
     }
 
     @Override
+    public String upload(InputStream content, long size, String path, String type) {
+        // 边读边写到目标文件
+        String filePath = getFilePath(path);
+        FileUtil.writeFromStream(content, FileUtil.file(filePath), false);
+        // 拼接返回路径
+        return super.formatFileUrl(config.getDomain(), path);
+    }
+
+    @Override
     public void delete(String path) {
         String filePath = getFilePath(path);
         FileUtil.del(filePath);
@@ -54,6 +65,24 @@ public class LocalFileClient extends AbstractFileClient<LocalFileClientConfig> {
         }
     }
 
+    @Override
+    public InputStream getStream(String path) {
+        File file = new File(getFilePath(path));
+        if (!file.isFile()) {
+            return null;
+        }
+        return FileUtil.getInputStream(file);
+    }
+
+    /**
+     * 获得文件在本地磁盘的绝对路径
+     *
+     * 先校验相对路径的格式，再按存储根目录解析并规范化。
+     * 规范化后仍须位于存储根目录内，防止 ../ 等方式越出目录，否则抛出 FILE_PATH_INVALID。
+     *
+     * @param path 相对存储根目录的文件路径
+     * @return 绝对路径
+     */
     private String getFilePath(String path) {
         FilePathUtils.validatePath(path);
         Path basePath = Paths.get(config.getBasePath()).toAbsolutePath().normalize();

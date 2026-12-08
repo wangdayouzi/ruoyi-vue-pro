@@ -42,6 +42,11 @@ public class SocialClientApiImpl implements SocialClientApi {
     }
 
     @Override
+    public List<Integer> getAvailableSocialTypeList(Integer userType) {
+        return socialClientService.getAvailableSocialTypeList(userType);
+    }
+
+    @Override
     public SocialWxJsapiSignatureRespDTO createWxMpJsapiSignature(Integer userType, String url) {
         WxJsapiSignature signature = socialClientService.createWxMpJsapiSignature(userType, url);
         return BeanUtils.toBean(signature, SocialWxJsapiSignatureRespDTO.class);
@@ -76,7 +81,7 @@ public class SocialClientApiImpl implements SocialClientApi {
         }
         // 1.2 获得需要使用的模版
         TemplateInfo template = findOne(templateList, item ->
-                ObjUtil.equal(item.getTitle(), reqDTO.getTemplateTitle()));
+                ObjUtil.equals(item.getTitle(), reqDTO.getTemplateTitle()));
         if (template == null) {
             log.warn("[sendWxaSubscribeMessage][reqDTO({}) 发送订阅消息失败，原因：没有找到订阅模板]", reqDTO);
             return;

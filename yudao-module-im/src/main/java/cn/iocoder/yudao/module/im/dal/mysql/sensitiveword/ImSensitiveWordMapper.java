@@ -20,16 +20,6 @@ import java.util.List;
 @Mapper
 public interface ImSensitiveWordMapper extends BaseMapperX<ImSensitiveWordDO> {
 
-    default List<ImSensitiveWordDO> selectListByStatus(Integer status) {
-        return selectList(new LambdaQueryWrapperX<ImSensitiveWordDO>()
-                .eq(ImSensitiveWordDO::getStatus, status));
-    }
-
-    default ImSensitiveWordDO selectByWord(String word) {
-        return selectOne(new LambdaQueryWrapperX<ImSensitiveWordDO>()
-                .eq(ImSensitiveWordDO::getWord, word));
-    }
-
     default PageResult<ImSensitiveWordDO> selectPage(ImSensitiveWordPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ImSensitiveWordDO>()
                 .likeIfPresent(ImSensitiveWordDO::getWord, reqVO.getWord())
@@ -38,6 +28,24 @@ public interface ImSensitiveWordMapper extends BaseMapperX<ImSensitiveWordDO> {
                 .orderByDesc(ImSensitiveWordDO::getId));
     }
 
+    default List<ImSensitiveWordDO> selectListByStatus(Integer status) {
+        return selectList(new LambdaQueryWrapperX<ImSensitiveWordDO>()
+                .eq(ImSensitiveWordDO::getStatus, status));
+    }
+
+    default ImSensitiveWordDO selectByWord(String word) {
+        return selectOne(ImSensitiveWordDO::getWord, word);
+    }
+
+    /**
+     * 查询敏感词表最大的 update_time，用来判断词库有没有变化
+     * <p>
+     * 手写 SQL 没有 deleted 条件，已逻辑删除的行也参与取最大值。
+     * tenantId 不出现在 SQL 里，租户条件由租户插件按当前租户上下文追加
+     *
+     * @param tenantId 租户编号；不参与 SQL
+     * @return 最大的 update_time；表里没有数据时返回 null
+     */
     @Select("SELECT MAX(update_time) FROM im_sensitive_word")
     LocalDateTime selectMaxUpdateTime(@Param("tenantId") Long tenantId);
 

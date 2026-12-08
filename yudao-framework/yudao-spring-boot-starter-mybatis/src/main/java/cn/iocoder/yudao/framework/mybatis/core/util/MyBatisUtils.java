@@ -7,12 +7,14 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.SortingField;
 import cn.iocoder.yudao.framework.mybatis.core.enums.DbTypeEnum;
+import cn.iocoder.yudao.framework.mybatis.core.query.MPJLambdaWrapperX;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.OrderItem;
 import com.baomidou.mybatisplus.core.toolkit.StringPool;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.InnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -119,6 +121,11 @@ public class MyBatisUtils {
 
     }
 
+    public static <T, S> void addOrder(MPJLambdaWrapperX<T> wrapper, SFunction<S, ?> column,
+                                       SortingField sortingField) {
+        wrapper.orderBy(true, isAscOrder(sortingField.getOrder()), column);
+    }
+
     public static boolean isAscOrder(String order) {
         return SortingField.ORDER_ASC.equals(order);
     }
@@ -127,6 +134,12 @@ public class MyBatisUtils {
         return isAscOrder(order) ? "ASC" : "DESC";
     }
 
+    /**
+     * 将排序字段转换为下划线列名，并校验只包含安全字符，避免拼接到 ORDER BY 时产生 SQL 注入
+     *
+     * @param field 排序字段
+     * @return 列名；转换结果为空或不安全时返回 null
+     */
     private static String buildSafeOrderColumn(String field) {
         String columnName = StrUtil.toUnderlineCase(field);
         if (StrUtil.isEmpty(columnName) || !SAFE_COLUMN_NAME_PATTERN.matcher(columnName).matches()) {

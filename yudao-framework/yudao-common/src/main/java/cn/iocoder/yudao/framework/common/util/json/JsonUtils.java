@@ -37,6 +37,11 @@ public class JsonUtils {
     @Getter
     private static ObjectMapper objectMapper = buildObjectMapper();
 
+    /**
+     * 构建默认的 ObjectMapper：LocalDateTime 按时间戳读写，忽略空 Bean 和未知属性，序列化时不输出 null 字段
+     *
+     * 启用 Jackson 自动配置时，会通过 {@link #init(ObjectMapper)} 替换为 Spring 容器中的 ObjectMapper
+     */
     private static ObjectMapper buildObjectMapper() {
         SimpleModule simpleModule = new JavaTimeModule()
                 // 解决 LocalDateTime 的序列化
@@ -254,6 +259,23 @@ public class JsonUtils {
         } catch (IOException e) {
             log.error("json parse err,json:{}", text, e);
             throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * 解析 JSON 字符串成 JsonNode，空字符串或解析失败返回 null
+     *
+     * @param text JSON 字符串
+     * @return JsonNode 对象
+     */
+    public static JsonNode parseTreeQuietly(String text) {
+        if (StrUtil.isEmpty(text)) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(text);
+        } catch (JacksonException e) {
+            return null;
         }
     }
 
