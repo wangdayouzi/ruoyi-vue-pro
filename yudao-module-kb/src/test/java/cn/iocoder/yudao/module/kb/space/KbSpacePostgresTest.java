@@ -837,6 +837,27 @@ class KbSpacePostgresTest {
     }
 
     @Test
+    void searchesOnlyPublishedDocumentsWithinSelectedFolderSubtree() {
+        Principal owner = identity.resolve(10);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10)));
+        long parent = folder(owner, space, null, "项目");
+        long nested = folder(owner, space, parent, "历史");
+        long sibling = folder(owner, space, null, "其它项目");
+        long matchingId = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, nested,
+                "检索范围测试", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "正文", null, true)));
+        tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, sibling,
+                "检索范围测试", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "正文", null, true)));
+        var scoped = new KbSearchService.Query(space, "检索范围测试", null, null, null, null,
+                1, 1, null, null, null, null, null, parent);
+        var result = search.search(owner, scoped);
+        assertEquals(1L, result.getTotal().longValue());
+        assertEquals(List.of(matchingId), result.getList().stream().map(KbSearchService.Result::id).toList());
+        assertEquals(2L, search.search(owner,
+                new KbSearchService.Query(space, "检索范围测试", null, null, null, null, 1, 1))
+                .getTotal().longValue());
+    }
+
+    @Test
     void publishesRequiredAttributesReviewsAndSearchesOnlyAuthorizedContent() {
         Principal owner = identity.resolve(10);
         Principal reader = identity.resolve(20);
@@ -1005,8 +1026,11 @@ class KbSpacePostgresTest {
         var response = preview.configuration(reader, id, 2);
         var config = (java.util.Map<?, ?>) response.get("config");
         var file = (java.util.Map<?, ?>) config.get("document");
-        String ticket = ((String) file.get("url")).split("ticket=", 2)[1];
-        assertEquals(staged.id(), preview.resolve(ticket).id());
+        String url = (String) file.get("url");
+        String ticket = url.split("ticket=", 2)[1];
+        String authorization = officeSourceAuthorization(url);
+        assertEquals(404, assertThrows(ServiceException.class, () -> preview.resolve(ticket, null)).getCode());
+        assertEquals(staged.id(), preview.resolve(ticket, authorization).id());
         var shared = tx.execute(status -> shares.create(owner, id,
                 new KbShareService.Create(KbShareService.Scope.PUBLIC, Instant.now().plusSeconds(600),
                         "访问码123", List.of())));
@@ -1015,13 +1039,19 @@ class KbSpacePostgresTest {
         var sharedResponse = preview.shareConfiguration(readAccess.shareId(), readAccess.version(), null, readAccess.attachment());
         var sharedConfig = (java.util.Map<?, ?>) sharedResponse.get("config");
         var sharedFile = (java.util.Map<?, ?>) sharedConfig.get("document");
-        var sharedTicket = preview.shareTicket(((String) sharedFile.get("url")).split("ticket=", 2)[1]);
+        String sharedUrl = (String) sharedFile.get("url");
+        var sharedTicket = preview.shareTicket(sharedUrl.split("ticket=", 2)[1], officeSourceAuthorization(sharedUrl));
         assertEquals(staged.id(), shares.fromTicket(sharedTicket.resource(), sharedTicket.version(), null).id());
         tx.executeWithoutResult(status -> shares.revoke(owner, id, shared.id()));
         assertThrows(ServiceException.class, () -> shares.fromTicket(sharedTicket.resource(), sharedTicket.version(), null));
         tx.executeWithoutResult(status -> service.replaceGrants(owner, space,
                 new KbSpaceService.UpdateGrants(1, List.of(allActions(10)))));
-        assertEquals(404, assertThrows(ServiceException.class, () -> preview.resolve(ticket)).getCode());
+        assertEquals(404, assertThrows(ServiceException.class, () -> preview.resolve(ticket, authorization)).getCode());
+    }
+
+    private static String officeSourceAuthorization(String url) {
+        return "Bearer " + cn.hutool.jwt.JWTUtil.createToken(java.util.Map.of("payload", java.util.Map.of("url", url)),
+                "synthetic-test-signing-key".getBytes(StandardCharsets.UTF_8));
     }
 
     @Test

@@ -69,12 +69,20 @@ public class KbSearchService {
                         @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
                         java.time.OffsetDateTime updatedFrom,
                         @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
-                        java.time.OffsetDateTime updatedTo, @Size(max = 9000) String attributeFilters) {
+                        java.time.OffsetDateTime updatedTo, @Size(max = 9000) String attributeFilters,
+                        @Positive Long folderId) {
         public Query(Long spaceId, String keyword, String label, String attributeCode, String attributeValue,
                      String reviewStatus, int pageNo, int pageSize) {
             this(spaceId, keyword, label, attributeCode, attributeValue, reviewStatus, pageNo, pageSize,
-                    null, null, null, null, null);
+                    null, null, null, null, null, null);
         }
+        public Query(Long spaceId, String keyword, String label, String attributeCode, String attributeValue,
+                     String reviewStatus, int pageNo, int pageSize, String documentCode, Long creatorUserId,
+                     java.time.OffsetDateTime updatedFrom, java.time.OffsetDateTime updatedTo, String attributeFilters) {
+            this(spaceId, keyword, label, attributeCode, attributeValue, reviewStatus, pageNo, pageSize,
+                    documentCode, creatorUserId, updatedFrom, updatedTo, attributeFilters, null);
+        }
+
     }
 
     public record Result(long id, long spaceId, String title, String number, String summary,
@@ -95,6 +103,7 @@ public class KbSearchService {
 
     public PageResult<Result> search(Principal actor, Query query) {
         Map<Long, List<Long>> visibleIds = readableNodes(actor, query.spaceId());
+        if (query.folderId() != null && query.spaceId() == null) return new PageResult<>(List.of(), 0L);
         if (visibleIds.isEmpty()) return new PageResult<>(List.of(), 0L);
         String visible = JsonUtils.toJsonString(visibleIds);
         Set<Long> visibleSpaces = visibleIds.keySet();
@@ -187,6 +196,23 @@ public class KbSearchService {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("spaces", spaces);
         params.put("visible", visible);
+        if (query.folderId() != null) {
+            where += """
+                     AND n.id IN (
+                         WITH RECURSIVE subtree(id) AS (
+                             SELECT id FROM kb_node
+                             WHERE id=:folderId AND space_id=:folderSpace AND node_type='FOLDER'
+                               AND recycled_at IS NULL AND NOT draft
+                             UNION
+                             SELECT child.id FROM kb_node child JOIN subtree parent ON child.parent_id=parent.id
+                             WHERE child.space_id=:folderSpace AND child.recycled_at IS NULL AND NOT child.draft
+                         )
+                         SELECT id FROM subtree
+                     )
+                     """;
+            params.put("folderId", query.folderId());
+            params.put("folderSpace", query.spaceId());
+        }
         if (query.documentCode() != null && !query.documentCode().isBlank()) {
             where += " AND strpos(lower(COALESCE(d.number,'')),lower(:code))>0";
             params.put("code", query.documentCode().strip());

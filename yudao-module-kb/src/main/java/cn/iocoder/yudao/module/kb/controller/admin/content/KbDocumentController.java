@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -147,8 +148,9 @@ public class KbDocumentController {
     @PermitAll
     @TenantIgnore
     @ApiAccessLog(requestEnable = false)
-    public ResponseEntity<Resource> officeSource(@RequestParam String ticket) {
-        return fileResponse(office.resolve(ticket), false);
+    public ResponseEntity<Resource> officeSource(@RequestParam String ticket,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        return fileResponse(office.resolve(ticket, authorization), false);
     }
 
     @GetMapping("/recycle-preview")
@@ -187,8 +189,9 @@ public class KbDocumentController {
     @PermitAll
     @TenantIgnore
     @ApiAccessLog(requestEnable = false)
-    public ResponseEntity<Resource> recycleOfficeSource(@RequestParam String ticket) {
-        var payload = office.recycleTicket(ticket);
+    public ResponseEntity<Resource> recycleOfficeSource(@RequestParam String ticket,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        var payload = office.recycleTicket(ticket, authorization);
         return fileResponse(recycle.resolveOfficePreview(identity.resolve(payload.actor()), payload.resource(),
                 payload.version()), false);
     }

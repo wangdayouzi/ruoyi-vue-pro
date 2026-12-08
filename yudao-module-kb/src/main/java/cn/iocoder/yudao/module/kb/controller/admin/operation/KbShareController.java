@@ -112,10 +112,11 @@ public class KbShareController {
     @TenantIgnore
     @PermitAll
     @ApiAccessLog(requestEnable = false)
-    public ResponseEntity<Resource> officeSource(@RequestParam String ticket) {
-        var payload = office.shareTicket(ticket);
-        return fileResponse(shares.fromTicket(payload.resource(), payload.version(),
-                payload.actor() == 0 ? null : payload.actor()), false);
+    public ResponseEntity<Resource> officeSource(@RequestParam String ticket,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        var payload = office.shareTicket(ticket, authorization);
+        var file = shares.fromTicket(payload.resource(), payload.version(), payload.actor() == 0 ? null : payload.actor());
+        return fileResponse(file, false);
     }
 
     private ResponseEntity<Resource> fileResponse(Attachment file, boolean inline) {

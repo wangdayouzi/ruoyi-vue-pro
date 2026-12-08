@@ -87,7 +87,7 @@ public class KbPrivateFiles {
     }
 
     public static boolean canPreviewInline(String mime) {
-        return "application/pdf".equals(mime) || mime.startsWith("image/") || mime.startsWith("text/");
+        return mime.startsWith("image/") || mime.startsWith("text/");
     }
 
     private boolean validContent(Path path, String extension, String mime) throws IOException {
