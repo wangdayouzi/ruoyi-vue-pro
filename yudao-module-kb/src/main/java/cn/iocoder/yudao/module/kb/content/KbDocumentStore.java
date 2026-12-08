@@ -33,6 +33,9 @@ public class KbDocumentStore {
     public record NumberRule(long id, Long folderId, String prefix, long nextNumber, int width) {
     }
 
+    public record SharedNumberRule(Long folderId, long ruleId, long ruleTenantId) {
+    }
+
     private static final RowMapper<Document> DOCUMENT = (row, index) ->
             new Document(row.getLong("node_id"), row.getLong("space_id"),
                     DocumentType.valueOf(row.getString("document_type")), row.getLong("version_no"),
@@ -48,6 +51,11 @@ public class KbDocumentStore {
 
     public Document document(long id) {
         return jdbc.query("SELECT * FROM kb_document WHERE node_id=?", DOCUMENT, id).stream().findFirst().orElse(null);
+    }
+
+    public List<Long> fileDocumentIds(long spaceId) {
+        return jdbc.queryForList("SELECT node_id FROM kb_document WHERE space_id=? AND document_type='FILE'",
+                Long.class, spaceId);
     }
 
     public Version version(long id, long versionNo) {
@@ -141,6 +149,28 @@ public class KbDocumentStore {
         return jdbc.query("SELECT * FROM kb_number_rule WHERE space_id=? ORDER BY folder_id NULLS FIRST", NUMBER, space);
     }
 
+    public List<SharedNumberRule> sharedNumberRules(long spaceId) {
+        return jdbc.query("""
+                SELECT r.folder_id,r.rule_id,r.rule_tenant_id FROM kb_shared_number_rule r
+                LEFT JOIN kb_node n ON n.id=r.folder_id AND n.space_id=r.space_id
+                WHERE r.space_id=? AND (r.folder_id IS NULL OR (n.id IS NOT NULL AND n.recycled_at IS NULL))
+                """, (row, index) -> new SharedNumberRule(row.getObject("folder_id", Long.class),
+                row.getLong("rule_id"), row.getLong("rule_tenant_id")), spaceId);
+    }
+
+    public void bindSharedNumberRule(long spaceId, Long folderId, Long ruleId, Long ruleTenantId) {
+        if (ruleId == null) {
+            jdbc.update("DELETE FROM kb_shared_number_rule WHERE space_id=? AND COALESCE(folder_id,0)=COALESCE(?,0)",
+                    spaceId, folderId);
+            return;
+        }
+        jdbc.update("""
+                INSERT INTO kb_shared_number_rule (space_id,folder_id,rule_id,rule_tenant_id) VALUES (?,?,?,?)
+                ON CONFLICT (space_id,(COALESCE(folder_id,0))) DO UPDATE
+                SET rule_id=EXCLUDED.rule_id,rule_tenant_id=EXCLUDED.rule_tenant_id
+                """, spaceId, folderId, ruleId, ruleTenantId);
+    }
+
     public void putNumberRule(long space, Long folder, String prefix, int width, long nextNumber) {
         jdbc.update("""
                 INSERT INTO kb_number_rule(space_id,folder_id,prefix,width,next_number) VALUES (?,?,?,?,?)
@@ -151,15 +181,12 @@ public class KbDocumentStore {
     }
 
     public NumberRule issue(long space, Long rootFolder) {
-        if (numberRules(space).stream().noneMatch(rule -> rule.folderId() == null)) {
-            putNumberRule(space, null, "KB-" + space + "-", 4, 1);
-        }
-        return jdbc.queryForObject("""
+        return org.springframework.dao.support.DataAccessUtils.singleResult(jdbc.query("""
                 UPDATE kb_number_rule SET next_number=next_number+1
                 WHERE id=(SELECT id FROM kb_number_rule WHERE space_id=?
                           AND (folder_id IS NULL OR folder_id=?) ORDER BY folder_id NULLS LAST LIMIT 1)
                 RETURNING id,folder_id,prefix,next_number-1 AS next_number,width
-                """, NUMBER, space, rootFolder);
+                """, NUMBER, space, rootFolder));
     }
 
     public List<Long> draftCollaborators(long id) {

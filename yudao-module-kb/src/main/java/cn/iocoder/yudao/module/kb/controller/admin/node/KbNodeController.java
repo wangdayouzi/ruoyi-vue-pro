@@ -1,5 +1,8 @@
 package cn.iocoder.yudao.module.kb.controller.admin.node;
 
+import cn.iocoder.yudao.module.kb.node.KbNodeStore;
+import cn.iocoder.yudao.module.kb.org.KbSubjectService;
+
 import cn.iocoder.yudao.module.kb.node.*;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
@@ -33,6 +36,10 @@ public class KbNodeController {
 
     private final KbNodeService nodes;
     private final KbIdentityService identity;
+    private final KbSubjectService subjects;
+
+    public record AclView(KbNodeStore.AclMode mode, Long inheritsFrom, List<KbSubjectService.GrantView> grants) {
+    }
 
     public record DefaultAclInput(@Positive long revision, boolean revokePublicLinks,
                                   @Size(max = 500) List<@NotNull @Valid GrantInput> grants) {
@@ -92,8 +99,9 @@ public class KbNodeController {
 
     @GetMapping("/acl")
     @PreAuthorize("@ss.hasPermission('kb:node:grant')")
-    public CommonResult<KbNodeService.AclView> acl(@RequestParam long id) {
-        return success(nodes.acl(actor(), id));
+    public CommonResult<AclView> acl(@RequestParam long id) {
+        var acl = nodes.acl(actor(), id);
+        return success(new AclView(acl.mode(), acl.inheritsFrom(), subjects.describeGrants(acl.grants())));
     }
 
     @PutMapping("/acl")
@@ -105,8 +113,8 @@ public class KbNodeController {
 
     @GetMapping("/default-acl")
     @PreAuthorize("@ss.hasPermission('kb:space:grant')")
-    public CommonResult<List<GrantInput>> defaultAcl(@RequestParam long spaceId) {
-        return success(nodes.defaultAcl(actor(), spaceId));
+    public CommonResult<List<KbSubjectService.GrantView>> defaultAcl(@RequestParam long spaceId) {
+        return success(subjects.describeGrants(nodes.defaultAcl(actor(), spaceId)));
     }
 
     @PutMapping("/default-acl")

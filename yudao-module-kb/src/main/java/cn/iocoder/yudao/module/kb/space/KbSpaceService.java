@@ -45,7 +45,7 @@ public class KbSpaceService {
     private final KbIdentityService identity;
 
     public record SpaceView(long id, long orgId, String name, String description, Visibility visibility,
-                            long revision, Set<Action> actions, boolean canManage, Cover cover) {
+                            long revision, Set<Action> actions, boolean canManage, Cover cover, Instant createdAt) {
     }
 
     public record GrantInput(@NotNull SubjectType subjectType, @Positive long subjectId,
@@ -85,6 +85,7 @@ public class KbSpaceService {
     }
 
     public List<KbStore.DeletedSpace> deletedSpaces(Principal actor) {
+        if (actor.platformAdmin()) return store.deletedSpaces();
         return store.deletedSpaces(actor.userId()).stream()
                 .filter(space -> canAdministerOrganization(actor, space.orgId())).toList();
     }
@@ -100,8 +101,9 @@ public class KbSpaceService {
     @Transactional(rollbackFor = Exception.class)
     public void restoreSpace(Principal actor, long id, long revision) {
         var space = store.lockDeletedSpace(id);
-        if (space == null || !store.admins(id).contains(actor.userId())
-                || !canAdministerOrganization(actor, space.orgId())) throw exception(NOT_FOUND);
+        if (space == null || !canManageSpace(actor, space.orgId(), store.admins(id).contains(actor.userId()))) {
+            throw exception(NOT_FOUND);
+        }
         if (space.revision() != revision) throw exception(CONFLICT);
         store.markSpaceDeleted(id, null);
         audit(actor, id, "SPACE_RESTORED");
@@ -133,13 +135,13 @@ public class KbSpaceService {
 
     private SpaceView view(Principal actor, Space space, boolean admin, List<Grant> grants, Instant now) {
         long actions = KbAuthorization.spaceActions(actor, space.orgId(), space.visibility(), grants, now);
-        boolean manager = admin && canAdministerOrganization(actor, space.orgId());
+        boolean manager = canManageSpace(actor, space.orgId(), admin);
         if (actions == 0 && !manager) {
             return null;
         }
         return new SpaceView(space.id(), space.orgId(), space.name(), space.description(),
                 space.visibility(), space.revision(), manager ? java.util.EnumSet.allOf(Action.class) : Action.fromMask(actions),
-                manager, space.cover());
+                manager, space.cover(), space.createdAt());
     }
 
     /** Only enabled organizations can receive new spaces. */
@@ -191,6 +193,7 @@ public class KbSpaceService {
         if (input.revokePublicLinks()) revokePublicLinks(actor, id);
         audit(actor, id, "SPACE_UPDATED");
     }
+
 
     public List<GrantInput> grants(Principal actor, long id) {
         requireAdministrator(actor, id, null);
@@ -259,7 +262,7 @@ public class KbSpaceService {
         if (space == null) {
             throw exception(NOT_FOUND);
         }
-        if (!store.admins(id).contains(actor.userId()) || !canAdministerOrganization(actor, space.orgId())) {
+        if (!canManageSpace(actor, space.orgId(), store.admins(id).contains(actor.userId()))) {
             get(actor, id);
             throw exception(FORBIDDEN);
         }
@@ -283,6 +286,10 @@ public class KbSpaceService {
     private boolean activeAdministrator(KbStore.Organization org, long userId) {
         return identity.enabledAccount(userId)
                 && (org.virtualOrg() || identity.resolve(userId).organizations().contains(org.id()));
+    }
+
+    private boolean canManageSpace(Principal actor, long orgId, boolean libraryAdmin) {
+        return actor.platformAdmin() || (libraryAdmin && canAdministerOrganization(actor, orgId));
     }
 
     private boolean canAdministerOrganization(Principal actor, long orgId) {

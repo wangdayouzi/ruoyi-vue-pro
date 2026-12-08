@@ -15,6 +15,7 @@ import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.enums.common.SexEnum;
 import cn.iocoder.yudao.module.system.service.dept.DeptService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
+import cn.iocoder.yudao.module.system.service.user.UserTenantTransferService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
@@ -22,7 +23,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import java.util.Collections;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -49,6 +49,8 @@ public class UserController {
     private AdminUserService userService;
     @Resource
     private DeptService deptService;
+    @Resource
+    private UserTenantTransferService userTenantTransferService;
 
     @PostMapping("/create")
     @Operation(summary = "新增用户")
@@ -63,6 +65,19 @@ public class UserController {
     @PreAuthorize("@ss.hasPermission('system:user:update')")
     public CommonResult<Boolean> updateUser(@Valid @RequestBody UserSaveReqVO reqVO) {
         userService.updateUser(reqVO);
+        return success(true);
+    }
+
+    @GetMapping("/tenant-transfer-options")
+    @Operation(summary = "获取用户迁移的目标部门、角色和岗位")
+    public CommonResult<UserTenantTransferOptionsVO> getTenantTransferOptions(@RequestParam Long sourceTenantId) {
+        return success(userTenantTransferService.getTenantTransferOptions(sourceTenantId));
+    }
+
+    @PutMapping("/tenant-transfer")
+    @Operation(summary = "迁移用户租户")
+    public CommonResult<Boolean> transferTenant(@Valid @RequestBody UserTenantTransferReqVO reqVO) {
+        userTenantTransferService.transferTenant(reqVO);
         return success(true);
     }
 

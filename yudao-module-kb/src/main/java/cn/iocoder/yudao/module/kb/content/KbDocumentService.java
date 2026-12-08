@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.kb.content;
 
 import cn.iocoder.yudao.module.kb.attribute.KbAttributeService;
 import cn.iocoder.yudao.framework.common.exception.ErrorCode;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.module.infra.api.number.NumberRuleApi;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
@@ -54,6 +56,7 @@ public class KbDocumentService {
     private final KbPrivateFiles files;
     private final TransactionTemplate transactions;
     private final KbAttributeService attributes;
+    private final NumberRuleApi sharedNumberRules;
 
     public record Create(@Positive long spaceId, @Positive Long parentId, @NotBlank @Size(max = 255) String title,
                          @NotNull UUID requestId, @NotNull DocumentType type,
@@ -66,6 +69,9 @@ public class KbDocumentService {
 
     public record NumberRuleInput(@Positive Long folderId, @NotBlank @Size(max = 40) String prefix,
                                   @Min(1) @Max(12) int width, @Positive long nextNumber) {
+    }
+
+    public record SharedNumberRuleInput(@Positive Long folderId, @Positive Long ruleId) {
     }
 
     public record AttachmentView(UUID id, String filename, String contentType, long sizeBytes) {
@@ -163,8 +169,31 @@ public class KbDocumentService {
     }
 
     private String issueNumber(KbNodeStore.Node node) {
+        var bindings = documents.sharedNumberRules(node.spaceId());
+        if (!bindings.isEmpty()) {
+            for (var folder = node.parentId(); folder != null; ) {
+                Long folderId = folder;
+                var binding = bindings.stream().filter(rule -> folderId.equals(rule.folderId())).findFirst();
+                if (binding.isPresent()) {
+                    return issueSharedNumber(binding.get(), node.id());
+                }
+                var parent = nodeStore.find(folderId);
+                if (parent == null || parent.spaceId() != node.spaceId()) throw exception(NOT_FOUND);
+                folder = parent.parentId();
+            }
+            var defaultBinding = bindings.stream().filter(rule -> rule.folderId() == null).findFirst();
+            if (defaultBinding.isPresent()) {
+                return issueSharedNumber(defaultBinding.get(), node.id());
+            }
+        }
         var rule = documents.issue(node.spaceId(), topFolder(node));
+        if (rule == null) return null;
         return rule.prefix() + String.format(java.util.Locale.ROOT, "%0" + rule.width() + "d", rule.nextNumber());
+    }
+
+    private String issueSharedNumber(KbDocumentStore.SharedNumberRule binding, long nodeId) {
+        return TenantUtils.execute(binding.ruleTenantId(),
+                () -> sharedNumberRules.issue(binding.ruleId(), "KB_DOCUMENT", nodeId));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -191,7 +220,7 @@ public class KbDocumentService {
                         UUID attachment, boolean publish, String action) {
         String number = null;
         if (publish) attributes.assertPublishable(node.id(), node.spaceId());
-        if (publish && document.number() == null) {
+        if (publish && document.publishedAt() == null && document.number() == null) {
             number = issueNumber(node);
         }
         try {
@@ -263,6 +292,33 @@ public class KbDocumentService {
     public List<KbDocumentStore.NumberRule> numberRules(Principal actor, long spaceId) {
         requireSpaceAdmin(actor, spaceId);
         return documents.numberRules(spaceId);
+    }
+
+    public List<KbDocumentStore.SharedNumberRule> sharedNumberRules(Principal actor, long spaceId) {
+        requireSpaceAdmin(actor, spaceId);
+        return documents.sharedNumberRules(spaceId);
+    }
+
+    public List<NumberRuleApi.SharedRule> sharedNumberRuleOptions(Principal actor, long spaceId) {
+        requireSpaceAdmin(actor, spaceId);
+        return sharedNumberRules.listSharedRules();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void bindSharedNumberRule(Principal actor, long spaceId, SharedNumberRuleInput input) {
+        requireSpaceAdmin(actor, spaceId);
+        if (input.folderId() != null) {
+            var folder = nodes.requireLocked(actor, input.folderId(), Action.VIEW);
+            if (folder.spaceId() != spaceId || folder.type() != NodeType.FOLDER) {
+                throw invalidParamException("编号规则只能绑定到本库目录");
+            }
+        }
+        var rule = input.ruleId() == null ? null : sharedNumberRules.findSharedRule(input.ruleId());
+        if (input.ruleId() != null && rule == null) {
+            throw invalidParamException("编号规则不存在或已停用");
+        }
+        documents.bindSharedNumberRule(spaceId, input.folderId(), input.ruleId(), rule == null ? null : rule.tenantId());
+        store.audit(actor.userId(), auditOrg(actor), spaceId, "DOCUMENT_NUMBER_RULE_UPDATED");
     }
 
     @Transactional(rollbackFor = Exception.class)

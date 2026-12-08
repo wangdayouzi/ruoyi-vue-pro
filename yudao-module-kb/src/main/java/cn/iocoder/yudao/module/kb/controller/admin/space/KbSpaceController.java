@@ -1,10 +1,13 @@
 package cn.iocoder.yudao.module.kb.controller.admin.space;
 
+import cn.iocoder.yudao.module.kb.org.KbSubjectService;
+
 import cn.iocoder.yudao.module.kb.space.*;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
+import cn.iocoder.yudao.module.kb.content.KbDocumentStore;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.node.KbNodeService;
 import cn.iocoder.yudao.module.kb.node.KbNodeStore.NodeType;
@@ -19,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -34,8 +38,11 @@ public class KbSpaceController {
     private final KbSpaceService spaces;
     private final KbIdentityService identity;
     private final KbNodeService nodes;
+    private final KbSubjectService subjects;
+    private final KbDocumentStore documents;
+    private final KbStore store;
 
-    public record Statistics(long id, long documents, long folders) {
+    public record Statistics(long id, long documents, long folders, long files, int administrators) {
     }
 
     @GetMapping("/list")
@@ -54,8 +61,11 @@ public class KbSpaceController {
         Set<Long> readable = spaces.readableSpaceIds(actor);
         return success(ids.stream().distinct().filter(readable::contains).map(id -> {
             var tree = nodes.tree(actor, id).nodes();
-            long documents = tree.stream().filter(node -> node.type() == NodeType.DOCUMENT).count();
-            return new Statistics(id, documents, tree.size() - documents);
+            Set<Long> fileIds = new HashSet<>(documents.fileDocumentIds(id));
+            var visibleDocuments = tree.stream().filter(node -> node.type() == NodeType.DOCUMENT).toList();
+            long files = visibleDocuments.stream().filter(node -> fileIds.contains(node.id())).count();
+            return new Statistics(id, visibleDocuments.size(), tree.size() - visibleDocuments.size(),
+                    files, store.admins(id).size());
         }).toList());
     }
 
@@ -106,8 +116,8 @@ public class KbSpaceController {
 
     @GetMapping("/grants")
     @PreAuthorize("@ss.hasPermission('kb:space:grant')")
-    public CommonResult<List<KbSpaceService.GrantInput>> grants(@RequestParam long id) {
-        return success(spaces.grants(actor(), id));
+    public CommonResult<List<KbSubjectService.GrantView>> grants(@RequestParam long id) {
+        return success(subjects.describeGrants(spaces.grants(actor(), id)));
     }
 
     @GetMapping("/public-share-count")

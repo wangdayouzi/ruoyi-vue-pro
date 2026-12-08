@@ -23,7 +23,8 @@ public class KbStore {
 
     private static final RowMapper<Space> SPACE = (row, index) -> new Space(
             row.getLong("id"), row.getLong("org_id"), row.getString("name"), row.getString("description"),
-            Visibility.valueOf(row.getString("visibility")), row.getLong("revision"), Cover.valueOf(row.getString("cover")));
+            Visibility.valueOf(row.getString("visibility")), row.getLong("revision"), Cover.valueOf(row.getString("cover")),
+            row.getTimestamp("created_at").toInstant());
     private static final RowMapper<Grant> GRANT = (row, index) -> {
         Timestamp expiry = row.getTimestamp("expires_at");
         return new Grant(SubjectType.valueOf(row.getString("subject_type")), row.getLong("subject_id"),
@@ -50,7 +51,8 @@ public class KbStore {
 
     public enum Cover { BLUE, GREEN, AMBER, SLATE }
 
-    public record Space(long id, long orgId, String name, String description, Visibility visibility, long revision, Cover cover) {
+    public record Space(long id, long orgId, String name, String description, Visibility visibility, long revision,
+                        Cover cover, Instant createdAt) {
     }
 
     public record SpaceGrant(long spaceId, Grant grant) {
@@ -136,6 +138,13 @@ public class KbStore {
     }
 
     public record DeletedSpace(long id, long orgId, String name, long revision, Instant deletedAt) {
+    }
+
+    public List<DeletedSpace> deletedSpaces() {
+        return jdbc.query("""
+                SELECT id,org_id,name,revision,deleted_at FROM kb_space
+                WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC,id DESC
+                """, this::mapDeletedSpace);
     }
 
     public List<DeletedSpace> deletedSpaces(long administrator) {

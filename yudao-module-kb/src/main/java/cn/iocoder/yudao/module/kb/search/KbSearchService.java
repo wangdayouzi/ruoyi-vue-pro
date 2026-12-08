@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.kb.attribute.KbAttributeService;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
+import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.content.KbDocumentStore;
 import cn.iocoder.yudao.module.kb.content.KbDocumentStore.DocumentType;
 import cn.iocoder.yudao.module.kb.content.KbPrivateFiles;
@@ -57,13 +58,14 @@ public class KbSearchService {
     private final KbAttributeService attributes;
     private final KbStore store;
     private final KbSearchIndex searchIndex;
+    private final KbIdentityService identity;
     private final Tika tika = new Tika();
 
     public record Query(@Positive Long spaceId, @Size(max = 160) String keyword,
                         @Size(max = 64) String label, @Size(max = 64) String attributeCode,
                         @Size(max = 500) String attributeValue, @Size(max = 128) String reviewStatus,
                         @Min(1) @Max(100000) int pageNo, @Min(1) @Max(100) int pageSize,
-                        @Size(max = 80) String documentCode, @Positive Long creatorUserId,
+                        @Size(max = 84) String documentCode, @Positive Long creatorUserId,
                         @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
                         java.time.OffsetDateTime updatedFrom,
                         @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
@@ -77,14 +79,15 @@ public class KbSearchService {
 
     public record Result(long id, long spaceId, String title, String number, String summary,
                          List<String> labels, String reviewStatus, String type, long creatorUserId,
-                         java.time.OffsetDateTime updatedAt, Map<String, String> attributes) {
+                         java.time.OffsetDateTime updatedAt, Map<String, String> attributes, String creatorName,
+                         List<String> highlightWords) {
     }
 
     private record Event(long id, long nodeId) {
     }
 
     private record Candidate(long id, long spaceId, String title, String number, long versionNo, String reviewStatus,
-                             String type, long creatorUserId, java.time.OffsetDateTime updatedAt) {
+                             String type, long creatorUserId, java.time.OffsetDateTime updatedAt, String indexedText) {
     }
 
     private record CandidatePage(List<Candidate> rows, long total) {
@@ -102,14 +105,30 @@ public class KbSearchService {
         } catch (org.springframework.dao.DataAccessException unavailable) {
             log.warn("知识库搜索投影不可用，使用标题、编号和文件名查询");
             candidates = candidates(visibleSpaces, visible, query, false, List.of());
+            indexMatches = List.of();
         }
+        Map<Long, Long> wordMatchVersions = new LinkedHashMap<>();
+        indexMatches.stream().filter(KbSearchIndex.Match::wordMatch)
+                .forEach(match -> wordMatchVersions.put(match.id(), match.version()));
+        List<String> words = candidates.rows().stream().anyMatch(candidate -> isWordMatch(candidate, wordMatchVersions))
+                ? searchIndex.analyzeWords(query.keyword()) : List.of();
         List<Result> page = new ArrayList<>();
+        var creatorNames = identity.displayNames(candidates.rows().stream().map(Candidate::creatorUserId).distinct().toList());
         for (Candidate candidate : candidates.rows()) {
-            var version = documents.version(candidate.id(), candidate.versionNo());
-            String body = version == null ? "" : KbMarkdown.text(version.body());
+            List<String> highlightWords = isWordMatch(candidate, wordMatchVersions) ? words : List.of();
+            var labels = attributes.labels(candidate.id());
+            var values = attributes.values(candidate.id());
+            String body;
+            if (DocumentType.FILE.name().equals(candidate.type())) {
+                body = indexedAttachmentBody(candidate, labels, values);
+            } else {
+                var version = documents.version(candidate.id(), candidate.versionNo());
+                body = version == null ? "" : KbMarkdown.text(version.body());
+            }
             page.add(new Result(candidate.id(), candidate.spaceId(), candidate.title(), candidate.number(),
-                    excerpt(body, query.keyword()), attributes.labels(candidate.id()), candidate.reviewStatus(),
-                    candidate.type(), candidate.creatorUserId(), candidate.updatedAt(), attributes.values(candidate.id())));
+                    excerpt(body, query.keyword(), highlightWords), labels, candidate.reviewStatus(), candidate.type(),
+                    candidate.creatorUserId(), candidate.updatedAt(), values, creatorNames.get(candidate.creatorUserId()),
+                    highlightWords));
         }
         return new PageResult<>(page, candidates.total());
     }
@@ -253,8 +272,13 @@ public class KbSearchService {
         }
         params.put("limit", query.pageSize());
         params.put("offset", (query.pageNo() - 1L) * query.pageSize());
+        String indexedText = indexed ? """
+                CASE WHEN d.document_type='FILE' THEN (SELECT e.searchable_text FROM kb_search_entry e
+                    JOIN kb_search_alias a ON a.generation_id=e.generation_id AND a.name='active'
+                    WHERE e.node_id=n.id AND e.space_id=n.space_id AND e.version_no=d.version_no) END
+                """ : "NULL";
         String pageSql = "SELECT n.id,n.space_id,n.title,d.number,d.version_no,r.result,d.document_type,"
-                + "n.created_by,v.edited_at,count(*) OVER() AS match_count " + where
+                + "n.created_by,v.edited_at," + indexedText + ",count(*) OVER() AS match_count " + where
                 + " ORDER BY d.published_at DESC,n.id DESC LIMIT :limit OFFSET :offset";
         CandidatePage page = namedJdbc.query(pageSql, params, rows -> {
             List<Candidate> matches = new ArrayList<>();
@@ -263,7 +287,7 @@ public class KbSearchService {
                 total = rows.getLong("match_count");
                 matches.add(new Candidate(rows.getLong(1), rows.getLong(2), rows.getString(3),
                         rows.getString(4), rows.getLong(5), rows.getString(6), rows.getString(7),
-                        rows.getLong(8), rows.getObject(9, java.time.OffsetDateTime.class)));
+                        rows.getLong(8), rows.getObject(9, java.time.OffsetDateTime.class), rows.getString(10)));
             }
             return new CandidatePage(matches, total);
         });
@@ -454,9 +478,31 @@ public class KbSearchService {
         }
     }
 
-    private String excerpt(String body, String keyword) {
-        int location = keyword == null ? -1 : body.toLowerCase(Locale.ROOT).indexOf(keyword.strip().toLowerCase(Locale.ROOT));
+    private boolean isWordMatch(Candidate candidate, Map<Long, Long> versions) {
+        return Long.valueOf(candidate.versionNo()).equals(versions.get(candidate.id()));
+    }
+
+    private String excerpt(String body, String keyword, List<String> words) {
+        String normalized = body.toLowerCase(Locale.ROOT);
+        int location = keyword == null ? -1 : normalized.indexOf(keyword.strip().toLowerCase(Locale.ROOT));
+        if (location < 0) {
+            location = words.stream().mapToInt(word -> normalized.indexOf(word.toLowerCase(Locale.ROOT)))
+                    .filter(index -> index >= 0).min().orElse(-1);
+        }
         int start = Math.max(0, location - 45);
         return body.substring(start, Math.min(body.length(), start + 160));
+    }
+
+    private String indexedAttachmentBody(Candidate candidate, List<String> labels, Map<String, String> values) {
+        String text = candidate.indexedText();
+        if (text == null) return "";
+        // Match the projection framing so stale metadata is never displayed as attachment body.
+        String prefix = (candidate.title() + "\n" + java.util.Objects.toString(candidate.number(), "") + "\n")
+                .toLowerCase(Locale.ROOT);
+        String suffix = ("\n" + String.join(" ", labels) + "\n" + String.join(" ", values.values()))
+                .toLowerCase(Locale.ROOT);
+        int end = text.length() - suffix.length();
+        return end >= prefix.length() && text.startsWith(prefix) && text.endsWith(suffix)
+                ? text.substring(prefix.length(), end).strip() : "";
     }
 }

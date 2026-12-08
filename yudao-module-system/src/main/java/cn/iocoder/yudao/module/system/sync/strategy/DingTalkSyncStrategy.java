@@ -8,6 +8,7 @@ import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.system.dal.dataobject.social.SocialClientDO;
 import cn.iocoder.yudao.module.system.enums.social.SocialTypeEnum;
+import cn.iocoder.yudao.module.system.service.tenant.CompanyTenantAccountScope;
 import cn.iocoder.yudao.module.system.sync.dto.ThirdPartyDeptDTO;
 import cn.iocoder.yudao.module.system.sync.dto.ThirdPartyUserDTO;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -22,6 +23,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+
+import static cn.iocoder.yudao.module.system.service.tenant.CompanyTenantAccountScope.NINGBO_TENANT_ID;
+import static cn.iocoder.yudao.module.system.service.tenant.CompanyTenantAccountScope.SHANGHAI_TENANT_ID;
 
 /**
  * 钉钉同步策略实现
@@ -54,8 +58,6 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
 
-    private static final long NINGBO_TENANT_ID = 124L;
-    private static final long SHANGHAI_TENANT_ID = 123L;
 
     private static final Set<String> NINGBO_DEPT_ROOTS = Set.of(
             "266254957", "748274882", "659876969", "468266203", "478790594",
@@ -71,6 +73,13 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
         Long tenantId = TenantContextHolder.getTenantId();
         return tenantId != null
                 && (tenantId == NINGBO_TENANT_ID || tenantId == SHANGHAI_TENANT_ID);
+    }
+
+    public Long getOtherCompanyTenantId() {
+        if (!tenantEnabled || !shouldSyncCurrentTenant()) {
+            return null;
+        }
+        return CompanyTenantAccountScope.otherTenant(TenantContextHolder.getTenantId());
     }
 
     public boolean shouldProvisionUsers() {

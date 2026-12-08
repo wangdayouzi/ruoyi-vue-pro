@@ -38,7 +38,7 @@ public class KbSearchIndex {
     public record Entry(long id, long spaceId, long version, long eventId, String text) {
     }
 
-    public record Match(long id, long version, long eventId) {
+    public record Match(long id, long version, long eventId, boolean wordMatch) {
     }
 
     public record Change(long eventId, long nodeId, Entry entry) {
@@ -133,7 +133,7 @@ public class KbSearchIndex {
             var term = Query.of(query ->
                     query.wildcard(wildcard -> wildcard.field("search_text").value(pattern)));
             var words = Query.of(query -> query.match(match -> match.field("search_text_words")
-                    .query(FieldValue.of(keyword.strip())).operator(Operator.And)));
+                    .query(FieldValue.of(keyword.strip())).operator(Operator.And).queryName("kb_words")));
             var response = client.search(request -> request.index(alias).size(2000)
                     .source(source -> source.filter(filter -> filter.includes(List.of("version", "event_id"))))
                     .query(query -> query.bool(bool -> bool.filter(scope).should(term, words).minimumShouldMatch("1"))),
@@ -141,13 +141,26 @@ public class KbSearchIndex {
             if (response.timedOut() || response.shards().failed() > 0) return List.of();
             return response.hits().hits().stream().filter(hit -> hit.source() != null && hit.source().has("event_id"))
                     .map(hit -> new Match(Long.parseLong(hit.id()), hit.source().path("version").asLong(),
-                            hit.source().path("event_id").asLong())).toList();
+                            hit.source().path("event_id").asLong(), hit.matchedQueries().contains("kb_words"))).toList();
         } catch (OpenSearchException failure) {
             if (failure.status() != 404) log.warn("知识库 OpenSearch 查询失败，状态 {}", failure.status());
         } catch (IOException | RuntimeException failure) {
             log.warn("知识库 OpenSearch 查询失败，使用数据库搜索", failure);
         }
         return List.of();
+    }
+
+    public List<String> analyzeWords(String keyword) {
+        OpenSearchClient client = clients.getIfAvailable();
+        if (client == null || keyword == null || keyword.isBlank()) return List.of();
+        try {
+            return client.indices().analyze(request -> request.index(alias).field("search_text_words")
+                            .text(keyword.strip())).tokens().stream().map(token -> token.token())
+                    .filter(token -> !token.isBlank()).distinct().toList();
+        } catch (IOException | RuntimeException failure) {
+            log.debug("无法获取知识库搜索分词，使用整词高亮", failure);
+            return List.of();
+        }
     }
 
     public Set<Long> sync(List<Change> changes) {

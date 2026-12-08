@@ -23,4 +23,7 @@ public class NumberRuleDO extends BaseDO {
     private Integer status;
     private Long lastNo;
     private Integer lastYear;
+    private String formatTemplate;
+    private String resetCycle;
+    private Integer lastPeriod;
 }

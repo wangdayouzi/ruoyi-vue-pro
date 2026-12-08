@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.kb.controller.admin.content;
 
+import cn.iocoder.yudao.module.infra.api.number.NumberRuleApi;
+
 import cn.iocoder.yudao.module.kb.content.*;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
@@ -230,6 +232,26 @@ public class KbDocumentController {
             @Valid @RequestBody KbDocumentService.NumberRuleInput input) {
         documents.numberRule(actor(), spaceId, input);
         return success(true);
+    }
+
+    @GetMapping("/shared-number-rules")
+    @PreAuthorize("@ss.hasPermission('kb:space:update')")
+    public CommonResult<List<KbDocumentStore.SharedNumberRule>> sharedNumberRules(@RequestParam long spaceId) {
+        return success(documents.sharedNumberRules(actor(), spaceId));
+    }
+
+    @PutMapping("/shared-number-rule")
+    @PreAuthorize("@ss.hasPermission('kb:space:update')")
+    public CommonResult<Boolean> bindSharedNumberRule(@RequestParam long spaceId,
+            @Valid @RequestBody KbDocumentService.SharedNumberRuleInput input) {
+        documents.bindSharedNumberRule(actor(), spaceId, input);
+        return success(true);
+    }
+
+    @GetMapping("/shared-number-rule-options")
+    @PreAuthorize("@ss.hasPermission('kb:space:update')")
+    public CommonResult<List<NumberRuleApi.SharedRule>> sharedNumberRuleOptions(@RequestParam long spaceId) {
+        return success(documents.sharedNumberRuleOptions(actor(), spaceId));
     }
 
     private Principal actor() {

@@ -12,8 +12,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.NOT_FOUND;
@@ -33,6 +37,24 @@ public class KbSubjectService {
     public enum Scope { CREATE, SPACE, ADMIN, ROOT_ACL, NODE_ACL, SHARE, REVIEW }
 
     public record Option(long id, String name) {
+    }
+
+    public record GrantView(SubjectType subjectType, long subjectId, boolean includeDescendants,
+                            Set<Action> actions, Instant expiresAt, String subjectName) {
+    }
+
+    public List<GrantView> describeGrants(List<KbSpaceService.GrantInput> grants) {
+        var userNames = identity.displayNames(grants.stream().filter(grant -> grant.subjectType() == SubjectType.USER)
+                .map(KbSpaceService.GrantInput::subjectId).filter(id -> id > 0).distinct().toList());
+        Map<Long, String> departmentNames = grants.stream().anyMatch(grant -> grant.subjectType() == SubjectType.DEPT)
+                ? store.departments().stream().collect(Collectors.toMap(KbStore.Department::id, KbStore.Department::name))
+                : Map.of();
+        return grants.stream().map(grant -> new GrantView(grant.subjectType(), grant.subjectId(),
+                grant.includeDescendants(), grant.actions(), grant.expiresAt(), switch (grant.subjectType()) {
+                    case USER -> userNames.get(grant.subjectId());
+                    case DEPT -> departmentNames.get(grant.subjectId());
+                    case ORG, SPACE_VISITOR -> null;
+                })).toList();
     }
 
     public List<Option> search(Principal actor, Scope scope, long resourceId, long orgId, SubjectType type,

@@ -3,6 +3,8 @@ package cn.iocoder.yudao.module.system.sync.service;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.system.dal.dataobject.dept.DeptDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.RoleDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.UserRoleDO;
@@ -17,6 +19,8 @@ import cn.iocoder.yudao.module.system.dal.mysql.social.SocialUserBindMapper;
 import cn.iocoder.yudao.module.system.dal.mysql.social.SocialUserMapper;
 import cn.iocoder.yudao.module.system.dal.mysql.user.AdminUserMapper;
 import cn.iocoder.yudao.module.system.enums.social.SocialTypeEnum;
+import cn.iocoder.yudao.module.system.service.dingtalk.DingTalkAccountLookup;
+import cn.iocoder.yudao.module.system.service.tenant.CompanyTenantAccountScope;
 import cn.iocoder.yudao.module.system.sync.dto.ThirdPartyDeptDTO;
 import cn.iocoder.yudao.module.system.sync.dto.ThirdPartyUserDTO;
 import cn.iocoder.yudao.module.system.sync.strategy.DingTalkSyncStrategy;
@@ -29,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
@@ -57,6 +62,12 @@ public class ThirdPartySyncService {
 
     @Resource
     private SocialUserBindMapper socialUserBindMapper;
+
+    @Resource
+    private CompanyTenantAccountScope companyTenantAccountScope;
+
+    @Resource
+    private DingTalkAccountLookup dingTalkAccountLookup;
 
     @Resource
     private UserRoleMapper userRoleMapper;
@@ -151,7 +162,13 @@ public class ThirdPartySyncService {
         final Set<String> otherCompanyDepartments = otherDeptIds;
         UserSyncResult userResult;
         try {
-            userResult = transactionTemplate.execute(status ->
+            TransactionTemplate userTransaction = transactionTemplate;
+            if (strategy instanceof DingTalkSyncStrategy dingTalk && dingTalk.getOtherCompanyTenantId() != null) {
+                userTransaction = new TransactionTemplate(
+                        Objects.requireNonNull(transactionTemplate.getTransactionManager()), transactionTemplate);
+                userTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+            }
+            userResult = userTransaction.execute(status ->
                     syncUsers(strategy, client, socialType, syncedDeptList, directoryComplete, otherCompanyDepartments));
         } catch (Exception e) {
             log.error("[sync][{}] 用户同步失败", typeEnum, e);
@@ -293,6 +310,14 @@ public class ThirdPartySyncService {
         RoleDO defaultRole = StrUtil.isBlank(defaultRoleCode) ? null : roleMapper.selectByCode(defaultRoleCode);
         boolean provisionUsers = !(strategy instanceof DingTalkSyncStrategy dingTalk)
                 || dingTalk.shouldProvisionUsers();
+        Long otherTenantId = strategy instanceof DingTalkSyncStrategy dingTalk
+                ? dingTalk.getOtherCompanyTenantId() : null;
+        Long tenantId = TenantContextHolder.getTenantId();
+        if (otherTenantId != null) {
+            companyTenantAccountScope.lockAccountChanges();
+        }
+        int skippedOtherTenant = 0;
+        int skippedIdentityConflict = 0;
         int skippedWithoutRole = 0;
         int skippedWithoutBinding = 0;
 
@@ -305,12 +330,31 @@ public class ThirdPartySyncService {
         }
 
         for (ThirdPartyUserDTO dto : userList) {
+            String openid = StrUtil.blankToDefault(dto.getOpenid(), dto.getSourceUserId());
+            List<AdminUserDO> knownAccounts = otherTenantId == null ? List.of()
+                    : dingTalkAccountLookup.findAccounts(tenantId, otherTenantId, dto.getSourceUserId(), openid);
+            if (knownAccounts.size() > 1) {
+                skippedIdentityConflict++;
+                continue;
+            }
+            AdminUserDO knownAccount = CollUtil.getFirst(knownAccounts);
+            if (knownAccount != null && !Objects.equals(tenantId, knownAccount.getTenantId())) {
+                skippedOtherTenant++;
+                continue;
+            }
+
             // 1. 查 social_user 是否已有该钉钉用户
             SocialUserDO socialUser = socialUserMapper.selectByTypeAndOpenid(socialType, dto.getSourceUserId());
-            // openid 为空时用 sourceUserId
-            String openid = StrUtil.isNotBlank(dto.getOpenid()) ? dto.getOpenid() : dto.getSourceUserId();
             if (socialUser == null) {
                 socialUser = socialUserMapper.selectByTypeAndOpenid(socialType, openid);
+            }
+
+            SocialUserBindDO bind = socialUser == null ? null
+                    : socialUserBindMapper.selectByUserTypeAndSocialUserId(UserTypeEnum.ADMIN.getValue(), socialUser.getId());
+            boolean bindValid = bind != null && adminUserMapper.selectById(bind.getUserId()) != null;
+            if (knownAccount != null && (!bindValid || !Objects.equals(knownAccount.getId(), bind.getUserId()))) {
+                skippedIdentityConflict++;
+                continue;
             }
 
             if (socialUser == null && !provisionUsers) {
@@ -320,11 +364,11 @@ public class ThirdPartySyncService {
 
             if (socialUser != null) {
                 // 2. 已有 social_user → 查绑定
-                SocialUserBindDO bind = socialUserBindMapper.selectByUserTypeAndSocialUserId(2, socialUser.getId());
-                boolean bindValid = bind != null && adminUserMapper.selectById(bind.getUserId()) != null;
                 if (bindValid) {
                     // 绑定有效 → 更新用户信息
-                    updateSystemUser(bind.getUserId(), dto, sourceDeptMap, socialType);
+                    // 上海、宁波已有账号的部门以系统维护的归属为准。
+                    Long deptId = otherTenantId == null ? resolveUserDepartment(dto, sourceDeptMap) : null;
+                    updateSystemUser(bind.getUserId(), dto, deptId, socialType);
                 } else {
                     if (!provisionUsers) {
                         skippedWithoutBinding++;
@@ -367,6 +411,12 @@ public class ThirdPartySyncService {
             }
         }
 
+        if (skippedOtherTenant > 0) {
+            log.info("[sync][DINGTALK] 已跳过 {} 个在租户 {} 有账号的人员", skippedOtherTenant, otherTenantId);
+        }
+        if (skippedIdentityConflict > 0) {
+            log.warn("[sync][DINGTALK] 已跳过 {} 个账号身份冲突或绑定待核对的人员", skippedIdentityConflict);
+        }
         if (skippedWithoutBinding > 0) {
             log.info("[sync][DINGTALK] 由管理员开通账号并由用户自行绑定，已跳过 {} 个未绑定人员", skippedWithoutBinding);
         }
@@ -469,16 +519,7 @@ public class ThirdPartySyncService {
         user.setPasswordInitialized(false);
         user.setStatus(0); // 新同步账号默认启用，后续启停由管理员维护。
 
-        // 设置部门：取第一个匹配的部门
-        if (CollUtil.isNotEmpty(dto.getDeptIds())) {
-            for (String sourceDeptId : dto.getDeptIds()) {
-                DeptDO dept = sourceDeptMap.get(sourceDeptId);
-                if (dept != null) {
-                    user.setDeptId(dept.getId());
-                    break;
-                }
-            }
-        }
+        user.setDeptId(resolveUserDepartment(dto, sourceDeptMap));
 
         adminUserMapper.insert(user);
         // 分配默认角色
@@ -495,8 +536,7 @@ public class ThirdPartySyncService {
     /**
      * 更新系统用户
      */
-    private void updateSystemUser(Long userId, ThirdPartyUserDTO dto, Map<String, DeptDO> sourceDeptMap,
-                                  Integer socialType) {
+    private void updateSystemUser(Long userId, ThirdPartyUserDTO dto, Long deptId, Integer socialType) {
         AdminUserDO user = adminUserMapper.selectById(userId);
         if (user == null) return;
         user.setNickname(dto.getNickname());
@@ -514,19 +554,22 @@ public class ThirdPartySyncService {
         // TODO 诊断用日志：确认本次同步邮箱是否有值、是否写入（排查同步邮箱不生效）
         log.info("[sync][用户更新] userId={}, nickname={}, 本地邮箱={}, 待写入邮箱={}, 是否写入={}",
                 userId, dto.getNickname(), oldEmail, dto.getEmail(), emailWritten);
-        // 更新部门
-        if (CollUtil.isNotEmpty(dto.getDeptIds())) {
-            for (String sourceDeptId : dto.getDeptIds()) {
-                DeptDO dept = sourceDeptMap.get(sourceDeptId);
-                if (dept != null) {
-                    user.setDeptId(dept.getId());
-                    break;
-                }
-            }
+        if (deptId != null) {
+            user.setDeptId(deptId);
         }
         // 同步只更新资料，账号启停由管理员维护，避免覆盖同步期间的人工操作。
         user.setStatus(null);
         adminUserMapper.updateById(user);
+    }
+
+    private Long resolveUserDepartment(ThirdPartyUserDTO dto, Map<String, DeptDO> sourceDeptMap) {
+        for (String sourceDeptId : CollUtil.emptyIfNull(dto.getDeptIds())) {
+            DeptDO dept = sourceDeptMap.get(sourceDeptId);
+            if (dept != null) {
+                return dept.getId();
+            }
+        }
+        return null;
     }
 
     /**
