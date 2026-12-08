@@ -147,7 +147,7 @@ public class DingTalkOAuthService {
                 throw exception(AUTH_THIRD_LOGIN_NOT_BIND);
             }
             AdminUserDO account = accounts.get(0);
-            tenantService.validTenant(account.getTenantId());
+            tenantService.validateTenant(account.getTenantId());
             return TenantUtils.execute(account.getTenantId(),
                     () -> {
                         AuthLoginRespVO result = loginBoundUser(account.getId());

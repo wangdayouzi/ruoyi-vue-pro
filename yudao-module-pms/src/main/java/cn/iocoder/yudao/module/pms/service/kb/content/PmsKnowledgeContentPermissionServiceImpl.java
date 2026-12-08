@@ -1,7 +1,7 @@
 package cn.iocoder.yudao.module.pms.service.kb.content;
 
 import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.util.ObjUtil;
 import cn.iocoder.yudao.framework.common.util.number.NumberUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.pms.controller.admin.kb.content.vo.permission.PmsKnowledgeContentPermissionUpdateReqVO;
@@ -61,10 +61,10 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
     private PmsKnowledgeContentPermissionMemberMapper permissionMemberMapper;
 
     @Resource
-    @Lazy
+    @Lazy // 延迟加载，避免循环依赖
     private PmsKnowledgeFolderService folderService;
     @Resource
-    @Lazy
+    @Lazy // 延迟加载，避免循环依赖
     private PmsKnowledgeDocumentService documentService;
     @Resource
     private PmsKnowledgeLibraryMemberMapper libraryMemberMapper;
@@ -95,7 +95,7 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Map<Long, Long> cloneContentPermissions(Collection<Long> permissionIds, Long targetLibraryId) {
+    public Map<Long, Long> cloneContentPermissionList(Collection<Long> permissionIds, Long targetLibraryId) {
         if (CollUtil.isEmpty(permissionIds)) {
             return Collections.emptyMap();
         }
@@ -155,7 +155,7 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
     @Override
     public Integer validateContentPermissionManageable(Long permissionId, Long libraryId, Long userId) {
         Integer level = validateContentPermissionReadable(permissionId, libraryId, userId);
-        if (ObjectUtil.notEqual(PmsKnowledgeContentLevelEnum.MANAGE.getLevel(), level)) {
+        if (ObjUtil.notEqual(PmsKnowledgeContentLevelEnum.MANAGE.getLevel(), level)) {
             throw exception(KNOWLEDGE_CONTENT_WRITE_ACCESS_DENIED);
         }
         return level;
@@ -201,7 +201,7 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
         // 1. 批量查询内容权限并校验知识库归属
         List<PmsKnowledgeContentPermissionDO> permissions = permissionMapper.selectByIds(permissionIds);
         if (permissions.size() != permissionIds.size()
-                || permissions.stream().anyMatch(permission -> ObjectUtil.notEqual(libraryId, permission.getLibraryId()))) {
+                || permissions.stream().anyMatch(permission -> ObjUtil.notEqual(libraryId, permission.getLibraryId()))) {
             throw exception(KNOWLEDGE_CONTENT_PERMISSION_NOT_EXISTS);
         }
         Map<Long, Integer> levelMap = new LinkedHashMap<>();
@@ -350,7 +350,7 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
                     .findFirst().orElse(null);
             if (requested == null) {
                 permissionMemberMapper.deleteById(member.getId());
-            } else if (!ObjectUtil.equals(member.getLevel(), requested.getLevel())) {
+            } else if (!ObjUtil.equals(member.getLevel(), requested.getLevel())) {
                 permissionMemberMapper.updateById(new PmsKnowledgeContentPermissionMemberDO()
                         .setId(member.getId()).setLevel(requested.getLevel()));
             }
@@ -368,7 +368,7 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void deleteUnusedContentPermissions(Set<Long> permissionIds) {
+    public void deleteUnusedContentPermissionList(Set<Long> permissionIds) {
         if (CollUtil.isEmpty(permissionIds)) {
             return;
         }
@@ -379,13 +379,13 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
             return;
         }
 
-        permissionMemberMapper.deleteByPermissionIds(permissionIds);
+        permissionMemberMapper.deleteListByPermissionIds(permissionIds);
         permissionMapper.deleteByIds(permissionIds);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void deleteContentPermissionsByLibraryId(Long libraryId) {
+    public void deleteContentPermissionListByLibraryId(Long libraryId) {
         List<PmsKnowledgeContentPermissionDO> permissions = permissionMapper.selectListByLibraryId(libraryId);
         Set<Long> permissionIds = convertSet(permissions, PmsKnowledgeContentPermissionDO::getId);
         if (CollUtil.isEmpty(permissionIds)) {
@@ -393,13 +393,13 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
         }
 
         // 先删除权限成员关系，再删除权限主记录
-        permissionMemberMapper.deleteByPermissionIds(permissionIds);
+        permissionMemberMapper.deleteListByPermissionIds(permissionIds);
         permissionMapper.deleteByIds(permissionIds);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void deleteContentPermissionMembersByLibraryId(Long libraryId, Collection<Long> userIds, Collection<Long> deptIds) {
+    public void deleteContentPermissionMemberListByLibraryId(Long libraryId, Collection<Long> userIds, Collection<Long> deptIds) {
         if (CollUtil.isEmpty(userIds) && CollUtil.isEmpty(deptIds)) {
             return;
         }
@@ -411,13 +411,19 @@ public class PmsKnowledgeContentPermissionServiceImpl implements PmsKnowledgeCon
 
         // 分别清理用户和部门的内容级协作关系
         if (CollUtil.isNotEmpty(userIds)) {
-            permissionMemberMapper.deleteByPermissionIdsAndUserIds(permissionIds, userIds);
+            permissionMemberMapper.deleteListByPermissionIdsAndUserIds(permissionIds, userIds);
         }
         if (CollUtil.isNotEmpty(deptIds)) {
-            permissionMemberMapper.deleteByPermissionIdsAndDeptIds(permissionIds, deptIds);
+            permissionMemberMapper.deleteListByPermissionIdsAndDeptIds(permissionIds, deptIds);
         }
     }
 
+    /**
+     * 校验内容权限存在
+     *
+     * @param permissionId 内容权限编号
+     * @return 内容权限
+     */
     private PmsKnowledgeContentPermissionDO validatePermissionExists(Long permissionId) {
         PmsKnowledgeContentPermissionDO permission = permissionMapper.selectById(permissionId);
         if (permission == null) {

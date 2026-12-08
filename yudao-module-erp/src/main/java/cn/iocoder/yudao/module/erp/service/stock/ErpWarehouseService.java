@@ -1,8 +1,10 @@
 package cn.iocoder.yudao.module.erp.service.stock;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehouseImportExcelVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehouseSaveReqVO;
 import cn.iocoder.yudao.module.erp.controller.admin.stock.vo.warehouse.ErpWarehousePageReqVO;
+import cn.iocoder.yudao.module.erp.controller.admin.common.vo.ErpImportRespVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.stock.ErpWarehouseDO;
 import jakarta.validation.Valid;
 
@@ -28,7 +30,7 @@ public interface ErpWarehouseService {
     Long createWarehouse(@Valid ErpWarehouseSaveReqVO createReqVO);
 
     /**
-     * 更新ERP 仓库
+     * 更新仓库
      *
      * @param updateReqVO 更新信息
      */
@@ -37,7 +39,7 @@ public interface ErpWarehouseService {
     /**
      * 更新仓库默认状态
      *
-     * @param id     编号
+     * @param id 编号
      * @param defaultStatus 默认状态
      */
     void updateWarehouseDefaultStatus(Long id, Boolean defaultStatus);
@@ -58,12 +60,12 @@ public interface ErpWarehouseService {
     ErpWarehouseDO getWarehouse(Long id);
 
     /**
-     * 校验仓库列表的有效性
+     * 校验仓库列表的有效性：都存在且已启用
      *
      * @param ids 编号数组
      * @return 仓库列表
      */
-    List<ErpWarehouseDO> validWarehouseList(Collection<Long> ids);
+    List<ErpWarehouseDO> validateWarehouseList(Collection<Long> ids);
 
     /**
      * 获得指定状态的仓库列表
@@ -92,11 +94,38 @@ public interface ErpWarehouseService {
     }
 
     /**
+     * 获得仓库列表（按仓库名称）
+     *
+     * @param names 仓库名称数组
+     * @return 仓库列表
+     */
+    List<ErpWarehouseDO> getWarehouseListByNames(Collection<String> names);
+
+    /**
+     * 获得仓库 Map（按仓库名称）
+     *
+     * @param names 仓库名称数组
+     * @return 仓库 Map，key 为仓库名称
+     */
+    default Map<String, ErpWarehouseDO> getWarehouseMapByNames(Collection<String> names) {
+        return convertMap(getWarehouseListByNames(names), ErpWarehouseDO::getName);
+    }
+
+    /**
      * 获得仓库分页
      *
      * @param pageReqVO 分页查询
      * @return 仓库分页
      */
     PageResult<ErpWarehouseDO> getWarehousePage(ErpWarehousePageReqVO pageReqVO);
+
+    /**
+     * 导入仓库
+     *
+     * @param list           Excel 数据
+     * @param updateSupport 是否支持更新已存在的仓库
+     * @return 导入结果
+     */
+    ErpImportRespVO importWarehouseList(List<ErpWarehouseImportExcelVO> list, boolean updateSupport);
 
 }

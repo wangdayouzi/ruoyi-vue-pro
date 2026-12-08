@@ -64,7 +64,7 @@ public class KbOrganizationService {
         if (store.organizations().stream().noneMatch(org -> org.id() == orgId)) {
             throw invalidParamException("组织无效");
         }
-        tenants.validTenant(sourceTenantId);
+        tenants.validateTenant(sourceTenantId);
         store.lockOrganization(orgId);
         if (store.bindDepartmentSource(sourceTenantId, orgId) != orgId) {
             throw invalidParamException("来源已绑定到其他知识库组织");

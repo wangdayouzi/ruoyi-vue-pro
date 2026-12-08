@@ -5,6 +5,9 @@ import cn.hutool.core.exceptions.ExceptionUtil;
 import cn.hutool.core.map.MapUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
+import cn.iocoder.yudao.framework.apilog.core.filter.ApiAccessLogFilter;
+import cn.iocoder.yudao.framework.apilog.core.interceptor.ApiAccessLogInterceptor;
 import cn.iocoder.yudao.framework.common.biz.infra.logger.ApiErrorLogCommonApi;
 import cn.iocoder.yudao.framework.common.biz.infra.logger.dto.ApiErrorLogCreateReqDTO;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
@@ -39,6 +42,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -367,6 +371,9 @@ public class GlobalExceptionHandler {
         return CommonResult.error(INTERNAL_SERVER_ERROR.getCode(), INTERNAL_SERVER_ERROR.getMsg());
     }
 
+    /**
+     * 异步记录 API 错误日志；构建或提交失败只打印日志，不影响异常响应的返回
+     */
     private void createExceptionLog(HttpServletRequest req, Throwable e) {
         // 插入错误日志
         ApiErrorLogCreateReqDTO errorLog = new ApiErrorLogCreateReqDTO();
@@ -380,42 +387,50 @@ public class GlobalExceptionHandler {
         }
     }
 
+    /**
+     * 填充错误日志：登录用户、异常信息与抛出位置、请求信息；请求参数按访问日志的规则脱敏
+     *
+     * @param errorLog 待填充的错误日志
+     * @param request 请求
+     * @param e 异常，堆栈不能为空
+     */
     private void buildExceptionLog(ApiErrorLogCreateReqDTO errorLog, HttpServletRequest request, Throwable e) {
         // 处理用户信息
-        errorLog.setUserId(WebFrameworkUtils.getLoginUserId(request));
-        errorLog.setUserType(WebFrameworkUtils.getLoginUserType(request));
+        errorLog.setUserId(WebFrameworkUtils.getLoginUserId(request))
+                .setUserType(WebFrameworkUtils.getLoginUserType(request));
         // 设置异常字段
-        errorLog.setExceptionName(e.getClass().getName());
-        errorLog.setExceptionMessage(ExceptionUtil.getMessage(e));
-        errorLog.setExceptionRootCauseMessage(ExceptionUtil.getRootCauseMessage(e));
-        errorLog.setExceptionStackTrace(ExceptionUtil.stacktraceToString(e));
+        errorLog.setExceptionName(e.getClass().getName())
+                .setExceptionMessage(ExceptionUtil.getMessage(e))
+                .setExceptionRootCauseMessage(ExceptionUtil.getRootCauseMessage(e))
+                .setExceptionStackTrace(ExceptionUtil.stacktraceToString(e));
         StackTraceElement[] stackTraceElements = e.getStackTrace();
         Assert.notEmpty(stackTraceElements, "异常 stackTraceElements 不能为空");
         StackTraceElement stackTraceElement = stackTraceElements[0];
-        errorLog.setExceptionClassName(stackTraceElement.getClassName());
-        errorLog.setExceptionFileName(stackTraceElement.getFileName());
-        errorLog.setExceptionMethodName(stackTraceElement.getMethodName());
-        errorLog.setExceptionLineNumber(stackTraceElement.getLineNumber());
+        errorLog.setExceptionClassName(stackTraceElement.getClassName())
+                .setExceptionFileName(stackTraceElement.getFileName())
+                .setExceptionMethodName(stackTraceElement.getMethodName())
+                .setExceptionLineNumber(stackTraceElement.getLineNumber());
         // 设置其它字段
-        errorLog.setTraceId(TracerUtils.getTraceId());
-        errorLog.setApplicationName(applicationName);
-        errorLog.setRequestUrl(request.getRequestURI());
-        Object handler = request.getAttribute(
-                cn.iocoder.yudao.framework.apilog.core.interceptor.ApiAccessLogInterceptor.ATTRIBUTE_HANDLER_METHOD);
-        var logPolicy = handler instanceof org.springframework.web.method.HandlerMethod method
-                ? method.getMethodAnnotation(cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog.class) : null;
-        if (logPolicy == null || logPolicy.enable() && logPolicy.requestEnable()) {
+        errorLog.setTraceId(TracerUtils.getTraceId())
+                .setApplicationName(applicationName)
+                .setRequestUrl(request.getRequestURI());
+        // 同时保留接口的请求日志开关和上游的字段脱敏。
+        Object handler = request.getAttribute(ApiAccessLogInterceptor.ATTRIBUTE_HANDLER_METHOD);
+        ApiAccessLog accessLogAnnotation = ApiAccessLogFilter.getApiAccessLogAnnotation(
+                handler instanceof HandlerMethod method ? method : null);
+        if (accessLogAnnotation == null || accessLogAnnotation.enable() && accessLogAnnotation.requestEnable()) {
+            String[] sanitizeKeys = accessLogAnnotation != null ? accessLogAnnotation.sanitizeKeys() : null;
             Map<String, Object> requestParams = MapUtil.<String, Object>builder()
-                    .put("query", ServletUtils.getParamMap(request))
-                    .put("body", ServletUtils.getBody(request)).build();
+                    .put("query", ApiAccessLogFilter.sanitizeParamMap(ServletUtils.getParamMap(request), sanitizeKeys))
+                    .put("body", ApiAccessLogFilter.sanitizeJson(ServletUtils.getBody(request), sanitizeKeys)).build();
             errorLog.setRequestParams(JsonUtils.toJsonString(requestParams));
         } else {
             errorLog.setRequestParams("{}");
         }
-        errorLog.setRequestMethod(request.getMethod());
-        errorLog.setUserAgent(ServletUtils.getUserAgent(request));
-        errorLog.setUserIp(ServletUtils.getClientIP(request));
-        errorLog.setExceptionTime(LocalDateTime.now());
+        errorLog.setRequestMethod(request.getMethod())
+                .setUserAgent(ServletUtils.getUserAgent(request))
+                .setUserIp(ServletUtils.getClientIP(request))
+                .setExceptionTime(LocalDateTime.now());
     }
 
     /**
@@ -508,10 +523,10 @@ public class GlobalExceptionHandler {
                     "[OA 协同办公 yudao-module-oa - 表结构未导入][参考 https://doc.iocoder.cn/oa/build/ 开启]");
         }
         // 14. AI 大模型
-        if (message.contains("ai_")) {
-            log.error("[AI 大模型 yudao-module-ai - 表结构未导入][参考 https://cloud.iocoder.cn/ai/build/ 开启]");
+        if (message.contains("ai1_")) {
+            log.error("[AI Agent 平台（SpringAI） yudao-module-ai1-springai - 表结构未导入][参考 https://cloud.iocoder.cn/ai/build/ 开启]");
             return CommonResult.error(NOT_IMPLEMENTED.getCode(),
-                    "[AI 大模型 yudao-module-ai - 表结构未导入][参考 https://cloud.iocoder.cn/ai/build/ 开启]");
+                    "[AI Agent 平台（SpringAI） yudao-module-ai1-springai - 表结构未导入][参考 https://cloud.iocoder.cn/ai/build/ 开启]");
         }
         // 15. IoT 物联网
         if (message.contains("iot_")) {

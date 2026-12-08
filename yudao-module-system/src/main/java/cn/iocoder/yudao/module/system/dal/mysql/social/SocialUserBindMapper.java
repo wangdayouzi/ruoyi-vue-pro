@@ -11,6 +11,11 @@ import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
+/**
+ * 社交用户绑定 Mapper
+ *
+ * @author 芋道源码
+ */
 @Mapper
 public interface SocialUserBindMapper extends BaseMapperX<SocialUserBindDO> {
 

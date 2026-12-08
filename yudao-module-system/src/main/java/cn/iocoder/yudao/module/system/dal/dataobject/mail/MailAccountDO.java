@@ -6,7 +6,6 @@ import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
-import lombok.EqualsAndHashCode;
 
 /**
  * 邮箱账号 DO
@@ -19,7 +18,6 @@ import lombok.EqualsAndHashCode;
 @TableName(value = "system_mail_account", autoResultMap = true)
 @KeySequence("system_mail_account_seq") // 用于 Oracle、PostgreSQL、Kingbase、DB2、H2 数据库的主键自增。如果是 MySQL 等数据库，可不写。
 @Data
-@EqualsAndHashCode(callSuper = true)
 @TenantIgnore
 public class MailAccountDO extends BaseDO {
 
@@ -57,5 +55,11 @@ public class MailAccountDO extends BaseDO {
      * 是否开启 STARTTLS
      */
     private Boolean starttlsEnable;
+    /**
+     * SMTP 读取超时，单位：毫秒
+     *
+     * 0 表示不限制
+     */
+    private Integer timeout = 0;
 
 }

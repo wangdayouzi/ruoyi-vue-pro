@@ -11,6 +11,11 @@ import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
 
+/**
+ * PMS 知识库成员 Mapper
+ *
+ * @author 芋道源码
+ */
 @Mapper
 public interface PmsKnowledgeLibraryMemberMapper extends BaseMapperX<PmsKnowledgeLibraryMemberDO> {
 
@@ -57,7 +62,7 @@ public interface PmsKnowledgeLibraryMemberMapper extends BaseMapperX<PmsKnowledg
         return convertList(selectList(query), PmsKnowledgeLibraryMemberDO::getLibraryId);
     }
 
-    default void deleteByLibraryIdAndLevels(Long libraryId, Collection<Integer> levels) {
+    default void deleteListByLibraryIdAndLevels(Long libraryId, Collection<Integer> levels) {
         delete(new LambdaQueryWrapperX<PmsKnowledgeLibraryMemberDO>()
                 .eq(PmsKnowledgeLibraryMemberDO::getLibraryId, libraryId)
                 .in(PmsKnowledgeLibraryMemberDO::getLevel, levels));
@@ -67,7 +72,7 @@ public interface PmsKnowledgeLibraryMemberMapper extends BaseMapperX<PmsKnowledg
     @Delete("DELETE FROM pms_knowledge_library_member WHERE id = #{id} AND deleted = 0")
     int deleteActiveByIdPermanently(Long id);
 
-    default void deleteByLibraryId(Long libraryId) {
+    default void deleteListByLibraryId(Long libraryId) {
         delete(PmsKnowledgeLibraryMemberDO::getLibraryId, libraryId);
     }
 

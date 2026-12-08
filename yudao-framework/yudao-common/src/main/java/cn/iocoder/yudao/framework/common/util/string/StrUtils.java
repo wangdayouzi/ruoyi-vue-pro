@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.framework.common.util.string;
 
+import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.StrPool;
 import cn.hutool.core.util.ArrayUtil;
 import cn.hutool.core.util.StrUtil;
@@ -25,14 +26,14 @@ public class StrUtils {
 
     /**
      * 给定字符串是否以任何一个字符串开始
-     * 给定字符串和数组为空都返回 false
+     * 给定字符串和集合为空都返回 false
      *
      * @param str      给定字符串
      * @param prefixes 需要检测的开始字符串
      * @since 3.0.6
      */
     public static boolean startWithAny(String str, Collection<String> prefixes) {
-        if (StrUtil.isEmpty(str) || ArrayUtil.isEmpty(prefixes)) {
+        if (StrUtil.isEmpty(str) || CollUtil.isEmpty(prefixes)) {
             return false;
         }
 
@@ -77,6 +78,25 @@ public class StrUtils {
         return Arrays.stream(content.split("\n"))
                 .filter(line -> !line.contains(sequence))
                 .collect(Collectors.joining("\n"));
+    }
+
+    /**
+     * 姓名脱敏：去除首尾空白后保留首字，其余每个字替换为 *；单字姓名为首字加 *
+     *
+     * 例：「张三」→ "张*"、「欧阳娜娜」→ "欧***"、「张」→ "张*"
+     *
+     * @param name 姓名
+     * @return 脱敏后的姓名；为空时返回空字符串
+     */
+    public static String maskName(String name) {
+        String value = StrUtil.trim(name);
+        if (StrUtil.isEmpty(value)) {
+            return "";
+        }
+        // 按码点截取首字，避免把生僻字等代理对拆开
+        int firstEnd = value.offsetByCodePoints(0, 1);
+        int restCount = value.codePointCount(firstEnd, value.length());
+        return value.substring(0, firstEnd) + StrUtil.repeat('*', Math.max(restCount, 1));
     }
 
     /**

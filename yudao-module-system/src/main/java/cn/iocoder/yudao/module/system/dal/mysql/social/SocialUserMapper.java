@@ -9,10 +9,15 @@ import org.apache.ibatis.annotations.Mapper;
 
 import java.util.List;
 
+/**
+ * 社交（三方）用户 Mapper
+ *
+ * @author 芋道源码
+ */
 @Mapper
 public interface SocialUserMapper extends BaseMapperX<SocialUserDO> {
 
-    default SocialUserDO selectByTypeAndCodeAnState(Integer type, String code, String state) {
+    default SocialUserDO selectByTypeAndCodeAndState(Integer type, String code, String state) {
         return selectOne(SocialUserDO::getType, type,
                 SocialUserDO::getCode, code,
                 SocialUserDO::getState, state);

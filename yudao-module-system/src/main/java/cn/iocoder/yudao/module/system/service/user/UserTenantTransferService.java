@@ -199,8 +199,8 @@ public class UserTenantTransferService {
         if (targetTenantId == null) {
             throw transferError("仅支持上海与宁波之间迁移用户");
         }
-        tenantService.validTenant(sourceTenantId);
-        tenantService.validTenant(targetTenantId);
+        tenantService.validateTenant(sourceTenantId);
+        tenantService.validateTenant(targetTenantId);
         return targetTenantId;
     }
 

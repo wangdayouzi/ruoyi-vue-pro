@@ -165,6 +165,8 @@ public interface AdminUserService {
      *
      * @return 用户列表
      */
+    List<AdminUserDO> getUserList();
+
     List<AdminUserDO> getUserListAll();
 
     /**

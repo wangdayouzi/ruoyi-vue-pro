@@ -8,6 +8,11 @@ import org.apache.ibatis.annotations.Mapper;
 
 import java.util.Collection;
 
+/**
+ * PMS 知识库文档分享 Mapper
+ *
+ * @author 芋道源码
+ */
 @Mapper
 public interface PmsKnowledgeDocumentShareMapper extends BaseMapperX<PmsKnowledgeDocumentShareDO> {
 
@@ -21,7 +26,7 @@ public interface PmsKnowledgeDocumentShareMapper extends BaseMapperX<PmsKnowledg
                 .eq(PmsKnowledgeDocumentShareDO::getToken, token));
     }
 
-    default int updateToReopen(PmsKnowledgeDocumentShareDO updateObj) {
+    default int updateReopenedById(PmsKnowledgeDocumentShareDO updateObj) {
         // Wrapper 与实体同时设置同一列会生成重复赋值，PostgreSQL 会直接拒绝。
         int updated = updateById(updateObj);
         if (updated == 0) return 0;
@@ -33,7 +38,7 @@ public interface PmsKnowledgeDocumentShareMapper extends BaseMapperX<PmsKnowledg
                 .eq(PmsKnowledgeDocumentShareDO::getId, updateObj.getId()));
     }
 
-    default void deleteByDocumentIds(Collection<Long> documentIds) {
+    default void deleteListByDocumentIds(Collection<Long> documentIds) {
         delete(new LambdaQueryWrapperX<PmsKnowledgeDocumentShareDO>()
                 .in(PmsKnowledgeDocumentShareDO::getDocumentId, documentIds));
     }

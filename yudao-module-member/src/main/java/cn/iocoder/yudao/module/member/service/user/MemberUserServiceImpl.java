@@ -94,6 +94,11 @@ public class MemberUserServiceImpl implements MemberUserService {
         return createUser(null, nickname, avtar, registerIp, terminal);
     }
 
+    /**
+     * 创建用户，事务提交后发送用户创建消息
+     *
+     * 手机验证码登录只有手机号，社交登录只有昵称和头像，所以三者都允许为空。密码使用随机值，昵称为空时随机生成
+     */
     private MemberUserDO createUser(String mobile, String nickname, String avtar,
                                     String registerIp, Integer terminal) {
         // 生成密码
@@ -112,15 +117,45 @@ public class MemberUserServiceImpl implements MemberUserService {
         memberUserMapper.insert(user);
 
         // 发送 MQ 消息：用户创建
+        sendUserCreateMessageAfterCommit(user.getId());
+        return user;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public MemberUserDO createUserForRegister(String mobile, String nickname, String password,
+                                              String registerIp, Integer terminal) {
+        validateMobileUnique(null, mobile);
+
+        MemberUserDO user = new MemberUserDO();
+        user.setMobile(mobile);
+        user.setStatus(CommonStatusEnum.ENABLE.getStatus());
+        user.setPassword(encodePassword(password));
+        user.setRegisterIp(registerIp).setRegisterTerminal(terminal);
+        user.setNickname(nickname);
+        if (StrUtil.isEmpty(nickname)) {
+            user.setNickname("用户" + RandomUtil.randomNumbers(6));
+        }
+        memberUserMapper.insert(user);
+
+        sendUserCreateMessageAfterCommit(user.getId());
+        return user;
+    }
+
+    /**
+     * 事务提交后再发送用户创建消息，避免消费方读不到还没提交的用户
+     *
+     * 依赖调用方已经开启事务
+     */
+    private void sendUserCreateMessageAfterCommit(Long userId) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 
             @Override
             public void afterCommit() {
-                memberUserProducer.sendUserCreateMessage(user.getId());
+                memberUserProducer.sendUserCreateMessage(userId);
             }
 
         });
-        return user;
     }
 
     @Override
@@ -146,7 +181,7 @@ public class MemberUserServiceImpl implements MemberUserService {
     public void updateUser(Long userId, AppMemberUserUpdateReqVO reqVO) {
         // 1.1 检测用户是否存在
         validateUserExists(userId);
-        // 1.2 校验手机是否已经被绑定
+        // 1.2 校验邮箱是否已经被使用
         validateEmailUnique(userId, reqVO.getEmail());
 
         // 2. 更新用户
@@ -173,7 +208,7 @@ public class MemberUserServiceImpl implements MemberUserService {
                 .setScene(SmsSceneEnum.MEMBER_UPDATE_MOBILE.getScene()).setUsedIp(getClientIP()));
 
         // 3. 更新用户手机
-        memberUserMapper.updateById(MemberUserDO.builder().id(userId).mobile(reqVO.getMobile()).build());
+        memberUserMapper.updateById(new MemberUserDO().setId(userId).setMobile(reqVO.getMobile()));
     }
 
     @Override
@@ -186,7 +221,7 @@ public class MemberUserServiceImpl implements MemberUserService {
         validateMobileUnique(userId, phoneNumberInfo.getPhoneNumber());
 
         // 2. 更新用户手机
-        memberUserMapper.updateById(MemberUserDO.builder().id(userId).mobile(phoneNumberInfo.getPhoneNumber()).build());
+        memberUserMapper.updateById(new MemberUserDO().setId(userId).setMobile(phoneNumberInfo.getPhoneNumber()));
     }
 
     @Override
@@ -198,8 +233,8 @@ public class MemberUserServiceImpl implements MemberUserService {
                 .setScene(SmsSceneEnum.MEMBER_UPDATE_PASSWORD.getScene()).setUsedIp(getClientIP()));
 
         // 更新用户密码
-        memberUserMapper.updateById(MemberUserDO.builder().id(userId)
-                .password(passwordEncoder.encode(reqVO.getPassword())).build());
+        memberUserMapper.updateById(new MemberUserDO().setId(userId)
+                .setPassword(passwordEncoder.encode(reqVO.getPassword())));
     }
 
     @Override
@@ -212,10 +247,13 @@ public class MemberUserServiceImpl implements MemberUserService {
                 getClientIP()));
 
         // 更新密码
-        memberUserMapper.updateById(MemberUserDO.builder().id(user.getId())
-                .password(passwordEncoder.encode(reqVO.getPassword())).build());
+        memberUserMapper.updateById(new MemberUserDO().setId(user.getId())
+                .setPassword(passwordEncoder.encode(reqVO.getPassword())));
     }
 
+    /**
+     * 校验手机号对应的用户存在，并返回该用户
+     */
     private MemberUserDO validateUserExists(String mobile) {
         MemberUserDO user = memberUserMapper.selectByMobile(mobile);
         if (user == null) {
@@ -280,11 +318,8 @@ public class MemberUserServiceImpl implements MemberUserService {
         if (user == null) {
             return;
         }
-        // 如果 id 为空，说明不用比较是否为相同 id 的用户
-        if (id == null) {
-            throw exception(USER_MOBILE_USED, mobile);
-        }
-        if (!user.getId().equals(id)) {
+        // id 为空表示不排除任何用户；id 非空时，手机号属于其它用户才算被使用
+        if (ObjUtil.notEqual(user.getId(), id)) {
             throw exception(USER_MOBILE_USED, mobile);
         }
     }
@@ -298,11 +333,8 @@ public class MemberUserServiceImpl implements MemberUserService {
         if (user == null) {
             return;
         }
-        // 如果 id 为空，说明不用比较是否为相同 id 的用户
-        if (id == null) {
-            throw exception(USER_EMAIL_USED, email);
-        }
-        if (!user.getId().equals(id)) {
+        // id 为空表示不排除任何用户；id 非空时，邮箱属于其它用户才算被使用
+        if (ObjUtil.notEqual(user.getId(), id)) {
             throw exception(USER_EMAIL_USED, email);
         }
     }

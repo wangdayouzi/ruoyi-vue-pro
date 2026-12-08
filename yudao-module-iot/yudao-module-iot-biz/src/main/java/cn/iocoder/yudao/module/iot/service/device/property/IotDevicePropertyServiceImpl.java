@@ -8,6 +8,7 @@ import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.iot.controller.admin.device.vo.property.IotDevicePropertyHistoryListReqVO;
 import cn.iocoder.yudao.module.iot.controller.admin.device.vo.property.IotDevicePropertyRespVO;
 import cn.iocoder.yudao.module.iot.core.mq.message.IotDeviceMessage;
+import cn.iocoder.yudao.module.iot.core.util.IotDeviceMessageUtils;
 import cn.iocoder.yudao.module.iot.dal.dataobject.device.IotDeviceDO;
 import cn.iocoder.yudao.module.iot.dal.dataobject.device.IotDevicePropertyDO;
 import cn.iocoder.yudao.module.iot.dal.dataobject.product.IotProductDO;
@@ -121,23 +122,31 @@ public class IotDevicePropertyServiceImpl implements IotDevicePropertyService {
                 properties.put(identifier, convertedValue);
             }
         });
+        boolean spooled = IotDeviceMessageUtils.isSpooled(message);
         if (CollUtil.isEmpty(properties)) {
             log.error("[saveDeviceProperty][消息({}) 没有合法的属性]", message);
         } else {
-            // 2.1 保存设备属性【数据】
+            // 2.1 保存设备属性【数据】：补传的消息（网关离线暂存），以网关接收时刻作为历史时间
             devicePropertyDAO.insert(device, properties,
-                    System.currentTimeMillis(),
+                    spooled ? IotDeviceMessageUtils.getSpoolTimeNotAfterNow(message) : System.currentTimeMillis(),
                     LocalDateTimeUtil.toEpochMilli(message.getReportTime()));
 
-            // 2.2 保存设备属性【日志】
+            // 2.2 保存设备属性【日志】：补传的消息，只覆盖更早的值，不覆盖之后已经上报的最新值
             Map<String, IotDevicePropertyDO> properties2 = convertMap(properties.entrySet(), Map.Entry::getKey, entry ->
                     IotDevicePropertyDO.builder().value(entry.getValue()).updateTime(message.getReportTime()).build());
-            deviceDataRedisDAO.putAll(device.getId(), properties2);
+            if (spooled) {
+                deviceDataRedisDAO.putAllIfLater(device.getId(), properties2);
+            } else {
+                deviceDataRedisDAO.putAll(device.getId(), properties2);
+            }
         }
 
         // 2.3 提取 GeoLocation 并更新设备定位
         // 为什么 properties 为空，也要执行定位更新？因为可能上报的属性里，没有合法属性，但是包含 GeoLocation 定位属性
-        extractAndUpdateDeviceLocation(device, (Map<?, ?>) message.getParams());
+        // 特殊：补传的消息是历史定位，不更新设备当前的经纬度
+        if (!spooled) {
+            extractAndUpdateDeviceLocation(device, (Map<?, ?>) message.getParams());
+        }
     }
 
     private Object convertPropertyValue(IotDeviceMessage message, IotThingModelDO thingModel, Object value) {
@@ -146,12 +155,12 @@ public class IotDevicePropertyServiceImpl implements IotDevicePropertyService {
         try {
             Object convertedValue = thingModelService.convertThingModelPropertyValue(thingModel, value);
             if (convertedValue == null) {
-                log.warn("[saveDeviceProperty][消息({}) 的属性({}) 值({}) 无法转换为类型({})，跳过]",
+                log.warn("[convertPropertyValue][消息({}) 的属性({}) 值({}) 无法转换为类型({})，跳过]",
                         message, identifier, value, dataType);
             }
             return convertedValue;
         } catch (Exception e) {
-            log.error("[saveDeviceProperty][消息({}) 的属性({}) 值({}) 转换为类型({}) 异常，跳过]",
+            log.error("[convertPropertyValue][消息({}) 的属性({}) 值({}) 转换为类型({}) 异常，跳过]",
                     message, identifier, value, dataType, e);
             return null;
         }
@@ -200,6 +209,12 @@ public class IotDevicePropertyServiceImpl implements IotDevicePropertyService {
     }
 
     @Override
+    @Async
+    public void updateDeviceReportTimeIfLaterAsync(Long id, LocalDateTime reportTime) {
+        deviceReportTimeRedisDAO.updateIfLater(id, reportTime);
+    }
+
+    @Override
     public void updateDeviceServerIdAsync(Long id, String serverId) {
         if (StrUtil.isEmpty(serverId)) {
             return;
@@ -239,7 +254,7 @@ public class IotDevicePropertyServiceImpl implements IotDevicePropertyService {
 
         // 2. 更新设备定位
         deviceService.updateDeviceLocation(device, location[0], location[1]);
-        log.info("[extractAndUpdateGeoLocation][设备({}) 定位更新: lng={}, lat={}]",
+        log.info("[extractAndUpdateDeviceLocation][设备({}) 定位更新: lng={}, lat={}]",
                 device.getId(), location[0], location[1]);
     }
 
