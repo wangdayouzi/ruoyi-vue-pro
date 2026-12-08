@@ -75,7 +75,7 @@ public class KbNodeService {
     }
 
     public record NodeView(long id, long spaceId, Long parentId, NodeType type, String title, AclMode aclMode,
-                           long revision, Set<Action> actions) {
+                           long revision, Set<Action> actions, boolean draft) {
     }
 
     public record TreeView(Set<Action> rootActions, List<NodeView> nodes) {
@@ -367,7 +367,7 @@ public class KbNodeService {
         Tree tree = lockedTree(actor, id);
         var items = recyclableItems(tree, id, revision);
         if (expectedCount != null && expectedCount != items.size()) {
-            throw invalidParamException("目录内容已变化，请重新确认删除范围");
+            throw invalidParamException("节点内容已变化，请重新确认删除范围");
         }
         nodes.recycle(id, items.stream().map(Node::id).toList());
         audit(actor, tree.space().id(), id, "NODE_RECYCLED");
@@ -559,6 +559,9 @@ public class KbNodeService {
     private void requirePlacement(Tree tree, Long id, Action action) {
         if (id != null) {
             requireAction(tree, id, action);
+            if (tree.items().get(id).draft()) {
+                throw invalidParamException("请先发布父文档，再添加子节点");
+            }
         } else if (!has(tree.rootActions(), Action.VIEW) || !has(tree.rootActions(), action)) {
             throw exception(FORBIDDEN);
         }
@@ -580,7 +583,7 @@ public class KbNodeService {
 
     private NodeView view(Node node, long actions) {
         return node == null || !has(actions, Action.VIEW) ? null : new NodeView(node.id(), node.spaceId(), node.parentId(),
-                node.type(), node.title(), node.aclMode(), node.revision(), Action.fromMask(actions));
+                node.type(), node.title(), node.aclMode(), node.revision(), Action.fromMask(actions), node.draft());
     }
 
     private static boolean has(long actions, Action action) {

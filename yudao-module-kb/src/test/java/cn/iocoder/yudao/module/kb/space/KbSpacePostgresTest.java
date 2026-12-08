@@ -837,6 +837,39 @@ class KbSpacePostgresTest {
     }
 
     @Test
+    void addsChildrenToPublishedFilesAndDocumentsAndRestoresSubtree() throws Exception {
+        Principal owner = identity.resolve(10);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10)));
+        var parentFile = documents.stage(owner, space, null, "parent.txt", new ByteArrayInputStream(new byte[]{65}));
+        long parent = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, null,
+                "父文件", UUID.randomUUID(), KbDocumentStore.DocumentType.FILE, null, parentFile.id(), false)));
+        assertTrue(nodes.get(owner, parent).draft());
+        assertThrows(ServiceException.class, () -> tx.execute(status -> documents.create(owner,
+                new KbDocumentService.Create(space, parent, "未发布父文件的子文档", UUID.randomUUID(),
+                        KbDocumentStore.DocumentType.RICH_TEXT, "正文", null, true))));
+        tx.execute(status -> documents.update(owner, parent,
+                new KbDocumentService.Update(1, "父文件", null, null, true)));
+        assertFalse(nodes.get(owner, parent).draft());
+
+        long child = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, parent,
+                "子文档", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "正文", null, true)));
+        var attached = documents.stage(owner, space, child, "child.txt", new ByteArrayInputStream(new byte[]{66}));
+        long grandchild = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, child,
+                "子文件", UUID.randomUUID(), KbDocumentStore.DocumentType.FILE, null, attached.id(), true)));
+        assertEquals(parent, nodes.get(owner, child).parentId().longValue());
+        assertEquals(child, nodes.get(owner, grandchild).parentId().longValue());
+
+        long revision = nodes.get(owner, parent).revision();
+        assertEquals(3, nodes.recycleImpact(owner, parent, revision).documents());
+        tx.executeWithoutResult(status -> nodes.recycle(owner, parent, revision, 3));
+        assertThrows(ServiceException.class, () -> nodes.get(owner, grandchild));
+        tx.executeWithoutResult(status -> recycle.restore(owner, parent,
+                new KbRecycleService.Restore(space, null, revision + 1)));
+        assertEquals(parent, nodes.get(owner, child).parentId().longValue());
+        assertEquals(child, nodes.get(owner, grandchild).parentId().longValue());
+    }
+
+    @Test
     void searchesOnlyPublishedDocumentsWithinSelectedFolderSubtree() {
         Principal owner = identity.resolve(10);
         long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10)));
