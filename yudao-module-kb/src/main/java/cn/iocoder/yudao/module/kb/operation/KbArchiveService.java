@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import org.springframework.util.FileSystemUtils;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -68,7 +69,7 @@ public class KbArchiveService {
 
     public record Entry(long id, Long parentId, String title, NodeType type,
                         DocumentType documentType, boolean published, List<Revision> revisions,
-                        Map<String, String> attributes, List<String> labels) {
+                        Map<String, String> attributes, List<String> labels, Integer sortOrder) {
     }
 
     public record Revision(String title, String body, String file) {
@@ -98,7 +99,7 @@ public class KbArchiveService {
             for (var node : visible) {
                 if (node.type() == NodeType.FOLDER) {
                     entries.put(node.id(), new Entry(node.id(), node.parentId(), node.title(), node.type(),
-                            null, false, List.of(), Map.of(), List.of()));
+                            null, false, List.of(), Map.of(), List.of(), node.sortOrder()));
                     continue;
                 }
                 var document = documents.get(actor, node.id());
@@ -107,8 +108,19 @@ public class KbArchiveService {
                 boolean canDownload = node.actions().contains(Action.DOWNLOAD);
                 if (document.type() == DocumentType.FILE && !canDownload) continue;
                 var revisions = new ArrayList<Revision>();
-                List<Long> numbers = history ? documents.versions(actor, node.id()).stream()
-                        .map(KbDocumentStore.VersionHeader::versionNo).sorted().toList() : List.of(document.versionNo());
+                List<Long> numbers = new ArrayList<>();
+                boolean unpublished = document.publishedAt() == null;
+                boolean canEditDraft = unpublished && node.actions().contains(Action.EDIT);
+                if (history && !unpublished) {
+                    numbers.addAll(documents.versions(actor, node.id()).stream()
+                            .map(KbDocumentStore.VersionHeader::versionNo).sorted().toList());
+                } else {
+                    if (history && canEditDraft) {
+                        numbers.addAll(documents.legacyDrafts(actor, node.id()).stream()
+                                .map(KbDocumentStore.VersionHeader::versionNo).sorted(java.util.Comparator.reverseOrder()).toList());
+                    }
+                    numbers.add(document.versionNo());
+                }
                 for (long number : numbers) {
                     var version = documents.version(actor, node.id(), number);
                     KbDocumentStore.Attachment attachment = version.attachment() == null
@@ -127,17 +139,21 @@ public class KbArchiveService {
                     if (revisions.size() > MAX_ENTRIES) throw invalidParamException("版本数量超出归档限制");
                 }
                 var metadata = attributes.metadata(actor, node.id());
+                var draftMetadata = canEditDraft ? documents.draft(actor, node.id()).metadata() : null;
+                var values = draftMetadata == null ? metadata.values() : draftMetadata.values();
+                var labels = draftMetadata == null ? metadata.labels() : draftMetadata.labels();
                 Map<String, String> enabledValues = new LinkedHashMap<>();
                 for (var definition : metadata.definitions()) {
-                    String value = metadata.values().get(definition.code());
+                    String value = values.get(definition.code());
                     if (value != null) enabledValues.put(definition.code(), value);
                 }
                 entries.put(node.id(), new Entry(node.id(), node.parentId(), node.title(), node.type(),
-                        document.type(), document.publishedAt() != null, revisions, enabledValues, metadata.labels()));
+                        document.type(), !unpublished, revisions, enabledValues, labels, node.sortOrder()));
             }
             List<Entry> manifestEntries = entries.values().stream().map(entry -> new Entry(entry.id(),
                     entries.containsKey(entry.parentId()) ? entry.parentId() : null, entry.title(), entry.type(),
-                    entry.documentType(), entry.published(), entry.revisions(), entry.attributes(), entry.labels())).toList();
+                    entry.documentType(), entry.published(), entry.revisions(), entry.attributes(), entry.labels(),
+                    entry.sortOrder())).toList();
             byte[] manifest = json.writeValueAsBytes(new Manifest(FORMAT, manifestEntries, names));
             addSize(size, manifest.length);
             zip.putNextEntry(new ZipEntry("manifest.json"));
@@ -296,6 +312,7 @@ public class KbArchiveService {
         for (Entry node : manifest.nodes()) {
             if (node == null || node.id() <= 0 || !ids.add(node.id()) || node.type() == null
                     || node.title() == null || node.title().isBlank() || node.title().length() > 255
+                    || node.sortOrder() != null && node.sortOrder() < 0
                     || node.type() == NodeType.DOCUMENT && (node.documentType() == null || node.revisions() == null
                     || node.revisions().isEmpty() || node.revisions().size() > MAX_ENTRIES
                     || node.attributes() == null || node.attributes().size() > 200 || node.labels() == null
@@ -327,9 +344,32 @@ public class KbArchiveService {
             }
             if (pending.size() == remaining) throw invalidParamException("归档包含循环或缺失的父节点");
         }
+        restoreSiblingOrder(spaceId, parentId, manifest.nodes(), assigned);
         audit.audit(actor.userId(), actorOrganization(actor), spaceId,
                 "ARCHIVE_IMPORTED_" + count + "_NODES_" + assigned.size());
         return count;
+    }
+
+    private void restoreSiblingOrder(long spaceId, Long parentId, List<Entry> entries, Map<Long, Long> assigned) {
+        if (entries.stream().noneMatch(entry -> entry.sortOrder() != null)) return;
+        Map<Long, List<Entry>> siblings = new LinkedHashMap<>();
+        for (Entry entry : entries) {
+            Long targetParent = entry.parentId() == null ? parentId : assigned.get(entry.parentId());
+            siblings.computeIfAbsent(targetParent, ignored -> new ArrayList<>()).add(entry);
+        }
+        Set<Long> importedIds = new HashSet<>(assigned.values());
+        Map<Long, List<Long>> existing = new LinkedHashMap<>();
+        nodeStore.list(spaceId).stream().filter(node -> node.recycledAt() == null && !importedIds.contains(node.id()))
+                .sorted(KbNodeStore.DISPLAY_ORDER).forEach(node ->
+                        existing.computeIfAbsent(node.parentId(), ignored -> new ArrayList<>()).add(node.id()));
+        for (var group : siblings.entrySet()) {
+            if (group.getValue().stream().noneMatch(entry -> entry.sortOrder() != null)) continue;
+            List<Long> order = new ArrayList<>(existing.getOrDefault(group.getKey(), List.of()));
+            group.getValue().stream()
+                    .sorted(Comparator.comparing(Entry::sortOrder, Comparator.nullsLast(Comparator.naturalOrder())))
+                    .map(entry -> assigned.get(entry.id())).forEach(order::add);
+            nodeStore.reorderSiblings(order, null);
+        }
     }
 
     private Long actorOrganization(Principal actor) {
@@ -356,7 +396,7 @@ public class KbArchiveService {
                 });
             }
             if (index == 0) {
-                id = documents.create(actor, new KbDocumentService.Create(spaceId, parent, revision.title(),
+                id = documents.createForArchive(actor, new KbDocumentService.Create(spaceId, parent, revision.title(),
                         UUID.randomUUID(), item.documentType(), body, attachment, false));
                 var target = attributes.metadata(actor, id);
                 Map<String, String> values = new LinkedHashMap<>();
@@ -368,10 +408,11 @@ public class KbArchiveService {
                     attributes.update(actor, id, new KbAttributeService.Update(target.revision(), values, item.labels()));
                 }
             } else {
-                documents.update(actor, id, new KbDocumentService.Update(index, revision.title(), body, attachment, false));
+                documents.appendArchiveVersion(actor, id, new KbDocumentService.Update(index, revision.title(), body, attachment, false));
             }
         }
-        if (item.published()) documents.publishImported(actor, id, item.revisions().size());
+        if (item.published()) documents.publishCurrentVersion(actor, id, item.revisions().size());
+        else documents.archiveToDraft(actor, id);
         return id;
     }
 

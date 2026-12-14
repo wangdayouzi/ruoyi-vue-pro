@@ -5,6 +5,7 @@ import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.system.dal.dataobject.dept.DeptDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.RoleDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.UserRoleDO;
@@ -104,6 +105,28 @@ public class ThirdPartySyncService {
     @Value("${yudao.sync.dingtalk.auto-disable:true}")
     private boolean dingTalkAutoDisable;
 
+    public Map<Long, String> syncDingTalkTenants(DingTalkSyncStrategy strategy, List<Long> tenantIds) {
+        Map<Long, String> results = new LinkedHashMap<>();
+        if (tenantIds.isEmpty()) {
+            return results;
+        }
+        SocialClientDO client = buildClientFromJustAuth(strategy.getSocialType());
+        if (client == null || !strategy.validate(client)) {
+            String reason = client == null ? "跳过：justauth.type 未配置" : "跳过：钉钉客户端验证失败";
+            log.warn("[sync][DINGTALK] {}", reason);
+            tenantIds.forEach(tenantId -> results.put(tenantId, reason));
+            return results;
+        }
+        Map<Long, DingTalkSyncStrategy.TenantDirectory> directories = strategy.collectTenantDirectories(client, tenantIds);
+        for (Map.Entry<Long, DingTalkSyncStrategy.TenantDirectory> entry : directories.entrySet()) {
+            Long tenantId = entry.getKey();
+            TenantUtils.execute(tenantId, () -> {
+                results.put(tenantId, sync(strategy, client, entry.getValue()));
+            });
+        }
+        return results;
+    }
+
     /**
      * 执行同步
      * 部门、用户各自独立事务，一方失败不影响另一方
@@ -129,13 +152,21 @@ public class ThirdPartySyncService {
             return "跳过：钉钉客户端验证失败";
         }
 
-        // 先拉取部门（只调一次 API），再各自独立事务同步
+        return sync(strategy, client, null);
+    }
+
+    private String sync(ThirdPartySyncStrategy strategy, SocialClientDO client,
+                        DingTalkSyncStrategy.TenantDirectory directory) {
+        Integer socialType = strategy.getSocialType();
+        SocialTypeEnum typeEnum = SocialTypeEnum.valueOfType(socialType);
+        // 部门和人员各自独立事务写入。
         List<ThirdPartyDeptDTO> deptList;
         boolean departmentsComplete = false;
         Set<String> otherDeptIds = Set.of();
         try {
             if (strategy instanceof DingTalkSyncStrategy dingTalk) {
-                DingTalkSyncStrategy.DepartmentFetchResult result = dingTalk.fetchDepartmentsWithResult(client);
+                DingTalkSyncStrategy.DepartmentFetchResult result = directory == null
+                        ? dingTalk.fetchDepartmentsWithResult(client) : directory.departments();
                 departmentsComplete = result.complete();
                 otherDeptIds = result.otherDeptIds();
                 deptList = transactionTemplate.execute(status -> syncDepts(result.departments(), socialType));
@@ -169,7 +200,8 @@ public class ThirdPartySyncService {
                 userTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
             }
             userResult = userTransaction.execute(status ->
-                    syncUsers(strategy, client, socialType, syncedDeptList, directoryComplete, otherCompanyDepartments));
+                    syncUsers(strategy, client, socialType, syncedDeptList, directoryComplete, otherCompanyDepartments,
+                            directory == null ? null : directory.users()));
         } catch (Exception e) {
             log.error("[sync][{}] 用户同步失败", typeEnum, e);
             return "失败：用户同步异常(" + e.getClass().getSimpleName() + ")";
@@ -288,13 +320,15 @@ public class ThirdPartySyncService {
      * 同步用户
      */
     private UserSyncResult syncUsers(ThirdPartySyncStrategy strategy, SocialClientDO client,
-                            Integer socialType, List<ThirdPartyDeptDTO> deptList, boolean departmentsComplete, Set<String> otherDeptIds) {
+                            Integer socialType, List<ThirdPartyDeptDTO> deptList, boolean departmentsComplete,
+                            Set<String> otherDeptIds, DingTalkSyncStrategy.UserFetchResult collectedUsers) {
         // 优先使用带 deptList 的重载（避免重复拉取部门）
         List<ThirdPartyUserDTO> userList;
         // 非钉钉策略没有完整性校验，按完整处理
         boolean usersComplete = true;
         if (strategy instanceof DingTalkSyncStrategy dts) {
-            DingTalkSyncStrategy.UserFetchResult result = dts.fetchUsersWithResult(client, deptList, otherDeptIds);
+            DingTalkSyncStrategy.UserFetchResult result = collectedUsers == null
+                    ? dts.fetchUsersWithResult(client, deptList, otherDeptIds) : collectedUsers;
             userList = result.users();
             usersComplete = result.complete();
         } else {

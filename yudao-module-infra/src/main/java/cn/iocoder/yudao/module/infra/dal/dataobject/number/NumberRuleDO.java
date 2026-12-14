@@ -1,6 +1,6 @@
 package cn.iocoder.yudao.module.infra.dal.dataobject.number;
 
-import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import cn.iocoder.yudao.framework.tenant.core.db.TenantBaseDO;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -11,7 +11,7 @@ import lombok.EqualsAndHashCode;
 @KeySequence("infra_number_rule_seq")
 @Data
 @EqualsAndHashCode(callSuper = true)
-public class NumberRuleDO extends BaseDO {
+public class NumberRuleDO extends TenantBaseDO {
     @TableId
     private Long id;
     private String code;
@@ -21,6 +21,7 @@ public class NumberRuleDO extends BaseDO {
     private Long startNo;
     private Boolean yearlyReset;
     private Integer status;
+    private Boolean builtIn;
     private Long lastNo;
     private Integer lastYear;
     private String formatTemplate;

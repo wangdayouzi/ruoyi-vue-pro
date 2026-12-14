@@ -23,7 +23,7 @@ public interface ReagentClinicalMapper extends BaseMapperX<ReagentClinicalDO> {
     default PageResult<ReagentClinicalDO> selectPage(ReagentClinicalPageReqVO reqVO) {
         return selectPage(reqVO, new LambdaQueryWrapperX<ReagentClinicalDO>()
                 .apply(StringUtils.hasText(reqVO.getName()), "name ILIKE {0}", "%" + reqVO.getName() + "%")
-                .apply(StringUtils.hasText(reqVO.getNumber()), "number ILIKE {0}", "%" + reqVO.getNumber() + "%")
+                .apply(StringUtils.hasText(reqVO.getNumber()), "clinical_number ILIKE {0}", "%" + reqVO.getNumber() + "%")
                 .eqIfPresent(ReagentClinicalDO::getSponsorId, reqVO.getSponsorId())
                 .eqIfPresent(ReagentClinicalDO::getStatus, reqVO.getStatus())
                 .orderByDesc(ReagentClinicalDO::getSyncTime)
@@ -37,7 +37,7 @@ public interface ReagentClinicalMapper extends BaseMapperX<ReagentClinicalDO> {
                 .eq(ReagentClinicalDO::getStatus, 0)
                 .and(StrUtil.isNotBlank(keyword), w -> w
                         .apply("name ILIKE {0}", "%" + keyword + "%")
-                        .or().apply("number ILIKE {0}", "%" + keyword + "%"))
+                        .or().apply("clinical_number ILIKE {0}", "%" + keyword + "%"))
                 .orderByAsc(ReagentClinicalDO::getNumber)
                 .last("LIMIT 50"));
     }

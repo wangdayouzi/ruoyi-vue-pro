@@ -6,7 +6,13 @@ import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.org.KbSubjectService;
 import cn.iocoder.yudao.module.kb.org.KbSubjectService.Option;
 import cn.iocoder.yudao.module.kb.org.KbSubjectService.Scope;
+import cn.iocoder.yudao.module.kb.space.KbSpaceService.GrantInput;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -39,5 +45,16 @@ public class KbSubjectController {
                                              @RequestParam long orgId, @RequestParam SubjectType type,
                                              @RequestParam String keyword) {
         return success(subjects.search(identity.resolve(getLoginUserId()), scope, resourceId, orgId, type, keyword));
+    }
+    public record AdminSearch(Long spaceId, @NotNull @Size(max = 60) String keyword,
+                              @NotNull @Size(max = 500) List<@NotNull @Valid GrantInput> grants) {
+    }
+
+    @PostMapping("/admin-candidates")
+    @PreAuthorize("(#input.spaceId() == null && @ss.hasPermission('kb:space:create'))"
+            + " || (#input.spaceId() != null && @ss.hasPermission('kb:space:admin'))")
+    public CommonResult<List<Option>> searchAdmins(@Valid @RequestBody AdminSearch input) {
+        return success(subjects.searchAdmins(identity.resolve(getLoginUserId()), input.spaceId(),
+                input.keyword(), input.grants()));
     }
 }

@@ -493,7 +493,7 @@ public class KbSearchService {
 
     private String extracted(java.util.UUID id) {
         var file = id == null ? null : documents.attachment(id, false);
-        if (file == null || file.sizeBytes() > MAX_INDEXED_FILE_SIZE) return "";
+        if (file == null || file.sizeBytes() > MAX_INDEXED_FILE_SIZE || KbPrivateFiles.isVideoMime(file.contentType())) return "";
         try (var input = TikaInputStream.get(files.path(id))) {
             Metadata metadata = new Metadata();
             metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, file.filename());

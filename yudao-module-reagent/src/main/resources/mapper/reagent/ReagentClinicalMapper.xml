@@ -7,7 +7,7 @@
          源表已删除的行由 disableMissingBatch 统一停用。 -->
     <insert id="batchUpsertClinical">
         INSERT INTO reagent_clinical
-          (id, name, number, sponsor_id, is_upload, effective_date, version_number,
+          (id, name, clinical_number, sponsor_id, is_upload, effective_date, version_number,
            src_create_time, src_update_time, status, sync_batch, sync_time,
            tenant_id, creator, create_time, updater, update_time, deleted)
         VALUES
@@ -18,7 +18,7 @@
         </foreach>
         ON CONFLICT (id) DO UPDATE SET
           name = EXCLUDED.name,
-          number = EXCLUDED.number,
+          clinical_number = EXCLUDED.clinical_number,
           sponsor_id = EXCLUDED.sponsor_id,
           is_upload = EXCLUDED.is_upload,
           effective_date = EXCLUDED.effective_date,

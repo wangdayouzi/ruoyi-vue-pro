@@ -76,6 +76,7 @@ public class SampleLoanController {
 
     @GetMapping("/locations")
     @PermitAll
+    @TenantIgnore
     @Operation(summary = "获取站点可用楼层")
     public CommonResult<List<SampleLoanOptionRespVO>> getLocations(@RequestParam("site") String site) {
         return success(sampleLoanService.getLocationOptions(site));

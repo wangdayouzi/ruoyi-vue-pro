@@ -332,6 +332,7 @@ kb:
 yudao:
   kb:
     search-cron: "${KB_SEARCH_CRON:*/15 * * * * *}"
+    video-max-bytes: ${KB_VIDEO_MAX_BYTES:2147483648}
   opensearch:
     url: ${pms.knowledge.search.url:}
     username: ${pms.knowledge.search.username:}

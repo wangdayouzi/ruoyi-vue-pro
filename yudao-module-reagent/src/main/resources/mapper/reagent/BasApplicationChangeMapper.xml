@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.reagent.dal.mysql.BasApplicationChangeMapper">
+    <sql id="columns">c.*, a.document_no</sql>
+    <sql id="from">FROM form_bas_change c JOIN form_bas_application a
+        ON a.id=c.application_id AND a.tenant_id=c.tenant_id</sql>
+    <sql id="inbox">WHERE c.tenant_id=#{tenantId} AND c.notify_coordinator AND c.handled_at IS NULL</sql>
+    <select id="selectChange" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.BasApplicationChangeDO">
+        SELECT <include refid="columns"/> <include refid="from"/> WHERE c.tenant_id=#{tenantId} AND c.id=#{id}
+    </select>
+    <select id="selectHistory" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.BasApplicationChangeDO">
+        SELECT <include refid="columns"/> <include refid="from"/>
+        WHERE c.tenant_id=#{tenantId} AND c.application_id=CAST(#{applicationId} AS uuid) ORDER BY c.id DESC
+    </select>
+    <select id="selectFirstChange" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.BasApplicationChangeDO">
+        SELECT <include refid="columns"/> <include refid="from"/>
+        WHERE c.tenant_id=#{tenantId} AND c.application_id=CAST(#{applicationId} AS uuid) ORDER BY c.id LIMIT 1
+    </select>
+    <select id="selectInbox" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.BasApplicationChangeDO">
+        SELECT <include refid="columns"/> <include refid="from"/> <include refid="inbox"/>
+        ORDER BY (c.decision='PENDING') DESC,c.id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="countInbox" resultType="long">
+        SELECT count(*) FROM form_bas_change c <include refid="inbox"/>
+    </select>
+    <insert id="insertChange" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO form_bas_change(application_id,tenant_id,requested_by,before_no,after_no,
+            before_details,after_details,decision,notify_coordinator,regenerate,designation_version)
+        VALUES(CAST(#{applicationId} AS uuid),#{tenantId},#{requestedBy},#{beforeNo},#{afterNo},
+            CAST(#{beforeDetails} AS jsonb),CAST(#{afterDetails} AS jsonb),#{decision},
+            #{notifyCoordinator},#{regenerate},#{designationVersion})
+    </insert>
+    <update id="handleChange">
+        UPDATE form_bas_change SET decision=#{decision},designation_version=#{designationVersion},
+            handled_by=#{handledBy},handled_at=#{handledAt},handling_note=#{handlingNote}
+        WHERE tenant_id=#{tenantId} AND id=#{id} AND handled_at IS NULL
+    </update>
+</mapper>

@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.reagent.dal.dataobject;
 
 import cn.iocoder.yudao.framework.tenant.core.db.TenantBaseDO;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.*;
@@ -15,7 +16,7 @@ import java.time.LocalDateTime;
  *
  * @author yudao
  */
-@TableName("reagent_clinical")
+@TableName(value = "reagent_clinical", autoResultMap = true)
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Builder
@@ -30,7 +31,8 @@ public class ReagentClinicalDO extends TenantBaseDO {
     /** 临床方案名称 */
     private String name;
 
-    /** 临床方案编号 */
+    /** 临床方案编号（列名避开 JSqlParser 5.4 保留字 number；对外字段仍为 number） */
+    @TableField("clinical_number")
     private String number;
 
     /** 申办方ID */

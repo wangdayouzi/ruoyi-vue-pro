@@ -75,7 +75,7 @@ public class KbNodeService {
     }
 
     public record NodeView(long id, long spaceId, Long parentId, NodeType type, String title, AclMode aclMode,
-                           long revision, Set<Action> actions, boolean draft) {
+                           long revision, Set<Action> actions, boolean draft, Integer sortOrder) {
     }
 
     public record TreeView(Set<Action> rootActions, List<NodeView> nodes) {
@@ -144,7 +144,7 @@ public class KbNodeService {
         }
 
         private long inheritedActions(Node node, long parentActions, long cap) {
-            return node.aclMode() == AclMode.EXPLICIT
+            return !space.canManage() && node.aclMode() == AclMode.EXPLICIT
                     ? cap & union(grants.getOrDefault(node.id(), List.of())) : parentActions;
         }
 
@@ -193,10 +193,8 @@ public class KbNodeService {
 
     public TreeView tree(Principal actor, long spaceId) {
         Tree tree = treeFor(actor, spaceId);
-        return new TreeView(Action.fromMask(tree.rootActions()), tree.items().values().stream()
-                .map(node -> view(node, tree.actions(node.id()))).filter(Objects::nonNull)
-                .sorted(java.util.Comparator.comparing(NodeView::type).reversed()
-                        .thenComparing(NodeView::title).thenComparingLong(NodeView::id)).toList());
+        return new TreeView(Action.fromMask(tree.rootActions()), tree.items().values().stream().sorted(KbNodeStore.DISPLAY_ORDER)
+                .map(node -> view(node, tree.actions(node.id()))).filter(Objects::nonNull).toList());
     }
 
     public List<Long> visibleDocumentIds(Principal actor, long spaceId) {
@@ -291,6 +289,31 @@ public class KbNodeService {
             throw invalidParamException("此目录已有同名文件夹");
         }
         audit(actor, node.spaceId(), id, "NODE_RENAMED");
+    }
+
+    public record Reorder(@Positive long revision, @Positive long anchorId, boolean before) {
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void reorder(Principal actor, long id, Reorder input) {
+        Tree tree = lockedTree(actor, id);
+        Node moved = requireVersion(tree, id, input.revision(), Action.MOVE);
+        requirePlacement(tree, moved.parentId(), Action.MOVE);
+        requireAction(tree, input.anchorId(), Action.VIEW);
+        Node anchor = tree.items().get(input.anchorId());
+        if (id == anchor.id() || !Objects.equals(moved.parentId(), anchor.parentId())) {
+            throw invalidParamException("只能调整同级节点的顺序");
+        }
+
+        var order = tree.items().values().stream()
+                .filter(node -> node.recycledAt() == null && node.id() != id
+                        && Objects.equals(node.parentId(), moved.parentId()))
+                .sorted(KbNodeStore.DISPLAY_ORDER).map(Node::id)
+                .collect(Collectors.toCollection(ArrayList::new));
+        int anchorIndex = order.indexOf(anchor.id());
+        order.add(input.before() ? anchorIndex : anchorIndex + 1, id);
+        nodes.reorderSiblings(order, id);
+        audit(actor, moved.spaceId(), id, "NODE_REORDERED");
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -583,7 +606,7 @@ public class KbNodeService {
 
     private NodeView view(Node node, long actions) {
         return node == null || !has(actions, Action.VIEW) ? null : new NodeView(node.id(), node.spaceId(), node.parentId(),
-                node.type(), node.title(), node.aclMode(), node.revision(), Action.fromMask(actions), node.draft());
+                node.type(), node.title(), node.aclMode(), node.revision(), Action.fromMask(actions), node.draft(), node.sortOrder());
     }
 
     private static boolean has(long actions, Action action) {

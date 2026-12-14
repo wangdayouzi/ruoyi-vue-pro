@@ -7,7 +7,6 @@ import cn.iocoder.yudao.module.kb.content.KbDocumentService;
 import cn.iocoder.yudao.module.kb.content.KbMarkdown;
 import cn.iocoder.yudao.module.kb.content.KbDocumentStore.DocumentType;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
-import cn.iocoder.yudao.module.kb.framework.KbStore.Cover;
 import cn.iocoder.yudao.module.kb.node.KbNodeService;
 import cn.iocoder.yudao.module.kb.node.KbNodeStore.NodeType;
 import cn.iocoder.yudao.module.kb.review.KbReviewService;
@@ -17,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DuplicateKeyException;
@@ -64,7 +64,7 @@ public class KbTemplateService {
     }
 
     public record Save(@NotBlank @Size(max = 120) String name, @Size(max = 500) String description,
-                       boolean enabled, int sortOrder, @NotNull Cover cover,
+                       boolean enabled, int sortOrder, @NotNull @Pattern(regexp = KbStore.COVER_PATTERN) String cover,
                        @NotNull @Size(max = 30) List<@NotNull @Valid Starter> documents) {
     }
 
@@ -188,15 +188,15 @@ public class KbTemplateService {
     @Transactional(rollbackFor = Exception.class)
     public long createSpace(Principal actor, long templateId,
                                            KbSpaceService.Create creation) throws JsonProcessingException {
-        requireCreationOrganization(actor, creation.orgId());
-        store.lockOrganization(creation.orgId());
+        long orgId = spaces.creationOrganization(actor, creation.orgId()).id();
+        store.lockOrganization(orgId);
         var previous = store.existingRequest(actor.userId(), creation.requestId());
         if (previous != null) {
             boolean sameTemplate = templates.wasApplied(previous.id(), templateId);
-            if (!sameTemplate || previous.orgId() != creation.orgId()) throw invalidParamException("创建请求已用于其他知识库");
+            if (!sameTemplate || previous.orgId() != orgId) throw invalidParamException("创建请求已用于其他知识库");
             return previous.id();
         }
-        var template = templates.get(creation.orgId(), templateId, true);
+        var template = templates.get(orgId, templateId, true);
         if (template == null || !template.template().enabled()) throw exception(NOT_FOUND);
         var config = json.readValue(template.configuration(), Configuration.class);
         long id = spaces.create(actor, creation);

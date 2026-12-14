@@ -657,7 +657,7 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
     private void mockNumberRule() {
         when(libraryService.getLibrary(anyLong())).thenAnswer(invocation ->
                 new PmsKnowledgeLibraryDO().setId(invocation.getArgument(0)).setNumberRuleId(1L));
-        when(numberRuleApi.issue(eq(1L), eq("PMS_KB_DOCUMENT"), anyLong())).thenAnswer(invocation ->
+        when(numberRuleApi.issueForKnowledgeBinding(eq(1L), eq("PMS_KB_DOCUMENT"), anyLong())).thenAnswer(invocation ->
                 "TEST-" + invocation.getArgument(2));
     }
 

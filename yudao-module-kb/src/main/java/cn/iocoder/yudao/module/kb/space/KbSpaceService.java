@@ -9,12 +9,12 @@ import cn.iocoder.yudao.module.kb.auth.KbAuthorization.SubjectType;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Visibility;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
-import cn.iocoder.yudao.module.kb.framework.KbStore.Cover;
 import cn.iocoder.yudao.module.kb.framework.KbStore.Space;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
@@ -45,17 +45,18 @@ public class KbSpaceService {
     private final KbIdentityService identity;
 
     public record SpaceView(long id, long orgId, String name, String description, Visibility visibility,
-                            long revision, Set<Action> actions, boolean canManage, Cover cover, Instant createdAt) {
+                            long revision, Set<Action> actions, boolean canManage, String cover, Instant createdAt) {
     }
 
     public record GrantInput(@NotNull SubjectType subjectType, @Positive long subjectId,
                              boolean includeDescendants, @NotEmpty Set<@NotNull Action> actions, Instant expiresAt) {
     }
 
-    public record Create(@Positive long orgId, @NotBlank @Size(max = 120) String name,
+    public record Create(@Positive Long orgId, @NotBlank @Size(max = 120) String name,
                          @Size(max = 500) String description, @NotNull Visibility visibility,
                          @NotNull UUID requestId, @NotEmpty @Size(max = 100) List<@NotNull @Positive Long> admins,
-                         @NotNull @Size(max = 500) List<@NotNull @Valid GrantInput> grants, Cover cover) {
+                         @NotNull @Size(max = 500) List<@NotNull @Valid GrantInput> grants,
+                         @Pattern(regexp = KbStore.COVER_PATTERN) String cover) {
         public Create(long orgId, String name, String description, Visibility visibility,
                       UUID requestId, List<Long> admins, List<GrantInput> grants) {
             this(orgId, name, description, visibility, requestId, admins, grants, null);
@@ -64,7 +65,7 @@ public class KbSpaceService {
 
     public record Update(@Positive long revision, @NotBlank @Size(max = 120) String name,
                          @Size(max = 500) String description, @NotNull Visibility visibility,
-                         boolean revokePublicLinks, Cover cover) {
+                         boolean revokePublicLinks, @Pattern(regexp = KbStore.COVER_PATTERN) String cover) {
         public Update(long revision, String name, String description, Visibility visibility) {
             this(revision, name, description, visibility, false, null);
         }
@@ -86,8 +87,7 @@ public class KbSpaceService {
 
     public List<KbStore.DeletedSpace> deletedSpaces(Principal actor) {
         if (actor.platformAdmin()) return store.deletedSpaces();
-        return store.deletedSpaces(actor.userId()).stream()
-                .filter(space -> canAdministerOrganization(actor, space.orgId())).toList();
+        return store.deletedSpaces(actor.userId());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -101,7 +101,7 @@ public class KbSpaceService {
     @Transactional(rollbackFor = Exception.class)
     public void restoreSpace(Principal actor, long id, long revision) {
         var space = store.lockDeletedSpace(id);
-        if (space == null || !canManageSpace(actor, space.orgId(), store.admins(id).contains(actor.userId()))) {
+        if (space == null || !canManageSpace(actor, store.admins(id).contains(actor.userId()))) {
             throw exception(NOT_FOUND);
         }
         if (space.revision() != revision) throw exception(CONFLICT);
@@ -135,7 +135,7 @@ public class KbSpaceService {
 
     private SpaceView view(Principal actor, Space space, boolean admin, List<Grant> grants, Instant now) {
         long actions = KbAuthorization.spaceActions(actor, space.orgId(), space.visibility(), grants, now);
-        boolean manager = canManageSpace(actor, space.orgId(), admin);
+        boolean manager = canManageSpace(actor, admin);
         if (actions == 0 && !manager) {
             return null;
         }
@@ -147,24 +147,31 @@ public class KbSpaceService {
     /** Only enabled organizations can receive new spaces. */
     public List<KbStore.Organization> creationOrganizations(Principal actor) {
         return store.organizations().stream()
-                .filter(org -> actor.platformAdmin() || actor.organizations().contains(org.id())).toList();
+                .filter(org -> actor.platformAdmin() || org.virtualOrg() || actor.organizations().contains(org.id())).toList();
+    }
+
+    KbStore.Organization creationOrganization(Principal actor, Long orgId) {
+        return creationOrganizations(actor).stream()
+                .filter(org -> orgId == null ? org.virtualOrg()
+                        : org.id() == orgId && (actor.platformAdmin() || actor.organizations().contains(orgId)))
+                .findFirst().orElseThrow(() -> exception(FORBIDDEN));
     }
 
     @Transactional(rollbackFor = Exception.class)
     public long create(Principal actor, Create input) {
-        KbStore.Organization organization = creationOrganizations(actor).stream()
-                .filter(org -> org.id() == input.orgId()).findFirst().orElseThrow(() -> exception(FORBIDDEN));
+        KbStore.Organization organization = creationOrganization(actor, input.orgId());
         store.lockOrganization(organization.id());
         Space previous = store.existingRequest(actor.userId(), input.requestId());
         if (previous != null) {
-            return retryCreation(previous, input);
+            return retryCreation(previous, organization.id());
         }
         List<Long> admins = validatedAdmins(organization, input.admins());
         List<Grant> grants = validatedGrants(input.visibility(), input.grants());
-        Long id = store.createSpace(actor.userId(), input.orgId(), input.name().trim(), description(input.description()),
-                input.visibility(), input.requestId(), input.cover() == null ? Cover.BLUE : input.cover());
+        if (input.orgId() == null) validateAdminCandidates(admins, Set.of(), organization.id(), input.visibility(), grants);
+        Long id = store.createSpace(actor.userId(), organization.id(), input.name().trim(), description(input.description()),
+                input.visibility(), input.requestId(), input.cover() == null ? "BLUE" : input.cover());
         if (id == null) {
-            return retryCreation(store.existingRequest(actor.userId(), input.requestId()), input);
+            return retryCreation(store.existingRequest(actor.userId(), input.requestId()), organization.id());
         }
         store.replaceAdmins(id, admins);
         store.replaceGrants(id, grants);
@@ -172,8 +179,8 @@ public class KbSpaceService {
         return id;
     }
 
-    private long retryCreation(Space previous, Create input) {
-        if (previous == null || previous.orgId() != input.orgId()) {
+    private long retryCreation(Space previous, long orgId) {
+        if (previous == null || previous.orgId() != orgId) {
             throw exception(CONFLICT);
         }
         return previous.id();
@@ -229,7 +236,7 @@ public class KbSpaceService {
     @Transactional(rollbackFor = Exception.class)
     public void replaceAdministrators(Principal actor, long id, UpdateAdmins input) {
         Space space = requireAdministrator(actor, id, input.revision());
-        replaceAdministrators(actor, space, input.admins());
+        replaceAdministrators(actor, space, input.admins(), false);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -241,18 +248,17 @@ public class KbSpaceService {
         if (space == null) {
             throw exception(NOT_FOUND);
         }
-        KbStore.Organization org = store.organizations().stream().filter(item -> item.id() == space.orgId())
-                .findFirst().orElseThrow(() -> exception(FORBIDDEN));
-        if (space.revision() != input.revision() || store.admins(id).stream().anyMatch(user -> activeAdministrator(org, user))) {
+        if (space.revision() != input.revision() || store.admins(id).stream().anyMatch(identity::enabledAccount)) {
             throw exception(CONFLICT);
         }
-        replaceAdministrators(actor, space, input.admins());
+        replaceAdministrators(actor, space, input.admins(), true);
     }
 
-    private void replaceAdministrators(Principal actor, Space space, List<Long> administrators) {
-        KbStore.Organization org = store.organizations().stream().filter(item -> item.id() == space.orgId())
-                .findFirst().orElseThrow(() -> exception(FORBIDDEN));
-        store.replaceAdmins(space.id(), validatedAdmins(org, administrators));
+    private void replaceAdministrators(Principal actor, Space space, List<Long> administrators, boolean recovery) {
+        List<Long> admins = administrators.stream().distinct().toList();
+        validateAdminCandidates(admins, recovery ? Set.copyOf(admins) : Set.copyOf(store.admins(space.id())), space.orgId(),
+                space.visibility(), store.grants(space.id()));
+        store.replaceAdmins(space.id(), admins);
         store.bumpSpace(space.id());
         audit(actor, space.id(), "SPACE_ADMINISTRATORS_UPDATED");
     }
@@ -262,7 +268,7 @@ public class KbSpaceService {
         if (space == null) {
             throw exception(NOT_FOUND);
         }
-        if (!canManageSpace(actor, space.orgId(), store.admins(id).contains(actor.userId()))) {
+        if (!canManageSpace(actor, store.admins(id).contains(actor.userId()))) {
             get(actor, id);
             throw exception(FORBIDDEN);
         }
@@ -288,13 +294,32 @@ public class KbSpaceService {
                 && (org.virtualOrg() || identity.resolve(userId).organizations().contains(org.id()));
     }
 
-    private boolean canManageSpace(Principal actor, long orgId, boolean libraryAdmin) {
-        return actor.platformAdmin() || (libraryAdmin && canAdministerOrganization(actor, orgId));
+    private boolean canManageSpace(Principal actor, boolean libraryAdmin) {
+        return actor.platformAdmin() || libraryAdmin;
     }
 
-    private boolean canAdministerOrganization(Principal actor, long orgId) {
-        return actor.organizations().contains(orgId)
-                || store.organizations().stream().anyMatch(org -> org.id() == orgId && org.virtualOrg());
+    public java.util.function.LongPredicate adminCandidates(Principal actor, Long spaceId, List<GrantInput> proposed) {
+        if (spaceId == null) {
+            long orgId = creationOrganization(actor, null).id();
+            List<Grant> grants = validatedGrants(proposed);
+            return user -> isAdminCandidate(user, orgId, Visibility.GRANTED, grants);
+        }
+        Space space = requireAdministrator(actor, spaceId, null);
+        List<Grant> grants = store.grants(spaceId);
+        return user -> isAdminCandidate(user, space.orgId(), space.visibility(), grants);
+    }
+
+    private void validateAdminCandidates(List<Long> admins, Set<Long> existing, long orgId,
+                                         Visibility visibility, List<Grant> grants) {
+        if (admins.isEmpty() || admins.stream().anyMatch(user -> !identity.enabledAccount(user)
+                || !existing.contains(user) && !isAdminCandidate(user, orgId, visibility, grants))) {
+            throw invalidParamException("请至少选择一位有效管理员，新管理员须在库级发现授权范围内");
+        }
+    }
+
+    private boolean isAdminCandidate(long user, long orgId, Visibility visibility, List<Grant> grants) {
+        return (KbAuthorization.spaceActions(identity.resolve(user), orgId, visibility, grants, Instant.now())
+                & Action.DISCOVER.bit()) != 0;
     }
 
     private List<Grant> validatedGrants(Visibility visibility, Collection<GrantInput> grants) {

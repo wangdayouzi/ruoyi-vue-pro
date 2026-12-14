@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.infra.dal.dataobject.number.NumberRuleDO;
 import cn.iocoder.yudao.module.infra.dal.mysql.number.NumberIssueMapper;
 import cn.iocoder.yudao.module.infra.dal.mysql.number.NumberRuleMapper;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -41,6 +42,53 @@ class NumberRuleServiceTest {
     }
 
     @Test
+    void issueByCodeUsesCurrentTenantAndRecordsRuleCode() {
+        TenantContextHolder.setTenantId(123L);
+        try {
+            when(ruleMapper.selectByCodeForUpdate(123L, "PURCHASE_ORDER"))
+                    .thenReturn(new NumberRuleDO().setId(2L).setStatus(0).setPrefix("SH-")
+                            .setDigits(4).setStartNo(1L).setLastNo(7L));
+            assertEquals("SH-0008", service.issueByCode("PURCHASE_ORDER", 55L));
+            ArgumentCaptor<NumberIssueDO> issue = ArgumentCaptor.forClass(NumberIssueDO.class);
+            verify(issueMapper).insert(issue.capture());
+            assertEquals("PURCHASE_ORDER", issue.getValue().getBizType());
+            assertEquals(2L, issue.getValue().getRuleId());
+        } finally {
+            TenantContextHolder.clear();
+        }
+    }
+
+    @Test
+    void builtInRuleCannotBeDisabledOrRenamed() {
+        when(ruleMapper.selectForUpdate(1L)).thenReturn(
+                new NumberRuleDO().setId(1L).setBuiltIn(true).setCode("PURCHASE_ORDER"));
+        var input = new NumberRuleDO().setId(1L).setCode("PURCHASE_ORDER").setName("采购单")
+                .setDigits(4).setStartNo(1L).setBuiltIn(false).setStatus(1);
+        assertEquals("系统内置规则不能停用",
+                assertThrows(ServiceException.class, () -> service.save(input, true)).getMessage());
+        input.setStatus(0).setCode("NEW_CODE");
+        assertEquals("系统内置规则不能修改编码",
+                assertThrows(ServiceException.class, () -> service.save(input, true)).getMessage());
+    }
+
+    @Test
+    void knowledgeBindingIssuesInTheRuleOwnersTenant() {
+        TenantContextHolder.setTenantId(124L);
+        try {
+            when(ruleMapper.selectEnabledRuleTenant(2L)).thenReturn(123L);
+            when(ruleMapper.selectForUpdate(2L)).thenAnswer(call -> {
+                assertEquals(123L, TenantContextHolder.getTenantId());
+                return new NumberRuleDO().setId(2L).setStatus(0).setPrefix("SH-")
+                        .setDigits(4).setStartNo(1L).setLastNo(7L);
+            });
+            assertEquals("SH-0008", service.issueForKnowledgeBinding(2L, "PMS_KB_DOCUMENT", 55L));
+            assertEquals(124L, TenantContextHolder.getTenantId());
+        } finally {
+            TenantContextHolder.clear();
+        }
+    }
+
+    @Test
     void issueRejectsExhaustedRule() {
         when(ruleMapper.selectForUpdate(1L)).thenReturn(new NumberRuleDO().setId(1L).setStatus(0)
                 .setPrefix("Q-").setDigits(2).setStartNo(1L).setLastNo(99L).setYearlyReset(false));
@@ -52,7 +100,7 @@ class NumberRuleServiceTest {
     @Test
     void startingNumberMustFitConfiguredDigits() {
         ServiceException error = assertThrows(ServiceException.class, () -> service.save(new NumberRuleDO()
-                .setCode("TEST").setName("测试").setDigits(2).setStartNo(100L)));
+                .setCode("TEST").setName("测试").setDigits(2).setStartNo(100L), false));
         assertEquals(400, error.getCode());
     }
 

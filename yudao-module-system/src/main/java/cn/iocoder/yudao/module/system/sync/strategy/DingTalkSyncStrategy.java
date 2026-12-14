@@ -5,7 +5,9 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpResponse;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.system.dal.dataobject.social.SocialClientDO;
 import cn.iocoder.yudao.module.system.enums.social.SocialTypeEnum;
 import cn.iocoder.yudao.module.system.service.tenant.CompanyTenantAccountScope;
@@ -17,9 +19,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -138,24 +143,54 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
     /** 拉取部门并记录结果是否完整，便于排查通讯录同步异常。 */
     public DepartmentFetchResult fetchDepartmentsWithResult(SocialClientDO client) {
         if (!shouldSyncCurrentTenant()) return new DepartmentFetchResult(List.of(), false, Set.of());
-        DepartmentTreeSnapshot snapshot = departmentTrees.compute(client.getClientId(), (appKey, existing) -> {
+        return selectDepartments(fetchDepartmentTree(client));
+    }
+
+    public Map<Long, TenantDirectory> collectTenantDirectories(SocialClientDO client, List<Long> tenantIds) {
+        DepartmentTreeSnapshot tree = fetchDepartmentTree(client);
+        Map<String, Optional<ThirdPartyUserDTO>> userDetails = new HashMap<>();
+        Map<Long, TenantDirectory> directories = new LinkedHashMap<>();
+        for (Long tenantId : tenantIds) {
+            TenantUtils.execute(tenantId, () -> {
+                DepartmentFetchResult departments = selectDepartments(tree);
+                UserFetchResult users = new UserFetchResult(List.of(), departments.complete());
+                if (!departments.departments().isEmpty()) {
+                    try {
+                        users = fetchUsersWithResult(client, departments.departments(), departments.otherDeptIds(), userDetails);
+                    } catch (RuntimeException ex) {
+                        log.error("[DingTalk][fetchUsers] 租户 {} 人员采集异常，本轮跳过人员同步", tenantId, ex);
+                        users = new UserFetchResult(List.of(), false);
+                    }
+                }
+                directories.put(tenantId, new TenantDirectory(departments, users));
+            });
+        }
+        return directories;
+    }
+
+    private DepartmentTreeSnapshot fetchDepartmentTree(SocialClientDO client) {
+        return departmentTrees.compute(client.getClientId(), (appKey, existing) -> {
             if (existing != null && System.currentTimeMillis() < existing.reuseUntil()) {
                 return existing;
             }
             String token = getAccessToken(client);
             List<ThirdPartyDeptDTO> departments = new ArrayList<>();
             boolean complete = token != null && fetchDeptTree(token, 1L, departments);
+            if (!complete) {
+                log.error("[DingTalk][fetchDepartments] 部门树拉取不完整（已拉取 {} 个部门），本轮跳过同步，请检查钉钉接口限流/网络/通讯录权限",
+                        departments.size());
+            }
             long reuseMs = complete ? DEPARTMENT_TREE_REUSE_MS : DEPARTMENT_FAILURE_REUSE_MS;
             return new DepartmentTreeSnapshot(List.copyOf(departments), complete,
                     System.currentTimeMillis() + reuseMs);
         });
+    }
+
+    private DepartmentFetchResult selectDepartments(DepartmentTreeSnapshot snapshot) {
         List<ThirdPartyDeptDTO> result = snapshot.departments();
         boolean complete = snapshot.complete();
         log.info("[DingTalk][fetchDepartments] 共拉取 {} 个部门，完整性={}", result.size(), complete);
         if (!complete) {
-            // 部门树不完整时无法保证上海/宁波的切分正确，本轮直接跳过；这里用 error 明确记录，避免只留一条 info
-            log.error("[DingTalk][fetchDepartments] 部门树拉取不完整（已拉取 {} 个部门），本轮跳过同步，请检查钉钉接口限流/网络/通讯录权限",
-                    result.size());
             return new DepartmentFetchResult(List.of(), false, Set.of());
         }
 
@@ -205,6 +240,12 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
      * 拉取用户并记录结果是否完整，接口失败时保留已拉取的数据及异常日志。
      */
     public UserFetchResult fetchUsersWithResult(SocialClientDO client, List<ThirdPartyDeptDTO> depts, Set<String> otherDeptIds) {
+        return fetchUsersWithResult(client, depts, otherDeptIds, new HashMap<>());
+    }
+
+    private UserFetchResult fetchUsersWithResult(SocialClientDO client, List<ThirdPartyDeptDTO> depts,
+                                                Set<String> otherDeptIds,
+                                                Map<String, Optional<ThirdPartyUserDTO>> userDetails) {
         if (CollUtil.isEmpty(depts)) {
             log.warn("[DingTalk][fetchUsers] 部门列表为空，跳过用户拉取");
             return new UserFetchResult(List.of(), false);
@@ -221,13 +262,13 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
                 log.info("[DingTalk][fetchUsers] 进度: {}/{} 个部门, 已收集 {} 个用户",
                         deptIdx, depts.size(), result.size());
             }
-            if (!fetchUsersByDept(token, Long.parseLong(dept.getSourceDeptId()), result, seen, otherDeptIds)) {
+            if (!fetchUsersByDept(token, Long.parseLong(dept.getSourceDeptId()), result, seen, otherDeptIds, userDetails)) {
                 complete = false;
             }
         }
         // 根部门也可能直接挂载用户；放在子部门之后，避免覆盖已有的具体部门归属。
         boolean includeRoot = !tenantEnabled || TenantContextHolder.getRequiredTenantId() == NINGBO_TENANT_ID;
-        if (includeRoot && !fetchUsersByDept(token, 1L, result, seen, otherDeptIds)) {
+        if (includeRoot && !fetchUsersByDept(token, 1L, result, seen, otherDeptIds, userDetails)) {
             complete = false;
         }
 
@@ -299,8 +340,12 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
      */
     private DepartmentChildrenFetchResult fetchSubDepts(String token, Long deptId) {
         JsonNode json = requestDirectory(DEPT_LISTSUB_URL, token, Map.of("dept_id", deptId));
-        return !directoryRequestSucceeded(json) ? new DepartmentChildrenFetchResult(List.of(), false)
-                : parseSubDepts(json.get("result"));
+        DepartmentChildrenFetchResult result = directoryRequestSucceeded(json)
+                ? parseSubDepts(json.get("result")) : new DepartmentChildrenFetchResult(List.of(), false);
+        if (!result.complete()) {
+            log.warn("[DingTalk][fetchSubDepts] deptId={} 子部门拉取失败或响应缺少有效 result", deptId);
+        }
+        return result;
     }
 
     private boolean directoryRequestSucceeded(JsonNode json) {
@@ -364,7 +409,8 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
     // ==================== 用户 ====================
 
     private boolean fetchUsersByDept(String token, Long deptId,
-                                     List<ThirdPartyUserDTO> result, Set<String> seenUserIds, Set<String> otherDeptIds) {
+                                     List<ThirdPartyUserDTO> result, Set<String> seenUserIds, Set<String> otherDeptIds,
+                                     Map<String, Optional<ThirdPartyUserDTO>> userDetails) {
         int cursor = 0;
         int size = 100;
 
@@ -391,7 +437,8 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
                 if (!seenUserIds.add(userId)) continue; // 去重
 
                 // 拉取用户详情（含手机号、unionid）
-                ThirdPartyUserDTO dto = fetchUserDetail(token, userId);
+                ThirdPartyUserDTO dto = userDetails.computeIfAbsent(userId,
+                        id -> Optional.ofNullable(fetchUserDetail(token, id))).orElse(null);
                 if (dto != null) {
                     if (tenantEnabled && (!dto.getDeptIds().contains(String.valueOf(deptId))
                             || dto.getDeptIds().stream().anyMatch(otherDeptIds::contains))) {
@@ -399,10 +446,9 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
                         continue;
                     }
                     // 补充部门信息
-                    List<String> deptIds = new ArrayList<>();
-                    deptIds.add(String.valueOf(deptId));
-                    dto.setDeptIds(deptIds);
-                    result.add(dto);
+                    ThirdPartyUserDTO scopedUser = BeanUtils.toBean(dto, ThirdPartyUserDTO.class);
+                    scopedUser.setDeptIds(List.of(String.valueOf(deptId)));
+                    result.add(scopedUser);
                 } else {
                     return false;
                 }
@@ -477,5 +523,7 @@ public class DingTalkSyncStrategy implements ThirdPartySyncStrategy {
     private record DepartmentChildrenFetchResult(List<ThirdPartyDeptDTO> departments, boolean complete) {}
 
     public record UserFetchResult(List<ThirdPartyUserDTO> users, boolean complete) {}
+
+    public record TenantDirectory(DepartmentFetchResult departments, UserFetchResult users) {}
 
 }

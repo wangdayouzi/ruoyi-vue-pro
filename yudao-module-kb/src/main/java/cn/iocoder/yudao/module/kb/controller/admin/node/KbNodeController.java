@@ -77,6 +77,13 @@ public class KbNodeController {
         return success(true);
     }
 
+    @PutMapping("/reorder")
+    @PreAuthorize("@ss.hasPermission('kb:node:update')")
+    public CommonResult<Boolean> reorder(@RequestParam long id, @Valid @RequestBody KbNodeService.Reorder input) {
+        nodes.reorder(actor(), id, input);
+        return success(true);
+    }
+
     @GetMapping("/move-spaces")
     @PreAuthorize("@ss.hasPermission('kb:node:update')")
     public CommonResult<List<KbNodeService.MoveSpace>> moveSpaces(@RequestParam long id) {

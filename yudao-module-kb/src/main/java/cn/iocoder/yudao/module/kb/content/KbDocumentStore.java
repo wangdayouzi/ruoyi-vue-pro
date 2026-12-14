@@ -26,6 +26,9 @@ public class KbDocumentStore {
     public record VersionHeader(long versionNo, String title, long editorId, Instant editedAt) {
     }
 
+    public record Draft(UUID id, Version content, String metadata) {
+    }
+
     public record Attachment(UUID id, long stagedBy, long spaceId, Long parentId, String filename,
                              String contentType, long sizeBytes, Long boundNodeId, Instant createdAt) {
     }
@@ -59,16 +62,67 @@ public class KbDocumentStore {
     }
 
     public Version version(long id, long versionNo) {
+        if (versionNo == 0) {
+            Draft draft = draft(id);
+            return draft == null ? null : draft.content();
+        }
         return jdbc.query("SELECT * FROM kb_document_version WHERE node_id=? AND version_no=?", VERSION,
                 id, versionNo).stream().findFirst().orElse(null);
     }
 
-    public List<VersionHeader> versions(long id) {
+    public List<VersionHeader> versions(long id, boolean legacyDrafts) {
         return jdbc.query("""
                 SELECT version_no,title,editor_id,edited_at FROM kb_document_version WHERE node_id=?
-                ORDER BY version_no DESC
+                AND (version_no < 0) = ? ORDER BY abs(version_no) DESC
                 """, (row, index) -> new VersionHeader(row.getLong(1), row.getString(2), row.getLong(3),
-                        instant(row.getTimestamp(4))), id);
+                        instant(row.getTimestamp(4))), id, legacyDrafts);
+    }
+
+    public Draft draft(long id) {
+        return jdbc.query("SELECT *,0 AS version_no FROM kb_document_draft WHERE node_id=?",
+                (row, index) -> new Draft(row.getObject("id", UUID.class),
+                        VERSION.mapRow(row, index), row.getString("metadata")), id).stream().findFirst().orElse(null);
+    }
+
+    public void saveDraft(long id, String title, String body, UUID attachment, long editor, String metadata,
+                          List<UUID> images, boolean unpublished) {
+        jdbc.update("""
+                INSERT INTO kb_document_draft(node_id,id,title,body,attachment_id,editor_id,metadata)
+                VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT (node_id) DO UPDATE SET title=EXCLUDED.title,body=EXCLUDED.body,
+                    attachment_id=EXCLUDED.attachment_id,editor_id=EXCLUDED.editor_id,
+                    metadata=COALESCE(EXCLUDED.metadata,kb_document_draft.metadata),edited_at=CURRENT_TIMESTAMP
+                """, id, UUID.randomUUID(), title, body, attachment, editor, metadata);
+        jdbc.update("DELETE FROM kb_document_draft_image WHERE node_id=?", id);
+        jdbc.batchUpdate("INSERT INTO kb_document_draft_image(node_id,attachment_id) VALUES (?,?)",
+                images.stream().map(image -> new Object[]{id, image}).toList());
+        jdbc.update("UPDATE kb_node SET revision=revision+1,title=CASE WHEN ? THEN ? ELSE title END WHERE id=?",
+                unpublished, title, id);
+        releaseUnusedAttachments(id);
+    }
+
+    public void deleteDraft(long id) {
+        jdbc.update("DELETE FROM kb_document_draft WHERE node_id=?", id);
+        releaseUnusedAttachments(id);
+    }
+
+    public void moveVersionsToLegacyDrafts(long id) {
+        jdbc.update("""
+                DELETE FROM kb_document_version v USING kb_document d
+                WHERE d.node_id=? AND d.published_at IS NULL AND v.node_id=d.node_id AND v.version_no=d.version_no
+                """, id);
+        jdbc.update("UPDATE kb_document_version SET version_no=-version_no WHERE node_id=? AND version_no>0", id);
+        jdbc.update("UPDATE kb_document SET version_no=0 WHERE node_id=? AND published_at IS NULL", id);
+    }
+
+    private void releaseUnusedAttachments(long id) {
+        jdbc.update("""
+                UPDATE kb_attachment a SET bound_node_id=NULL,created_at=CURRENT_TIMESTAMP WHERE a.bound_node_id=?
+                AND NOT EXISTS (SELECT 1 FROM kb_document_version v WHERE v.node_id=? AND v.attachment_id=a.id)
+                AND NOT EXISTS (SELECT 1 FROM kb_version_image i WHERE i.node_id=? AND i.attachment_id=a.id)
+                AND NOT EXISTS (SELECT 1 FROM kb_document_draft d WHERE d.node_id=? AND d.attachment_id=a.id)
+                AND NOT EXISTS (SELECT 1 FROM kb_document_draft_image i WHERE i.node_id=? AND i.attachment_id=a.id)
+                """, id, id, id, id, id);
     }
 
     public Attachment attachment(UUID id, boolean lock) {
@@ -91,9 +145,9 @@ public class KbDocumentStore {
         jdbc.update("UPDATE kb_attachment SET bound_node_id=? WHERE id=?", nodeId, id);
     }
 
-    public void insert(long id, long spaceId, DocumentType type) {
-        jdbc.update("INSERT INTO kb_document(node_id,space_id,document_type,version_no) VALUES (?,?,?,1)",
-                id, spaceId, type.name());
+    public void insert(long id, long spaceId, DocumentType type, long versionNo) {
+        jdbc.update("INSERT INTO kb_document(node_id,space_id,document_type,version_no) VALUES (?,?,?,?)",
+                id, spaceId, type.name(), versionNo);
         jdbc.update("UPDATE kb_node SET draft=true WHERE id=?", id);
     }
 
@@ -110,6 +164,11 @@ public class KbDocumentStore {
     }
 
     public boolean hasImage(long id, long version, UUID file) {
+        if (version == 0) {
+            return Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM kb_document_draft_image WHERE node_id=? AND attachment_id=?)
+                    """, Boolean.class, id, file));
+        }
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM kb_version_image WHERE node_id=? AND version_no=? AND attachment_id=?)
                 """, Boolean.class, id, version, file));

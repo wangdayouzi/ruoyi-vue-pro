@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -23,8 +24,14 @@ public class KbNodeStore {
     public enum AclMode { INHERIT, EXPLICIT }
 
     public record Node(long id, long spaceId, Long parentId, NodeType type, String title,
-                       AclMode aclMode, long revision, long createdBy, Instant createdAt, Instant recycledAt, boolean draft) {
+                       AclMode aclMode, long revision, long createdBy, Instant createdAt, Instant recycledAt, boolean draft, Integer sortOrder) {
     }
+
+    public static final Comparator<Node> DISPLAY_ORDER = Comparator
+            .comparing(Node::sortOrder, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(Node::type, Comparator.reverseOrder())
+            .thenComparing(Node::title)
+            .thenComparingLong(Node::id);
 
     public record NodeGrant(long nodeId, Grant grant) {
     }
@@ -35,7 +42,7 @@ public class KbNodeStore {
                 NodeType.valueOf(row.getString("node_type")), row.getString("title"),
                 AclMode.valueOf(row.getString("acl_mode")), row.getLong("revision"), row.getLong("created_by"),
                 row.getTimestamp("created_at").toInstant(), recycled == null ? null : recycled.toInstant(),
-                row.getBoolean("draft"));
+                row.getBoolean("draft"), row.getObject("sort_order", Integer.class));
     };
     private static final RowMapper<Grant> GRANT = (row, index) -> {
         Timestamp expires = row.getTimestamp("expires_at");
@@ -91,12 +98,20 @@ public class KbNodeStore {
         jdbc.update("UPDATE kb_node SET title=?,revision=revision+1 WHERE id=?", title, id);
     }
 
+    public void reorderSiblings(List<Long> order, Long movedId) {
+        jdbc.batchUpdate("""
+                UPDATE kb_node SET sort_order=?,revision=revision+CASE WHEN id=? THEN 1 ELSE 0 END
+                WHERE id=? AND (sort_order IS DISTINCT FROM ? OR id=?)
+                """, java.util.stream.IntStream.range(0, order.size())
+                .mapToObj(i -> new Object[]{i, movedId, order.get(i), i, movedId}).toList());
+    }
+
     public void move(long id, long targetSpace, Long targetParent, Collection<Long> descendants) {
         if (!descendants.isEmpty()) {
             namedJdbc.update("UPDATE kb_node SET space_id=:spaceId,revision=revision+1 WHERE id IN (:ids)",
                     Map.of("spaceId", targetSpace, "ids", descendants));
         }
-        jdbc.update("UPDATE kb_node SET space_id=?,parent_id=?,revision=revision+1 WHERE id=?", targetSpace, targetParent, id);
+        jdbc.update("UPDATE kb_node SET space_id=?,parent_id=?,sort_order=NULL,revision=revision+1 WHERE id=?", targetSpace, targetParent, id);
     }
 
     public void recycle(long rootId, Collection<Long> ids) {

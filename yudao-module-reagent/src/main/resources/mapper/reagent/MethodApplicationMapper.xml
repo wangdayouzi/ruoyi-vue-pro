@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.reagent.dal.mysql.MethodApplicationMapper">
+    <sql id="filter">
+        WHERE a.tenant_id=#{tenantId}
+        <if test="ownerId != null">AND a.applicant_id=#{ownerId}</if>
+        <if test="filter.applicantId != null">AND a.applicant_id=#{filter.applicantId}</if>
+        <if test="filter.keyword != null and filter.keyword != ''">
+            AND (strpos(lower(a.method_no),lower(#{filter.keyword}))>0
+                OR strpos(lower(a.draft_no),lower(#{filter.keyword}))>0
+                OR strpos(lower(a.sponsor),lower(#{filter.keyword}))>0
+                OR strpos(lower(a.analyte),lower(#{filter.keyword}))>0
+                OR strpos(lower(a.method_title),lower(#{filter.keyword}))>0
+                OR strpos(lower(a.director_name),lower(#{filter.keyword}))>0)
+        </if>
+    </sql>
+    <select id="selectApplication" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.MethodApplicationDO">
+        SELECT * FROM form_method_application WHERE tenant_id=#{tenantId} AND id=#{id}
+    </select>
+    <select id="selectByRequest" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.MethodApplicationDO">
+        SELECT * FROM form_method_application
+        WHERE tenant_id=#{tenantId} AND applicant_id=#{applicantId} AND request_id=CAST(#{requestId} AS uuid)
+    </select>
+    <select id="selectApplications" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.MethodApplicationDO">
+        SELECT a.* FROM form_method_application a <include refid="filter"/>
+        ORDER BY created_at DESC,id DESC <if test="limit != null">LIMIT #{limit} OFFSET #{offset}</if>
+    </select>
+    <select id="countApplications" resultType="long">
+        SELECT count(*) FROM form_method_application a <include refid="filter"/>
+    </select>
+    <insert id="insertApplication" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO form_method_application(request_id,tenant_id,applicant_id,method_no,draft_no,
+            sponsor,analyte,method_title,director_id,director_name,submitted_details)
+        VALUES(CAST(#{requestId} AS uuid),#{tenantId},#{applicantId},#{methodNo},#{draftNo},
+            #{sponsor},#{analyte},#{methodTitle},#{directorId},#{directorName},CAST(#{submittedDetails} AS jsonb))
+    </insert>
+    <update id="updateApplication">
+        UPDATE form_method_application SET sponsor=#{row.sponsor},analyte=#{row.analyte},
+            method_title=#{row.methodTitle},director_id=#{row.directorId},director_name=#{row.directorName},
+            revision=revision+1,updated_at=now()
+        WHERE tenant_id=#{row.tenantId} AND id=#{row.id} AND revision=#{expectedRevision}
+    </update>
+</mapper>

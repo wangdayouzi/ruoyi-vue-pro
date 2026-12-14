@@ -18,12 +18,19 @@ public interface NumberRuleMapper extends BaseMapperX<NumberRuleDO> {
     @Select("SELECT * FROM infra_number_rule WHERE id = #{id} AND deleted = 0 FOR UPDATE")
     NumberRuleDO selectForUpdate(@Param("id") Long id);
 
+    @Select("SELECT * FROM infra_number_rule WHERE tenant_id = #{tenantId} AND code = #{code}"
+            + " AND deleted = 0 FOR UPDATE")
+    NumberRuleDO selectByCodeForUpdate(@Param("tenantId") Long tenantId, @Param("code") String code);
+
     String SHARED_RULES = "SELECT id, tenant_id, name, code FROM infra_number_rule"
-            + " WHERE deleted = 0 AND status = 0 AND tenant_id > 0";
+            + " WHERE deleted = 0 AND status = 0 AND built_in = false";
 
     @Select(SHARED_RULES + " ORDER BY name, tenant_id, id")
     List<SharedRule> selectSharedRules();
 
     @Select(SHARED_RULES + " AND id = #{id}")
     SharedRule selectSharedRule(@Param("id") long id);
+
+    @Select("SELECT tenant_id FROM infra_number_rule WHERE id = #{id} AND deleted = 0 AND status = 0")
+    Long selectEnabledRuleTenant(@Param("id") long id);
 }

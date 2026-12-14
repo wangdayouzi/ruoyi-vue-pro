@@ -86,6 +86,19 @@ public class KbSubjectService {
                     ORDER BY name,id LIMIT 30
                     """, (row, index) -> new Option(row.getLong(1), row.getString(2)), companyDirectory, orgId, term, term);
         }
+        return searchUsers(companyDirectory, orgId, term,
+                scope == Scope.SHARE ? user -> canView(user, resourceId) : null);
+    }
+
+    public List<Option> searchAdmins(Principal actor, Long spaceId, String keyword,
+                                     List<KbSpaceService.GrantInput> grants) {
+        String term = keyword.trim();
+        if (term.length() > 60) throw invalidParamException("搜索词过长");
+        return searchUsers(true, 0L, term, spaces.adminCandidates(actor, spaceId, grants));
+    }
+
+    private List<Option> searchUsers(boolean companyDirectory, long orgId, String term,
+                                     java.util.function.LongPredicate eligible) {
         List<Option> selected = new ArrayList<>(30);
         Option after = new Option(0, "");
         boolean first = true;
@@ -104,9 +117,9 @@ public class KbSubjectService {
                     ORDER BY COALESCE(u.nickname,''),u.id LIMIT 30
                     """, (row, index) -> new Option(row.getLong(1), row.getString(2)),
                     companyDirectory, orgId, orgId, term, term, term, first, after.name(), after.id());
-            if (scope != Scope.SHARE) return candidates;
+            if (eligible == null) return candidates;
             for (Option candidate : candidates) {
-                if (canView(candidate.id(), resourceId)) {
+                if (eligible.test(candidate.id())) {
                     selected.add(candidate);
                     if (selected.size() == 30) return selected;
                 }

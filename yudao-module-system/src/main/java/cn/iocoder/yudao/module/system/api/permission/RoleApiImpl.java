@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.system.api.permission;
 
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.module.system.api.permission.dto.RoleRespDTO;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.RoleDO;
 import cn.iocoder.yudao.module.system.service.permission.RoleService;
@@ -20,6 +21,12 @@ public class RoleApiImpl implements RoleApi {
 
     @Resource
     private RoleService roleService;
+
+    @Override
+    public Long getEnabledRoleIdByCode(String code) {
+        return roleService.getRoleListByStatus(List.of(CommonStatusEnum.ENABLE.getStatus())).stream()
+                .filter(role -> code.equals(role.getCode())).map(RoleDO::getId).findFirst().orElse(null);
+    }
 
     @Override
     public void validRoleList(Collection<Long> ids) {

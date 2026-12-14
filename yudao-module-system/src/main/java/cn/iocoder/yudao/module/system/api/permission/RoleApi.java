@@ -14,6 +14,9 @@ import java.util.Map;
  */
 public interface RoleApi {
 
+    /** 获取当前租户内已启用角色的编号。 */
+    Long getEnabledRoleIdByCode(String code);
+
     /**
      * 校验角色们是否有效。如下情况，视为无效：
      * 1. 角色编号不存在

@@ -6,6 +6,8 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -32,6 +34,9 @@ public class KbPrivateFiles {
             Map.entry("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"));
     private static final Map<String, String> OFFICE_ENTRY = Map.of(
             "docx", "word/document.xml", "xlsx", "xl/workbook.xml", "pptx", "ppt/presentation.xml");
+    private static final Map<String, String> VIDEO_MIME = Map.of(
+            "mp4", "video/mp4", "m4v", "video/mp4", "webm", "video/webm", "mov", "video/quicktime",
+            "mkv", "video/x-matroska", "avi", "video/x-msvideo");
     private final Tika detector = new Tika();
     private final Path root;
 
@@ -43,16 +48,41 @@ public class KbPrivateFiles {
     }
 
     public Staged save(String suppliedName, InputStream stream) throws IOException {
+        String extension = extension(suppliedName);
+        String mime = MIME.get(extension);
+        if (mime == null) mime = VIDEO_MIME.get(extension);
+        if (mime == null) throw invalidParamException("该附件格式不受支持");
+        return save(suppliedName, stream, UUID.randomUUID(), extension, mime, MAX_BYTES, null);
+    }
+
+    public Staged saveVideo(String name, InputStream stream, UUID id, long size) throws IOException {
+        String extension = extension(name);
+        String mime = VIDEO_MIME.get(extension);
+        if (mime == null) throw invalidParamException("该视频格式不受支持");
+        // The caller holds the upload lock and has checked that this ID has not been registered.
+        Files.deleteIfExists(path(id));
+        return save(name, stream, id, extension, mime, size, size);
+    }
+
+    public static boolean isVideoName(String name) {
+        return VIDEO_MIME.containsKey(extension(name));
+    }
+
+    public static boolean isVideoMime(String mime) {
+        return VIDEO_MIME.containsValue(mime);
+    }
+
+    private static String extension(String suppliedName) {
         if (suppliedName == null || suppliedName.isBlank() || suppliedName.length() > 255
                 || suppliedName.chars().anyMatch(ch -> ch < 32 || ch == 127 || ch == '/' || ch == '\\')) {
             throw invalidParamException("附件名称无效");
         }
-        String extension = suppliedName.substring(suppliedName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-        String mime = MIME.get(extension);
-        if (mime == null) {
-            throw invalidParamException("该附件格式不受支持");
-        }
-        UUID id = UUID.randomUUID();
+        int dot = suppliedName.lastIndexOf('.');
+        return dot < 0 ? "" : suppliedName.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private Staged save(String suppliedName, InputStream stream, UUID id, String extension, String mime,
+                        long limit, Long expectedSize) throws IOException {
         Files.createDirectories(root);
         Path path = path(id);
         try {
@@ -62,13 +92,13 @@ public class KbPrivateFiles {
                 int count;
                 while ((count = stream.read(buffer)) != -1) {
                     size += count;
-                    if (size > MAX_BYTES) {
-                        throw invalidParamException("附件超过 200 MB");
+                    if (size > limit) {
+                        throw invalidParamException(expectedSize == null ? "附件超过 200 MB" : "视频大小与上传声明不符");
                     }
                     output.write(buffer, 0, count);
                 }
             }
-            if (size == 0 || !validContent(path, extension, mime)) {
+            if (size == 0 || expectedSize != null && expectedSize != size || !validContent(path, extension, mime)) {
                 throw invalidParamException("附件内容与格式不符或文件为空");
             }
             return new Staged(id, suppliedName, mime, size);
@@ -80,6 +110,10 @@ public class KbPrivateFiles {
 
     public Path path(UUID id) {
         return root.resolve(id.toString());
+    }
+
+    Path videoUploadRoot() {
+        return root.resolve(".video-uploads");
     }
 
     public void remove(UUID id) throws IOException {
@@ -95,6 +129,15 @@ public class KbPrivateFiles {
         try (InputStream input = Files.newInputStream(path)) {
             detected = detector.detect(input);
         }
+        if (VIDEO_MIME.containsKey(extension)) {
+            return switch (extension) {
+                case "mp4", "m4v" -> "video/mp4".equals(detected) || "video/x-m4v".equals(detected)
+                        || "video/quicktime".equals(detected) && hasMp4Brand(path);
+                case "webm" -> hasEbmlDocType(path, "webm");
+                case "mkv" -> hasEbmlDocType(path, "matroska");
+                default -> mime.equals(detected);
+            };
+        }
         if (mime.equals(detected) || extension.equals("csv") && "text/plain".equals(detected)) {
             return true;
         }
@@ -107,5 +150,55 @@ public class KbPrivateFiles {
         }
         return Set.of("doc", "xls", "ppt").contains(extension)
                 && Set.of("application/x-tika-msoffice", "application/x-ole-storage").contains(detected);
+    }
+
+    private static boolean hasMp4Brand(Path path) throws IOException {
+        try (var input = Files.newInputStream(path)) {
+            var header = ByteBuffer.wrap(input.readNBytes(4096));
+            if (header.remaining() < 16) return false;
+            long size = Integer.toUnsignedLong(header.getInt());
+            if (size < 16 || header.getInt() != 0x66747970) return false; // ftyp
+            header.limit((int) Math.min(size, header.limit()));
+            while (header.remaining() >= 4) {
+                if (header.position() == 12) {
+                    header.getInt(); // minor version
+                    continue;
+                }
+                String brand = StandardCharsets.US_ASCII.decode(header.slice(header.position(), 4)).toString();
+                if (brand.matches("isom|iso[2-9]|mp4[12]|avc1|dash|cmf[cs]|M4V ")) return true;
+                header.position(header.position() + 4);
+            }
+            return false;
+        }
+    }
+
+    private static boolean hasEbmlDocType(Path path, String type) throws IOException {
+        try (var input = Files.newInputStream(path)) {
+            var header = ByteBuffer.wrap(input.readNBytes(4096));
+            if (header.remaining() < 5 || header.getInt() != 0x1A45DFA3) return false;
+            int size = readEbmlValue(header, false);
+            if (size < 0 || size > header.remaining()) return false;
+            header.limit(header.position() + size);
+            while (header.hasRemaining()) {
+                int id = readEbmlValue(header, true);
+                int length = readEbmlValue(header, false);
+                if (id < 0 || length < 0 || length > header.remaining()) return false;
+                if (id == 0x4282) {
+                    return type.equals(StandardCharsets.US_ASCII.decode(header.slice(header.position(), length)).toString());
+                }
+                header.position(header.position() + length);
+            }
+            return false;
+        }
+    }
+
+    private static int readEbmlValue(ByteBuffer header, boolean keepMarker) {
+        if (!header.hasRemaining()) return -1;
+        int first = Byte.toUnsignedInt(header.get());
+        int bits = Integer.numberOfLeadingZeros(first) - 24;
+        if (bits > 3 || header.remaining() < bits) return -1;
+        int value = keepMarker ? first : first & ((0x80 >> bits) - 1);
+        for (int i = 0; i < bits; i++) value = (value << 8) | Byte.toUnsignedInt(header.get());
+        return value;
     }
 }

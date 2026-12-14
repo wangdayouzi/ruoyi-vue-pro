@@ -134,7 +134,7 @@ public class PmsKnowledgeDocumentServiceImpl implements PmsKnowledgeDocumentServ
         attributeService.saveValues(document.getId(), document.getLibraryId(), createReqVO.getAttributes());
         Long numberRuleId = resolveNumberRuleId(document.getLibraryId(), document.getFolderId(), document.getParentId());
         if (numberRuleId == null) throw exception(KNOWLEDGE_DOCUMENT_NUMBER_RULE_MISSING);
-        String code = numberRuleApi.issue(numberRuleId, "PMS_KB_DOCUMENT", document.getId());
+        String code = numberRuleApi.issueForKnowledgeBinding(numberRuleId, "PMS_KB_DOCUMENT", document.getId());
         documentMapper.updateById(new PmsKnowledgeDocumentDO().setId(document.getId()).setDocumentCode(code));
         document.setDocumentCode(code);
         if (PmsKnowledgeDocumentStatusEnum.NORMAL.getStatus().equals(status)) {

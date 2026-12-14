@@ -9,6 +9,12 @@ import cn.iocoder.yudao.framework.common.exception.ErrorCode;
  */
 public interface ErrorCodeConstants {
 
+    // ========== 项目方法管理（1-050-007-000） ==========
+    ErrorCode PROJECT_METHOD_INVALID_REQUEST = new ErrorCode(1_050_007_000, "{}");
+    ErrorCode PROJECT_METHOD_NOT_EXISTS = new ErrorCode(1_050_007_001, "{}");
+    ErrorCode PROJECT_METHOD_FORBIDDEN = new ErrorCode(1_050_007_002, "{}");
+    ErrorCode PROJECT_METHOD_CONFLICT = new ErrorCode(1_050_007_003, "{}");
+
     // ========== 试剂基础数据 (1-050-000-000) ==========
     ErrorCode REAGENT_BASE_NOT_EXISTS      = new ErrorCode(1_050_000_000, "试剂不存在");
     ErrorCode REAGENT_BASE_BAS_ID_DUPLICATE = new ErrorCode(1_050_000_001, "试剂编号已存在");

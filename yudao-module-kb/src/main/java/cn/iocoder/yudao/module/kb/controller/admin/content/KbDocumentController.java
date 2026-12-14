@@ -26,6 +26,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -56,8 +57,10 @@ public class KbDocumentController {
     private final KbPrivateFiles files;
     private final KbOfficePreview office;
     private final KbRecycleService recycle;
+    private final KbVideoUploads videoUploads;
+    private final KbVideoPlayback videoPlayback;
 
-    public record Restore(@Positive long versionNo, @Positive long expectedVersion) {
+    public record Restore(@Positive long versionNo, @Positive long expectedVersion, @Positive long expectedRevision) {
     }
 
     public record DraftCollaborators(@NotNull @Size(max = 100) List<@NotNull @Positive Long> userIds) {
@@ -73,6 +76,52 @@ public class KbDocumentController {
             throw invalidParamException("附件超过 200 MB");
         }
         return success(documents.stage(actor(), spaceId, parentId, filename, request.getInputStream()));
+    }
+
+    @GetMapping("/video-upload/limits")
+    @PreAuthorize("@ss.hasPermission('kb:document:update')")
+    public CommonResult<KbVideoUploads.Limits> videoUploadLimits() {
+        return success(videoUploads.limits());
+    }
+
+    @PostMapping("/video-upload/status")
+    @PreAuthorize("@ss.hasPermission('kb:document:update')")
+    public CommonResult<KbVideoUploads.Status> videoUploadStatus(@Valid @RequestBody KbVideoUploads.Upload input)
+            throws IOException {
+        return success(videoUploads.status(actor(), input));
+    }
+
+    @PutMapping(value = "/video-upload/chunk", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    @ApiAccessLog(requestEnable = false)
+    @PreAuthorize("@ss.hasPermission('kb:document:update')")
+    public CommonResult<Boolean> videoChunk(@Valid @ModelAttribute KbVideoUploads.Upload input,
+            @RequestParam int index, @RequestParam String sha256, HttpServletRequest request) throws IOException {
+        videoUploads.write(actor(), input, index, sha256, request.getContentLengthLong(), request.getInputStream());
+        return success(true);
+    }
+
+    @PostMapping("/video-upload/complete")
+    @PreAuthorize("@ss.hasPermission('kb:document:update')")
+    public CommonResult<KbDocumentService.AttachmentView> completeVideoUpload(
+            @Valid @RequestBody KbVideoUploads.Upload input) throws IOException {
+        return success(videoUploads.complete(actor(), input));
+    }
+
+    @PostMapping("/video-ticket")
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
+    @PreAuthorize("@ss.hasPermission('kb:document:query')")
+    public CommonResult<String> videoTicket(@RequestParam long id, @RequestParam long versionNo,
+                                          @RequestParam(defaultValue = "true") boolean preview) {
+        return success(videoPlayback.issue(actor(), id, versionNo, preview));
+    }
+
+    @GetMapping("/video-source")
+    @PermitAll
+    @TenantIgnore
+    @ApiAccessLog(requestEnable = false)
+    public ResponseEntity<Resource> videoSource(@RequestParam String ticket) {
+        var source = videoPlayback.resolve(ticket);
+        return fileResponse(source.attachment(), source.preview());
     }
 
     @PostMapping("/create")
@@ -108,6 +157,18 @@ public class KbDocumentController {
         return success(documents.versions(actor(), id));
     }
 
+    @GetMapping("/draft")
+    @PreAuthorize("@ss.hasPermission('kb:document:update')")
+    public CommonResult<KbDocumentService.DraftView> draft(@RequestParam long id) {
+        return success(documents.draft(actor(), id));
+    }
+
+    @GetMapping("/legacy-drafts")
+    @PreAuthorize("@ss.hasPermission('kb:document:update')")
+    public CommonResult<List<KbDocumentStore.VersionHeader>> legacyDrafts(@RequestParam long id) {
+        return success(documents.legacyDrafts(actor(), id));
+    }
+
     @GetMapping("/version")
     @PreAuthorize("@ss.hasPermission('kb:document:query')")
     public CommonResult<KbDocumentService.VersionView> version(@RequestParam long id, @RequestParam long versionNo) {
@@ -117,7 +178,7 @@ public class KbDocumentController {
     @PutMapping("/restore")
     @PreAuthorize("@ss.hasPermission('kb:document:update')")
     public CommonResult<Long> restore(@RequestParam long id, @Valid @RequestBody Restore input) {
-        return success(documents.restore(actor(), id, input.versionNo(), input.expectedVersion()));
+        return success(documents.restore(actor(), id, input.versionNo(), input.expectedVersion(), input.expectedRevision()));
     }
 
     @GetMapping("/attachment")

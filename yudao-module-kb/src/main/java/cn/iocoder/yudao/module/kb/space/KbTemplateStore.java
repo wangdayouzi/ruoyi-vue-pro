@@ -1,6 +1,5 @@
 package cn.iocoder.yudao.module.kb.space;
 
-import cn.iocoder.yudao.module.kb.framework.KbStore.Cover;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -14,9 +13,9 @@ public class KbTemplateStore {
     private final JdbcTemplate jdbc;
     private static final RowMapper<Template> TEMPLATE = (row, index) -> new Template(row.getLong("id"),
             row.getString("name"), row.getString("description"), row.getBoolean("enabled"),
-            row.getInt("sort_order"), Cover.valueOf(row.getString("cover")));
+            row.getInt("sort_order"), row.getString("cover"));
 
-    public record Template(long id, String name, String description, boolean enabled, int sortOrder, Cover cover) {
+    public record Template(long id, String name, String description, boolean enabled, int sortOrder, String cover) {
     }
 
     public record Stored(Template template, String configuration) {
@@ -38,7 +37,7 @@ public class KbTemplateStore {
                 INSERT INTO kb_template(org_id,name,configuration,created_by,description,enabled,sort_order,cover)
                 VALUES (?,?,?,?,?,?,?,?) RETURNING id
                 """, Long.class, orgId, input.name(), configuration, actorId, input.description(),
-                input.enabled(), input.sortOrder(), input.cover().name());
+                input.enabled(), input.sortOrder(), input.cover());
     }
 
     public void update(long orgId, Template input, String configuration) {
@@ -46,7 +45,7 @@ public class KbTemplateStore {
                 UPDATE kb_template SET name=?,configuration=?,description=?,enabled=?,sort_order=?,cover=?
                 WHERE org_id=? AND id=?
                 """, input.name(), configuration, input.description(), input.enabled(), input.sortOrder(),
-                input.cover().name(), orgId, input.id());
+                input.cover(), orgId, input.id());
     }
 
     public boolean rename(long orgId, long id, String name) {

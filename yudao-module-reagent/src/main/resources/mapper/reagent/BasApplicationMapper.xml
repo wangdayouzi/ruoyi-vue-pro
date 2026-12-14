@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.reagent.dal.mysql.BasApplicationMapper">
+    <resultMap id="application" type="cn.iocoder.yudao.module.reagent.dal.dataobject.BasApplicationDO" autoMapping="true">
+        <id column="id" property="id"/>
+        <result column="pending_change" property="pendingChange"/>
+    </resultMap>
+    <sql id="columns">
+        a.*, EXISTS(SELECT 1 FROM form_bas_change c
+            WHERE c.tenant_id=a.tenant_id AND c.application_id=a.id AND c.decision='PENDING') AS pending_change
+    </sql>
+    <sql id="filter">
+        WHERE a.tenant_id=#{tenantId}
+        <if test="ownerId != null">AND a.applicant_id=#{ownerId}</if>
+        <if test="filter.applicantId != null">AND a.applicant_id=#{filter.applicantId}</if>
+        <if test="filter.director != null and filter.director != ''">
+            AND a.details->>'studyDirector'=#{filter.director}
+        </if>
+        <if test="filter.keyword != null and filter.keyword != ''">
+            AND (strpos(a.document_no::text,#{filter.keyword})>0
+                OR strpos(lower(a.bas_no),lower(#{filter.keyword}))>0
+                OR EXISTS(SELECT 1 FROM jsonb_each_text(a.details) f
+                    WHERE f.key IN ('studyTitle','studyDirector','sponsor','sponsorStudyNo',
+                        'contractNo','studyNumber','methodNo','platform','analyte')
+                    AND strpos(lower(f.value),lower(#{filter.keyword}))>0)
+                OR EXISTS(SELECT 1 FROM form_bas_change c WHERE c.tenant_id=a.tenant_id
+                    AND c.application_id=a.id AND strpos(lower(c.before_no),lower(#{filter.keyword}))>0))
+        </if>
+        <if test="filter.studyType != null and filter.studyType != ''">
+            AND a.details->>'studyType'=#{filter.studyType}
+        </if>
+        <if test="filter.blind != null">
+            AND (a.details->>'blind')::boolean=#{filter.blind}
+        </if>
+        <if test="filter.pending != null">
+            AND EXISTS(SELECT 1 FROM form_bas_change c WHERE c.tenant_id=a.tenant_id
+                AND c.application_id=a.id AND c.decision='PENDING')=#{filter.pending}
+        </if>
+        <if test="filter.createdFrom != null">
+            AND a.created_at >= (CAST(#{filter.createdFrom} AS date)::timestamp AT TIME ZONE 'Asia/Shanghai')
+        </if>
+        <if test="filter.createdTo != null">
+            AND a.created_at &lt; ((CAST(#{filter.createdTo} AS date)+1)::timestamp AT TIME ZONE 'Asia/Shanghai')
+        </if>
+    </sql>
+    <select id="lockApplication" resultType="string" flushCache="true" useCache="false">
+        SELECT id::text FROM form_bas_application WHERE tenant_id=#{tenantId} AND id=CAST(#{id} AS uuid) FOR UPDATE
+    </select>
+    <select id="selectApplication" resultMap="application">
+        SELECT <include refid="columns"/> FROM form_bas_application a
+        WHERE a.tenant_id=#{tenantId} AND a.id=CAST(#{id} AS uuid)
+    </select>
+    <select id="selectApplications" resultMap="application">
+        SELECT <include refid="columns"/> FROM form_bas_application a <include refid="filter"/>
+        ORDER BY a.created_at DESC,a.id DESC
+        <if test="limit != null">LIMIT #{limit} OFFSET #{offset}</if>
+    </select>
+    <select id="countApplications" resultType="long">
+        SELECT count(*) FROM form_bas_application a <include refid="filter"/>
+    </select>
+    <insert id="insertApplication">
+        INSERT INTO form_bas_application(id,tenant_id,applicant_id,bas_no,details)
+        VALUES(CAST(#{id} AS uuid),#{tenantId},#{applicantId},#{basNo},CAST(#{details} AS jsonb))
+    </insert>
+    <update id="updateApplication">
+        UPDATE form_bas_application SET bas_no=#{row.basNo}, details=CAST(#{row.details} AS jsonb),
+            designation_details=CAST(#{row.designationDetails} AS jsonb),
+            designation_version=#{row.designationVersion}, revision=revision+1
+        WHERE tenant_id=#{row.tenantId} AND id=CAST(#{row.id} AS uuid) AND revision=#{expectedRevision}
+    </update>
+</mapper>

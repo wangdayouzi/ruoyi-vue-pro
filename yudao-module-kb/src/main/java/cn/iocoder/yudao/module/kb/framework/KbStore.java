@@ -23,7 +23,7 @@ public class KbStore {
 
     private static final RowMapper<Space> SPACE = (row, index) -> new Space(
             row.getLong("id"), row.getLong("org_id"), row.getString("name"), row.getString("description"),
-            Visibility.valueOf(row.getString("visibility")), row.getLong("revision"), Cover.valueOf(row.getString("cover")),
+            Visibility.valueOf(row.getString("visibility")), row.getLong("revision"), row.getString("cover"),
             row.getTimestamp("created_at").toInstant());
     private static final RowMapper<Grant> GRANT = (row, index) -> {
         Timestamp expiry = row.getTimestamp("expires_at");
@@ -49,10 +49,10 @@ public class KbStore {
     public record SourceAssignment(long userId, long departmentId) {
     }
 
-    public enum Cover { BLUE, GREEN, AMBER, SLATE }
+    public static final String COVER_PATTERN = "^(?:BLUE|GREEN|AMBER|SLATE|#[0-9a-fA-F]{6})$";
 
     public record Space(long id, long orgId, String name, String description, Visibility visibility, long revision,
-                        Cover cover, Instant createdAt) {
+                        String cover, Instant createdAt) {
     }
 
     public record SpaceGrant(long spaceId, Grant grant) {
@@ -193,13 +193,13 @@ public class KbStore {
     }
 
     public Long createSpace(long actor, long orgId, String name, String description,
-                            Visibility visibility, UUID requestId, Cover cover) {
+                            Visibility visibility, UUID requestId, String cover) {
         return jdbc.queryForList("""
                 INSERT INTO kb_space(org_id,name,description,visibility,created_by,request_id,cover)
                 VALUES (?,?,?,?,?,?,?)
                 ON CONFLICT (created_by,request_id) DO NOTHING
                 RETURNING id
-                """, Long.class, orgId, name, description, visibility.name(), actor, requestId, cover.name())
+                """, Long.class, orgId, name, description, visibility.name(), actor, requestId, cover)
                 .stream().findFirst().orElse(null);
     }
 
@@ -212,9 +212,9 @@ public class KbStore {
         jdbc.queryForObject("SELECT id FROM kb_org WHERE id=? FOR UPDATE", Long.class, orgId);
     }
 
-    public void updateSpace(long id, String name, String description, Visibility visibility, Cover cover) {
+    public void updateSpace(long id, String name, String description, Visibility visibility, String cover) {
         jdbc.update("UPDATE kb_space SET name=?,description=?,visibility=?,cover=?,revision=revision+1 WHERE id=?",
-                name, description, visibility.name(), cover.name(), id);
+                name, description, visibility.name(), cover, id);
     }
 
     public void bumpSpace(long id) {

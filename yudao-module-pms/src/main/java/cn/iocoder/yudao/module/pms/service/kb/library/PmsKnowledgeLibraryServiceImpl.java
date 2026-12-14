@@ -61,7 +61,7 @@ public class PmsKnowledgeLibraryServiceImpl implements PmsKnowledgeLibraryServic
         if (saveReqVO.getTemplateId() != null && saveReqVO.getNumberRuleId() == null) {
             throw invalidParamException("使用模板创建知识库时，请选择默认编号规则");
         }
-        if (saveReqVO.getNumberRuleId() != null && !numberRuleApi.isEnabled(saveReqVO.getNumberRuleId())) {
+        if (saveReqVO.getNumberRuleId() != null && numberRuleApi.findSharedRule(saveReqVO.getNumberRuleId()) == null) {
             throw invalidParamException("默认编号规则不存在或已停用");
         }
         // 1. 创建知识库
@@ -83,11 +83,13 @@ public class PmsKnowledgeLibraryServiceImpl implements PmsKnowledgeLibraryServic
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateLibrary(PmsKnowledgeLibrarySaveReqVO saveReqVO, Long userId) {
-        if (saveReqVO.getNumberRuleId() != null && !numberRuleApi.isEnabled(saveReqVO.getNumberRuleId())) {
-            throw invalidParamException("默认编号规则不存在或已停用");
-        }
         // 1.1 普通库设置由管理员维护
         PmsKnowledgeLibraryDO library = memberService.validateLibraryAdmin(saveReqVO.getId(), userId);
+        if (saveReqVO.getNumberRuleId() != null
+                && !Objects.equals(saveReqVO.getNumberRuleId(), library.getNumberRuleId())
+                && numberRuleApi.findSharedRule(saveReqVO.getNumberRuleId()) == null) {
+            throw invalidParamException("默认编号规则不可选用");
+        }
         // 1.2 公开库转私有仅限创建人
         if (Boolean.TRUE.equals(library.getOpenStatus())
                 && Boolean.FALSE.equals(saveReqVO.getOpenStatus())) {

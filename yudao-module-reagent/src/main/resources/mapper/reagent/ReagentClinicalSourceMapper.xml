@@ -8,14 +8,14 @@
     <select id="selectAll" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.ReagentClinicalSourceDTO">
         SELECT id,
                name,
-               number,
+               c.number AS number,
                sponsor_id      AS sponsorId,
                is_upload       AS isUpload,
                effective_date  AS effectiveDate,
                version_number  AS versionNumber,
                create_time     AS createTime,
                update_time     AS updateTime
-        FROM think_clinical
+        FROM think_clinical c
         ORDER BY id
     </select>
 

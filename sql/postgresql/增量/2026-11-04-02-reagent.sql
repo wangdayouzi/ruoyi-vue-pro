@@ -28,7 +28,7 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS reagent_clinical (
     id                bigint       PRIMARY KEY,                 -- 源表 think_clinical.id
     name              varchar(1000) NOT NULL DEFAULT '',        -- 临床方案名称
-    number            varchar(255)  NOT NULL DEFAULT '',        -- 临床方案编号
+    clinical_number   varchar(255)  NOT NULL DEFAULT '',        -- 临床方案编号（避免 number 保留字）
     sponsor_id        bigint,                                   -- 申办方ID
     is_upload         smallint      DEFAULT 0,                  -- 是否上传附件：0否 1是
     effective_date    varchar(50),                              -- 生效日期（源表为 varchar）
@@ -47,11 +47,12 @@ CREATE TABLE IF NOT EXISTS reagent_clinical (
     deleted           smallint      NOT NULL DEFAULT 0
 );
 COMMENT ON TABLE reagent_clinical IS '临床方案（老样本系统 think_clinical 同步）';
+COMMENT ON COLUMN reagent_clinical.clinical_number IS '临床方案编号';
 COMMENT ON COLUMN reagent_clinical.is_auto_receive IS '是否自动发送寄送通知邮件：0否 1是（本地维护，同步不覆盖）';
 COMMENT ON COLUMN reagent_clinical.status IS '状态：0正常 1停用（源表已删除）';
 
 CREATE INDEX IF NOT EXISTS idx_reagent_clinical_name   ON reagent_clinical (name);
-CREATE INDEX IF NOT EXISTS idx_reagent_clinical_number ON reagent_clinical (number);
+CREATE INDEX IF NOT EXISTS idx_reagent_clinical_number ON reagent_clinical (clinical_number);
 CREATE INDEX IF NOT EXISTS idx_reagent_clinical_status ON reagent_clinical (status);
 
 -- ----------------------------------------------------------------------------

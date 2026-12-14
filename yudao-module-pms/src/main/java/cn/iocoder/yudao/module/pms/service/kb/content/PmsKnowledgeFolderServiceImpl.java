@@ -106,8 +106,10 @@ public class PmsKnowledgeFolderServiceImpl implements PmsKnowledgeFolderService 
         if (ObjUtil.notEqual(folder.getLibraryId(), saveReqVO.getLibraryId())) {
             throw exception(KNOWLEDGE_FOLDER_PARENT_INVALID);
         }
-        validateNumberRule(saveReqVO.getNumberRuleId(),
-                folder.getParentId() == null || folder.getParentId() == 0L ? null : folderMapper.selectById(folder.getParentId()));
+        if (ObjUtil.notEqual(folder.getNumberRuleId(), saveReqVO.getNumberRuleId())) {
+            validateNumberRule(saveReqVO.getNumberRuleId(),
+                    folder.getParentId() == null || folder.getParentId() == 0L ? null : folderMapper.selectById(folder.getParentId()));
+        }
 
         // 2. 更新文件夹名称；目录位置通过移动接口维护
         folderMapper.updateById(BeanUtils.toBean(saveReqVO, PmsKnowledgeFolderDO.class)
@@ -310,7 +312,7 @@ public class PmsKnowledgeFolderServiceImpl implements PmsKnowledgeFolderService 
     private void validateNumberRule(Long ruleId, PmsKnowledgeFolderDO parent) {
         if (ruleId == null) return;
         if (parent != null) throw invalidParamException("只有一级主文件夹可覆盖编号规则");
-        if (!numberRuleApi.isEnabled(ruleId)) throw invalidParamException("编号规则不存在或已停用");
+        if (numberRuleApi.findSharedRule(ruleId) == null) throw invalidParamException("编号规则不可选用");
     }
 
     /**

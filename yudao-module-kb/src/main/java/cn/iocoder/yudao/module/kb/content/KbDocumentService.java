@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.kb.content;
 
 import cn.iocoder.yudao.module.kb.attribute.KbAttributeService;
 import cn.iocoder.yudao.framework.common.exception.ErrorCode;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.infra.api.number.NumberRuleApi;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
@@ -21,10 +22,13 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -34,6 +38,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -60,11 +65,28 @@ public class KbDocumentService {
 
     public record Create(@Positive long spaceId, @Positive Long parentId, @NotBlank @Size(max = 255) String title,
                          @NotNull UUID requestId, @NotNull DocumentType type,
-                         @Size(max = 1_000_000) String body, UUID attachmentId, boolean publish) {
+                         @Size(max = 1_000_000) String body, UUID attachmentId, boolean publish,
+                         @Valid DraftMetadata metadata) {
+        public Create(long spaceId, Long parentId, String title, UUID requestId, DocumentType type,
+                      String body, UUID attachmentId, boolean publish) {
+            this(spaceId, parentId, title, requestId, type, body, attachmentId, publish, null);
+        }
     }
 
-    public record Update(@Positive long expectedVersion, @NotBlank @Size(max = 255) String title,
-                         @Size(max = 1_000_000) String body, UUID attachmentId, boolean publish) {
+    public record Update(@PositiveOrZero long expectedVersion, @NotBlank @Size(max = 255) String title,
+                         @Size(max = 1_000_000) String body, UUID attachmentId, boolean publish,
+                         @NotNull @Positive Long expectedRevision, @Valid DraftMetadata metadata) {
+        public Update(long expectedVersion, String title, String body, UUID attachmentId, boolean publish) {
+            this(expectedVersion, title, body, attachmentId, publish, null, null);
+        }
+    }
+
+    public record DraftMetadata(@NotNull @Size(max = 200) Map<String, @Size(max = 5000) String> values,
+                                @NotNull @Size(max = 30) List<@NotBlank @Size(max = 64) String> labels) {
+    }
+
+    public record DraftView(UUID id, long revision, long versionNo, String title, String body,
+                            AttachmentView attachment, DraftMetadata metadata) {
     }
 
     public record NumberRuleInput(@Positive Long folderId, @NotBlank @Size(max = 40) String prefix,
@@ -88,8 +110,26 @@ public class KbDocumentService {
 
     public AttachmentView stage(Principal actor, long spaceId, Long parentId, String name, InputStream input)
             throws IOException {
+        requireUploadDestination(actor, spaceId, parentId);
+        return registerAttachment(actor, spaceId, parentId, files.save(name, input));
+    }
+
+    void requireUploadDestination(Principal actor, long spaceId, Long parentId) {
         nodes.requireDestination(actor, spaceId, parentId, Action.UPLOAD);
-        KbPrivateFiles.Staged file = files.save(name, input);
+    }
+
+    AttachmentView stagedVideo(UUID id) {
+        return viewAttachment(id);
+    }
+
+    AttachmentView stageVideo(Principal actor, long spaceId, Long parentId, String name, InputStream input,
+                              UUID id, long size) throws IOException {
+        requireUploadDestination(actor, spaceId, parentId);
+        return registerAttachment(actor, spaceId, parentId, files.saveVideo(name, input, id, size));
+    }
+
+    private AttachmentView registerAttachment(Principal actor, long spaceId, Long parentId, KbPrivateFiles.Staged file)
+            throws IOException {
         try {
             transactions.executeWithoutResult(status -> {
                 nodes.requireDestination(actor, spaceId, parentId, Action.UPLOAD);
@@ -120,6 +160,15 @@ public class KbDocumentService {
 
     @Transactional(rollbackFor = Exception.class)
     public long create(Principal actor, Create input) {
+        return create(actor, input, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public long createForArchive(Principal actor, Create input) {
+        return create(actor, input, true);
+    }
+
+    private long create(Principal actor, Create input, boolean archive) {
         long id = nodes.createNode(actor, new KbNodeService.Create(input.spaceId(), input.parentId(), input.title(),
                 input.requestId()), NodeType.DOCUMENT);
         if (documents.document(id) != null) {
@@ -127,13 +176,18 @@ public class KbDocumentService {
         }
         String body = validateContent(input.type(), input.body(), input.attachmentId());
         bind(actor, input.spaceId(), input.parentId(), id, input.attachmentId());
-        documents.insert(id, input.spaceId(), input.type());
-        documents.insertVersion(id, 1, input.title().trim(), body, input.attachmentId(), actor.userId());
-        bindImages(actor, input.spaceId(), input.parentId(), id, 1, body);
+        documents.insert(id, input.spaceId(), input.type(), archive ? 1 : 0);
         audit(actor, input.spaceId(), id, "DOCUMENT_CREATED");
+        if (archive) {
+            insertVersion(actor, id, input.spaceId(), input.parentId(), 1, input.title(), body, input.attachmentId());
+            return id;
+        }
+        var node = input.publish() ? nodes.requireLocked(actor, id, Action.PUBLISH) : nodeStore.find(id);
         if (input.publish()) {
-            var node = nodes.require(actor, id, Action.PUBLISH);
-            commit(actor, node, requireDocument(id, 1L), input.title(), body, input.attachmentId(), true, "DOCUMENT_PUBLISHED");
+            applyMetadata(actor, node, input.metadata());
+            publish(actor, node, requireDocument(id, 0L), input.title(), body, input.attachmentId());
+        } else {
+            saveDraft(actor, node, requireDocument(id, 0L), input.title(), body, input.attachmentId(), input.metadata());
         }
         return id;
     }
@@ -141,19 +195,74 @@ public class KbDocumentService {
     @Transactional(rollbackFor = Exception.class)
     public long update(Principal actor, long id, Update input) {
         var node = nodes.requireLocked(actor, id, Action.EDIT);
+        if (input.expectedRevision() != null && input.expectedRevision() != node.revision()) throw exception(CONFLICT);
         if (input.publish()) {
             nodes.require(actor, id, Action.PUBLISH);
         }
         Document document = requireDocument(id, input.expectedVersion());
-        Version current = documents.version(id, document.versionNo());
+        var draft = documents.draft(id);
+        Version current = draft == null ? requireVersion(id, document.versionNo()) : draft.content();
         UUID attachment = input.attachmentId() == null ? current.attachmentId() : input.attachmentId();
         String body = validateContent(document.type(), input.body(), attachment);
         bind(actor, node.spaceId(), node.parentId(), id, attachment);
-        return commit(actor, node, document, input.title(), body, attachment, input.publish(), "DOCUMENT_EDITED");
+        if (input.publish()) {
+            applyMetadata(actor, node, input.metadata() == null ? draftMetadata(draft) : input.metadata());
+            return publish(actor, node, document, input.title(), body, attachment);
+        }
+        saveDraft(actor, node, document, input.title(), body, attachment, input.metadata());
+        return document.versionNo();
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public DraftView draft(Principal actor, long id) {
+        var node = nodes.require(actor, id, Action.EDIT);
+        var document = requireDocument(id, null);
+        var draft = documents.draft(id);
+        var content = draft == null ? requireVersion(id, document.versionNo()) : draft.content();
+        return new DraftView(draft == null ? null : draft.id(), node.revision(), document.versionNo(),
+                content.title(), content.body(), viewAttachment(content.attachmentId()), draftMetadata(draft));
+    }
+
+    private DraftMetadata draftMetadata(KbDocumentStore.Draft draft) {
+        return draft == null || draft.metadata() == null ? null : JsonUtils.parseObject(draft.metadata(), DraftMetadata.class);
+    }
+
+    private void applyMetadata(Principal actor, KbNodeStore.Node node, DraftMetadata metadata) {
+        if (metadata != null) {
+            attributes.update(actor, node.id(), new KbAttributeService.Update(node.revision(), metadata.values(), metadata.labels()));
+        }
+    }
+
+    private void saveDraft(Principal actor, KbNodeStore.Node node, Document document, String title, String body,
+                           UUID attachment, DraftMetadata metadata) {
+        documents.saveDraft(node.id(), title.trim(), body, attachment, actor.userId(),
+                metadata == null ? null : JsonUtils.toJsonString(metadata),
+                bindImages(actor, node.spaceId(), node.parentId(), node.id(), body), document.publishedAt() == null);
+        audit(actor, node.spaceId(), node.id(), "DOCUMENT_DRAFT_SAVED");
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void publishImported(Principal actor, long id, long expectedVersion) {
+    public void appendArchiveVersion(Principal actor, long id, Update input) {
+        var node = nodes.requireLocked(actor, id, Action.EDIT);
+        var document = requireDocument(id, input.expectedVersion());
+        String body = validateContent(document.type(), input.body(), input.attachmentId());
+        bind(actor, node.spaceId(), node.parentId(), id, input.attachmentId());
+        if (!documents.update(id, document.versionNo(), input.title().trim(), null, false)) throw exception(CONFLICT);
+        insertVersion(actor, id, node.spaceId(), node.parentId(), document.versionNo() + 1, input.title(), body, input.attachmentId());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void archiveToDraft(Principal actor, long id) {
+        var node = nodes.requireLocked(actor, id, Action.EDIT);
+        var document = requireDocument(id, null);
+        if (document.publishedAt() != null || document.versionNo() == 0) throw exception(CONFLICT);
+        var content = requireVersion(id, document.versionNo());
+        saveDraft(actor, node, document, content.title(), content.body(), content.attachmentId(), null);
+        documents.moveVersionsToLegacyDrafts(id);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void publishCurrentVersion(Principal actor, long id, long expectedVersion) {
         var node = nodes.requireLocked(actor, id, Action.PUBLISH);
         Document document = requireDocument(id, expectedVersion);
         if (!node.draft() || document.publishedAt() != null) throw exception(CONFLICT);
@@ -202,44 +311,51 @@ public class KbDocumentService {
         if (node.revision() != input.revision()) throw exception(CONFLICT);
         var document = requireDocument(id, null);
         String title = input.title().trim();
-        if (title.equals(node.title())) return document.versionNo();
-        var current = requireVersion(id, document.versionNo());
-        return commit(actor, node, document, title, current.body(), current.attachmentId(), false, "DOCUMENT_RENAMED");
+        var draft = documents.draft(id);
+        var current = draft == null ? requireVersion(id, document.versionNo()) : draft.content();
+        if (title.equals(current.title())) return document.versionNo();
+        saveDraft(actor, node, document, title, current.body(), current.attachmentId(), null);
+        return document.versionNo();
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public long restore(Principal actor, long id, long versionNo, long expectedVersion) {
+    public long restore(Principal actor, long id, long versionNo, long expectedVersion, long expectedRevision) {
         var node = nodes.requireLocked(actor, id, Action.EDIT);
+        if (expectedRevision != node.revision()) throw exception(CONFLICT);
         Document document = requireDocument(id, expectedVersion);
         Version source = requireVersion(id, versionNo);
-        return commit(actor, node, document, source.title(), source.body(), source.attachmentId(),
-                false, "DOCUMENT_VERSION_RESTORED");
+        saveDraft(actor, node, document, source.title(), source.body(), source.attachmentId(), null);
+        return document.versionNo();
     }
 
-    private long commit(Principal actor, KbNodeStore.Node node, Document document, String title, String body,
-                        UUID attachment, boolean publish, String action) {
+    private long publish(Principal actor, KbNodeStore.Node node, Document document, String title, String body, UUID attachment) {
         String number = null;
-        if (publish) attributes.assertPublishable(node.id(), node.spaceId());
-        if (publish && document.publishedAt() == null && document.number() == null) {
+        attributes.assertPublishable(node.id(), node.spaceId());
+        if (document.publishedAt() == null && document.number() == null) {
             number = issueNumber(node);
         }
         try {
-            if (!documents.update(node.id(), document.versionNo(), title.trim(), number, publish)) {
+            if (!documents.update(node.id(), document.versionNo(), title.trim(), number, true)) {
                 throw exception(CONFLICT);
             }
         } catch (DuplicateKeyException conflict) {
             throw invalidParamException("文档编号与库内现有文档冲突");
         }
         long version = document.versionNo() + 1;
-        documents.insertVersion(node.id(), version, title.trim(), body, attachment, actor.userId());
-        bindImages(actor, node.spaceId(), node.parentId(), node.id(), version, body);
-        if (publish || !node.draft()) {
-            documents.index(node.id());
-        }
-        audit(actor, node.spaceId(), node.id(), publish ? "DOCUMENT_PUBLISHED" : action);
+        insertVersion(actor, node.id(), node.spaceId(), node.parentId(), version, title, body, attachment);
+        documents.deleteDraft(node.id());
+        documents.index(node.id());
+        audit(actor, node.spaceId(), node.id(), "DOCUMENT_PUBLISHED");
         return version;
     }
 
+    private void insertVersion(Principal actor, long id, long spaceId, Long parentId, long version,
+                               String title, String body, UUID attachment) {
+        documents.insertVersion(id, version, title.trim(), body, attachment, actor.userId());
+        documents.linkImages(id, version, bindImages(actor, spaceId, parentId, id, body));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public DocumentView get(Principal actor, long id) {
         var node = nodes.get(actor, id);
         Document document = requireDocument(id, null);
@@ -256,11 +372,18 @@ public class KbDocumentService {
     public List<KbDocumentStore.VersionHeader> versions(Principal actor, long id) {
         nodes.require(actor, id, Action.VIEW);
         requireDocument(id, null);
-        return documents.versions(id);
+        return documents.versions(id, false);
+    }
+
+    public List<KbDocumentStore.VersionHeader> legacyDrafts(Principal actor, long id) {
+        nodes.require(actor, id, Action.EDIT);
+        requireDocument(id, null);
+        return documents.versions(id, true);
     }
 
     public VersionView version(Principal actor, long id, long number) {
         nodes.require(actor, id, Action.VIEW);
+        assertVersionVisible(actor, id, number);
         Version version = requireVersion(id, number);
         return new VersionView(version.versionNo(), version.title(), version.body(), viewAttachment(version.attachmentId()),
                 version.editorId(), version.editedAt());
@@ -268,6 +391,7 @@ public class KbDocumentService {
 
     public Attachment readAttachment(Principal actor, long id, long versionNo, boolean preview) {
         nodes.require(actor, id, preview ? Action.PREVIEW : Action.DOWNLOAD);
+        assertVersionVisible(actor, id, versionNo);
         Version version = requireVersion(id, versionNo);
         Attachment attachment = version.attachmentId() == null ? null : documents.attachment(version.attachmentId(), false);
         if (attachment == null || !Objects.equals(attachment.boundNodeId(), id)) {
@@ -278,6 +402,7 @@ public class KbDocumentService {
 
     public Attachment readImage(Principal actor, long id, long versionNo, UUID imageId) {
         nodes.require(actor, id, Action.VIEW);
+        assertVersionVisible(actor, id, versionNo);
         if (!documents.hasImage(id, versionNo, imageId)) {
             throw exception(NOT_FOUND);
         }
@@ -403,8 +528,8 @@ public class KbDocumentService {
         return body == null ? "" : body;
     }
 
-    private void bindImages(Principal actor, long spaceId, Long parentId, long id, long version, String body) {
-        if (body == null) return;
+    private List<UUID> bindImages(Principal actor, long spaceId, Long parentId, long id, String body) {
+        if (body == null) return List.of();
         var imageIds = new java.util.LinkedHashSet<UUID>();
         KbMarkdown.validate(body, destination -> imageIds.add(KbMarkdown.privateImageId(destination)));
         if (imageIds.size() > 100) {
@@ -417,7 +542,13 @@ public class KbDocumentService {
             }
             bind(actor, spaceId, parentId, id, imageId);
         }
-        documents.linkImages(id, version, List.copyOf(imageIds));
+        return List.copyOf(imageIds);
+    }
+
+    private void assertVersionVisible(Principal actor, long id, long version) {
+        if (version < 0 || version == 0 && requireDocument(id, null).versionNo() != 0) {
+            nodes.require(actor, id, Action.EDIT);
+        }
     }
 
     private Long topFolder(KbNodeStore.Node node) {
