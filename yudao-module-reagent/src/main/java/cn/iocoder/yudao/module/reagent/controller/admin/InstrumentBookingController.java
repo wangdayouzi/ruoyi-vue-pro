@@ -33,7 +33,6 @@ public class InstrumentBookingController {
     public record Instrument(Long id, @NotBlank @Size(max = 60) String code,
                              @NotBlank @Size(max = 120) String name,
                              @NotBlank @Size(max = 60) String category,
-                             @NotBlank @Size(max = 60) String site,
                              @Size(max = 160) String location, @Size(max = 120) String model,
                              @NotNull Long ownerId, @NotNull Boolean enabled) {}
 
@@ -46,7 +45,7 @@ public class InstrumentBookingController {
     @PreAuthorize("@ss.hasPermission('reagent:instrument-booking:query')")
     public CommonResult<List<Map<String, Object>>> instruments() {
         return success(jdbc.queryForList("""
-                SELECT * FROM reagent_instrument WHERE tenant_id=? ORDER BY site, code
+                SELECT id,code,name,category,location,model,owner_id,enabled FROM reagent_instrument WHERE tenant_id=? ORDER BY code
                 """, getRequiredTenantId()));
     }
 
@@ -61,14 +60,14 @@ public class InstrumentBookingController {
                 return success(jdbc.queryForObject("""
                         INSERT INTO reagent_instrument
                         (tenant_id,code,name,category,site,location,model,owner_id,enabled)
-                        VALUES (?,?,?,?,?,?,?,?,?) RETURNING id
-                        """, Long.class, tenant, req.code().trim(), req.name(), req.category(), req.site(),
+                        VALUES (?,?,?,?,'',?,?,?,?) RETURNING id
+                        """, Long.class, tenant, req.code().trim(), req.name(), req.category(),
                         req.location(), req.model(), req.ownerId(), req.enabled()));
             }
             require(jdbc.update("""
-                    UPDATE reagent_instrument SET code=?,name=?,category=?,site=?,location=?,model=?,owner_id=?,enabled=?
+                    UPDATE reagent_instrument SET code=?,name=?,category=?,location=?,model=?,owner_id=?,enabled=?
                     WHERE tenant_id=? AND id=?
-                    """, req.code().trim(), req.name(), req.category(), req.site(), req.location(), req.model(),
+                    """, req.code().trim(), req.name(), req.category(), req.location(), req.model(),
                     req.ownerId(), req.enabled(), tenant, req.id()) == 1, "仪器不存在");
             return success(req.id());
         } catch (DuplicateKeyException ex) {
