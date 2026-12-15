@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS reagent_instrument_booking (
     project_no text,
     clinical_number text,
     purpose varchar(60) NOT NULL,
-    sd_id bigint,
     operator_ids text NOT NULL DEFAULT '',
     creator_id bigint NOT NULL,
     created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,

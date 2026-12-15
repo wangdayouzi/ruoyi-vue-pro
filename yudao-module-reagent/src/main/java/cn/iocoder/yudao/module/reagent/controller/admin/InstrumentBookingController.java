@@ -38,7 +38,7 @@ public class InstrumentBookingController {
                              @NotNull Long ownerId, @NotNull Boolean enabled) {}
 
     public record Booking(Long id, Integer version, @NotNull Long instrumentId, Long itemId, Long clinicalId,
-                          @NotBlank @Size(max = 60) String purpose, Long sdId,
+                          @NotBlank @Size(max = 60) String purpose,
                           List<@NotNull Long> operatorIds, LocalDateTime startsAt, LocalDateTime endsAt,
                           @NotBlank @Size(max = 60) String category, @Size(max = 500) String notes) {}
 
@@ -84,7 +84,9 @@ public class InstrumentBookingController {
         LocalDateTime end = LocalDateTime.parse(to);
         require(end.isAfter(start) && !end.isAfter(start.plusDays(93)), "查询时间范围应在93天以内");
         var rows = jdbc.queryForList("""
-                SELECT b.*, COALESCE((
+                SELECT b.id,b.tenant_id,b.instrument_id,b.item_id,b.clinical_id,b.project_no,b.clinical_number,
+                       b.purpose,b.operator_ids,b.creator_id,b.created_at,b.starts_at,b.ends_at,b.released_at,
+                       b.category,b.notes,b.cancelled,b.version, COALESCE((
                   SELECT string_agg(u.nickname, '、' ORDER BY u.id) FROM system_users u
                   WHERE u.tenant_id=b.tenant_id AND u.id::text=ANY(string_to_array(b.operator_ids, ','))
                 ), '') AS operator_names
@@ -121,9 +123,6 @@ public class InstrumentBookingController {
         List<Long> operators = req.operatorIds() == null ? List.of() : req.operatorIds().stream().distinct().toList();
         require(operators.size() <= 30, "最多选择30名实验员");
         operators.forEach(id -> requireUser(tenant, id));
-        if (req.sdId() != null) {
-            requireUser(tenant, req.sdId());
-        }
         var item = req.itemId() == null ? null : items.selectById(req.itemId());
         require(req.itemId() == null || (item != null && Integer.valueOf(0).equals(item.getStatus())), "项目号不可用");
         require(!"project".equals(req.purpose()) || item != null, "请选择项目号");
@@ -147,17 +146,17 @@ public class InstrumentBookingController {
         if (existing == null) {
             return success(jdbc.queryForObject("""
                     INSERT INTO reagent_instrument_booking
-                    (tenant_id,instrument_id,item_id,clinical_id,project_no,clinical_number,purpose,sd_id,
+                    (tenant_id,instrument_id,item_id,clinical_id,project_no,clinical_number,purpose,
                     operator_ids,starts_at,ends_at,category,notes,creator_id)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id
                     """, Long.class, tenant, req.instrumentId(), req.itemId(), clinicalId, project, clinicalNumber,
-                    req.purpose(), req.sdId(), operatorIds, req.startsAt(), req.endsAt(), category,
+                    req.purpose(), operatorIds, req.startsAt(), req.endsAt(), category,
                     req.notes(), user));
         }
         jdbc.update("""
                 UPDATE reagent_instrument_booking SET instrument_id=?,item_id=?,clinical_id=?,project_no=?,
-                clinical_number=?,purpose=?,sd_id=?,operator_ids=?,starts_at=?,ends_at=?,category=?,notes=?,version=version+1 WHERE tenant_id=? AND id=?
-                """, req.instrumentId(), req.itemId(), clinicalId, project, clinicalNumber, req.purpose(), req.sdId(),
+                clinical_number=?,purpose=?,operator_ids=?,starts_at=?,ends_at=?,category=?,notes=?,version=version+1 WHERE tenant_id=? AND id=?
+                """, req.instrumentId(), req.itemId(), clinicalId, project, clinicalNumber, req.purpose(),
                 operatorIds, req.startsAt(), req.endsAt(), category, req.notes(),
                 tenant, req.id());
         return success(req.id());
@@ -233,9 +232,9 @@ public class InstrumentBookingController {
         var row = rows.get(0);
         require(!"maintenance".equals(row.get("purpose")), "请从仪器管理调整停机");
         Long user = getLoginUserId();
-        require(user.equals(row.get("creator_id")) || user.equals(row.get("sd_id"))
+        require(user.equals(row.get("creator_id"))
                 || List.of(((String) row.get("operator_ids")).split(",")).contains(user.toString()),
-                "仅预约人、SD或实验员可调整该预约");
+                "仅预约人或实验员可调整该预约");
         return row;
     }
 
