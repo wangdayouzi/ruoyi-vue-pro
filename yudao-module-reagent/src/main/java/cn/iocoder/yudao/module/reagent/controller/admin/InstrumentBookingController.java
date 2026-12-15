@@ -37,11 +37,10 @@ public class InstrumentBookingController {
                              @Size(max = 160) String location, @Size(max = 120) String model,
                              @NotNull Long ownerId, @NotNull Boolean enabled) {}
 
-    public record Booking(Long id, Integer version, Long instrumentId, Long itemId, Long clinicalId,
+    public record Booking(Long id, Integer version, @NotNull Long instrumentId, Long itemId, Long clinicalId,
                           @NotBlank @Size(max = 60) String purpose, Long sdId,
                           List<@NotNull Long> operatorIds, LocalDateTime startsAt, LocalDateTime endsAt,
-                          @NotBlank @Size(max = 60) String category, Integer minutes,
-                          LocalDateTime deadline, @Size(max = 500) String notes) {}
+                          @NotBlank @Size(max = 60) String category, @Size(max = 500) String notes) {}
 
     @GetMapping("/instruments")
     @PreAuthorize("@ss.hasPermission('reagent:instrument-booking:query')")
@@ -90,7 +89,7 @@ public class InstrumentBookingController {
                   WHERE u.tenant_id=b.tenant_id AND u.id::text=ANY(string_to_array(b.operator_ids, ','))
                 ), '') AS operator_names
                 FROM reagent_instrument_booking b
-                WHERE b.tenant_id=? AND (b.starts_at IS NULL OR (b.starts_at<? AND b.ends_at>?))
+                WHERE b.tenant_id=? AND b.starts_at<? AND b.ends_at>?
                 ORDER BY b.starts_at NULLS FIRST, b.id
                 """, getRequiredTenantId(), end, start);
         rows.forEach(row -> List.of("starts_at", "ends_at", "released_at", "deadline", "created_at")
@@ -116,7 +115,8 @@ public class InstrumentBookingController {
             require(java.util.Objects.equals(req.version(), existing.get("version")), "预约已被更新，请刷新后重试");
             require((existing.get("starts_at") == null || now().isBefore(time(existing, "starts_at"))
                     || (java.util.Objects.equals(req.instrumentId(), existing.get("instrument_id"))
-                        && java.util.Objects.equals(req.startsAt(), time(existing, "starts_at")))), "进行中的预约只能延长或提前释放");
+                        && java.util.Objects.equals(req.startsAt(), time(existing, "starts_at"))
+                        && req.endsAt() != null && !req.endsAt().isBefore(time(existing, "ends_at")))), "进行中的预约只能延长或提前释放");
         }
         List<Long> operators = req.operatorIds() == null ? List.of() : req.operatorIds().stream().distinct().toList();
         require(operators.size() <= 30, "最多选择30名实验员");
@@ -133,40 +133,32 @@ public class InstrumentBookingController {
         Long clinicalId = clinical == null ? null : clinical.getId();
         String clinicalNumber = clinical == null ? null : clinical.getNumber();
         String project = item == null ? null : item.getBaseId();
-        String category = req.category();
-        if (req.instrumentId() != null) {
-            require(!operators.isEmpty(), "请选择实验员");
-            var instrument = lockInstrument(tenant, req.instrumentId());
-            require(Boolean.TRUE.equals(instrument.get("enabled")), "仪器已停用");
-            checkWindow(req.startsAt(), req.endsAt());
-            require(req.endsAt().isAfter(now()), "结束时间不能早于当前时间");
-            require(existing != null && existing.get("starts_at") != null
-                    && java.util.Objects.equals(req.startsAt(), time(existing, "starts_at")) || !req.startsAt().isBefore(now().withSecond(0).withNano(0)),
-                    "开始时间不能早于当前时间");
-            checkConflict(tenant, req.instrumentId(), req.id(), req.startsAt(), req.endsAt());
-            category = (String) instrument.get("category");
-        } else {
-            requireDictionary("reagent_instrument_category", category);
-            require(req.startsAt() == null && req.endsAt() == null && req.minutes() != null
-                    && req.minutes() > 0 && req.deadline() != null, "待排预约须填写预计时长及最晚完成时间");
-        }
+        require(!operators.isEmpty(), "请选择实验员");
+        var instrument = lockInstrument(tenant, req.instrumentId());
+        require(Boolean.TRUE.equals(instrument.get("enabled")), "仪器已停用");
+        checkWindow(req.startsAt(), req.endsAt());
+        require(req.endsAt().isAfter(now()), "结束时间不能早于当前时间");
+        require(existing != null && existing.get("starts_at") != null
+                && java.util.Objects.equals(req.startsAt(), time(existing, "starts_at")) || !req.startsAt().isBefore(now().withSecond(0).withNano(0)),
+                "开始时间不能早于当前时间");
+        checkConflict(tenant, req.instrumentId(), req.id(), req.startsAt(), req.endsAt());
+        String category = (String) instrument.get("category");
         String operatorIds = String.join(",", operators.stream().map(String::valueOf).toList());
         if (existing == null) {
             return success(jdbc.queryForObject("""
                     INSERT INTO reagent_instrument_booking
                     (tenant_id,instrument_id,item_id,clinical_id,project_no,clinical_number,purpose,sd_id,
-                    operator_ids,starts_at,ends_at,category,minutes,deadline,notes,creator_id)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id
+                    operator_ids,starts_at,ends_at,category,notes,creator_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id
                     """, Long.class, tenant, req.instrumentId(), req.itemId(), clinicalId, project, clinicalNumber,
                     req.purpose(), req.sdId(), operatorIds, req.startsAt(), req.endsAt(), category,
-                    req.minutes(), req.deadline(), req.notes(), user));
+                    req.notes(), user));
         }
         jdbc.update("""
                 UPDATE reagent_instrument_booking SET instrument_id=?,item_id=?,clinical_id=?,project_no=?,
-                clinical_number=?,purpose=?,sd_id=?,operator_ids=?,starts_at=?,ends_at=?,category=?,minutes=?,
-                deadline=?,notes=?,version=version+1 WHERE tenant_id=? AND id=?
+                clinical_number=?,purpose=?,sd_id=?,operator_ids=?,starts_at=?,ends_at=?,category=?,notes=?,version=version+1 WHERE tenant_id=? AND id=?
                 """, req.instrumentId(), req.itemId(), clinicalId, project, clinicalNumber, req.purpose(), req.sdId(),
-                operatorIds, req.startsAt(), req.endsAt(), category, req.minutes(), req.deadline(), req.notes(),
+                operatorIds, req.startsAt(), req.endsAt(), category, req.notes(),
                 tenant, req.id());
         return success(req.id());
     }
