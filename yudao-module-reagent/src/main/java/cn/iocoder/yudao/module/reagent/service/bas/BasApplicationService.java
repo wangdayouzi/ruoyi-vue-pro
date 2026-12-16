@@ -153,12 +153,6 @@ public class BasApplicationService {
             throw exception(PROJECT_METHOD_CONFLICT, "这条变更无需处理或已经处理");
         }
         boolean pending = "PENDING".equals(change.getDecision());
-        if (pending && !users.coordinatorIds(tenant).contains(coordinator)) {
-            throw exception(PROJECT_METHOD_FORBIDDEN, "请由当前租户的 SOP 协调员处理待确认变更");
-        }
-        if ("APPROVE".equals(request.action()) && Long.valueOf(coordinator).equals(change.getRequestedBy())) {
-            throw exception(PROJECT_METHOD_FORBIDDEN, "提交人不能审批自己的变更");
-        }
         if (pending == "ACK".equals(request.action())) {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "请选择适用的处理方式");
         }
@@ -324,7 +318,7 @@ public class BasApplicationService {
     private void requireCoordinator(long tenant, long user) {
         checkTenant(tenant);
         if (!users.canCoordinate(user)) {
-            throw exception(PROJECT_METHOD_FORBIDDEN, "需要 BAS 变更协调权限");
+            throw exception(PROJECT_METHOD_FORBIDDEN, "需要 BAS 变更审批权限");
         }
     }
 
