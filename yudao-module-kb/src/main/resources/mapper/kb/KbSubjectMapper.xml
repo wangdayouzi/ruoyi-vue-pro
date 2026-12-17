@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbSubjectMapper">
+
+    <select id="departments" resultType="cn.iocoder.yudao.module.kb.org.KbSubjectService$Option">
+        SELECT id,name FROM kb_department WHERE (#{companyDirectory} OR org_id=#{orgId}) AND enabled
+          AND (strpos(lower(name),lower(#{term}))>0 OR CAST(id AS text)=#{term})
+        ORDER BY name,id LIMIT 30
+    </select>
+
+    <select id="users" resultType="cn.iocoder.yudao.module.kb.org.KbSubjectService$Option">
+        SELECT u.id,COALESCE(u.nickname,'') AS name FROM system_users u
+        WHERE (#{companyDirectory} OR EXISTS(SELECT 1 FROM kb_org_department_source s
+                      WHERE s.source_tenant_id=u.tenant_id AND s.org_id=#{orgId})
+               OR (COALESCE(u.tenant_id,0)&lt;=0
+                   AND EXISTS(SELECT 1 FROM kb_org_member m WHERE m.user_id=u.id AND m.org_id=#{orgId} AND m.enabled
+                               AND (m.expires_at IS NULL OR m.expires_at>CURRENT_TIMESTAMP))))
+          AND u.deleted=0 AND u.status=0
+          AND (strpos(lower(u.nickname),lower(#{term}))>0 OR strpos(lower(u.username),lower(#{term}))>0
+               OR CAST(u.id AS text)=#{term})
+          AND (#{first} OR (COALESCE(u.nickname,''),u.id)>(#{after},#{id}))
+        ORDER BY COALESCE(u.nickname,''),u.id LIMIT 30
+    </select>
+</mapper>

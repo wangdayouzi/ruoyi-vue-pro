@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.kb.attribute;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbLabelMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DuplicateKeyException;
@@ -18,11 +19,11 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 @Service
 @RequiredArgsConstructor
 public class KbLabelService {
-    private final KbLabelStore labels;
+    private final KbLabelMapper labels;
     private final KbSpaceService spaces;
     private final KbStore store;
 
-    public List<KbLabelStore.Label> list(Principal actor, long spaceId) {
+    public List<KbLabelMapper.Label> list(Principal actor, long spaceId) {
         requireManager(actor, spaceId);
         return labels.list(spaceId);
     }
@@ -35,7 +36,7 @@ public class KbLabelService {
                 labels.insert(spaceId, name.trim(), color);
             } else {
                 if (!labels.update(spaceId, id, name.trim(), color)) throw exception(NOT_FOUND);
-                labels.queueDocuments(id);
+                labels.queueDocuments(spaceId, id);
             }
         } catch (DuplicateKeyException duplicate) {
             throw invalidParamException("该知识库已有同名标签");
@@ -47,7 +48,7 @@ public class KbLabelService {
     public void delete(Principal actor, long spaceId, long id) {
         lockAndRequireManager(actor, spaceId);
         if (!labels.exists(spaceId, id)) throw exception(NOT_FOUND);
-        labels.queueDocuments(id);
+        labels.queueDocuments(spaceId, id);
         labels.delete(spaceId, id);
         store.audit(actor.userId(), null, spaceId, "LABEL_DELETED");
     }

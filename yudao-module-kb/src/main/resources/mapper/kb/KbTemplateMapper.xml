@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbTemplateMapper">
+
+    <select id="list" resultType="cn.iocoder.yudao.module.kb.space.KbTemplateStore$Template">
+        SELECT id,name,description,enabled,sort_order,cover FROM kb_template WHERE org_id=#{orgId} AND (NOT #{onlyEnabled} OR enabled) ORDER BY sort_order,id
+    </select>
+
+    <select id="get" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbTemplateMapper$TemplateRow" flushCache="true" useCache="false">
+        SELECT id,name,description,enabled,sort_order,cover,configuration FROM kb_template WHERE org_id=#{orgId} AND id=#{id}<if test="lock"> FOR UPDATE</if>
+    </select>
+
+    <select id="insert" resultType="java.lang.Long" affectData="true" flushCache="true" useCache="false">
+        INSERT INTO kb_template(org_id,name,configuration,created_by,description,enabled,sort_order,cover)
+        VALUES (#{orgId},#{input},#{configuration},#{actorId},#{description},#{enabled},#{sortOrder},#{cover}) RETURNING id
+    </select>
+
+    <update id="update">
+        UPDATE kb_template SET name=#{input},configuration=#{configuration},description=#{description},enabled=#{enabled},sort_order=#{sortOrder},cover=#{cover}
+        WHERE org_id=#{orgId} AND id=#{id}
+    </update>
+
+    <update id="rename">
+        UPDATE kb_template SET name=#{name} WHERE id=#{id} AND org_id=#{orgId}
+    </update>
+
+    <delete id="delete">
+        DELETE FROM kb_template WHERE id=#{id} AND org_id=#{orgId}
+    </delete>
+
+    <select id="insertBasic" resultType="java.lang.Long" affectData="true" flushCache="true" useCache="false">
+        INSERT INTO kb_template(org_id,name,configuration,created_by) VALUES (#{orgId},#{name},#{configuration},#{actorId}) RETURNING id
+    </select>
+
+    <select id="wasApplied" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_template_application WHERE space_id=#{spaceId} AND template_id=#{templateId})
+    </select>
+
+    <insert id="recordApplication">
+        INSERT INTO kb_template_application(space_id,template_id) VALUES (#{spaceId},#{templateId})
+    </insert>
+</mapper>

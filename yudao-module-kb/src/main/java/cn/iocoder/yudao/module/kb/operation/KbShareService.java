@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.kb.operation;
 
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbShareMapper;
+
 import cn.iocoder.yudao.framework.common.exception.ErrorCode;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
@@ -14,8 +16,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -55,17 +54,12 @@ public class KbShareService {
     }
     public record SharedDocument(long versionNo, String title, String body, String filename, String contentType) {
     }
-    private record Share(long id, long nodeId, Scope scope, String accessCodeHash, Instant expiresAt, Instant revokedAt) {
+    public record Share(long id, long nodeId, Scope scope, String accessCodeHash, Instant expiresAt, Instant revokedAt) {
     }
     public record ReadAccess(long shareId, long nodeId, long version, Long userId, Attachment attachment) {
     }
 
-    private static final RowMapper<Share> SHARE = (row, index) -> new Share(row.getLong("id"), row.getLong("node_id"),
-            Scope.valueOf(row.getString("share_scope")), row.getString("access_code_hash"),
-            row.getTimestamp("expires_at").toInstant(),
-            row.getTimestamp("revoked_at") == null ? null : row.getTimestamp("revoked_at").toInstant());
-
-    private final JdbcTemplate jdbc;
+    private final KbShareMapper mapper;
     private final KbStore store;
     private final KbNodeStore nodeStore;
     private final KbNodeService nodes;
@@ -101,19 +95,16 @@ public class KbShareService {
         byte[] entropy = new byte[32];
         RANDOM.nextBytes(entropy);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
-        long shareId = jdbc.queryForObject("""
-                INSERT INTO kb_share(node_id,token_digest,share_scope,access_code_hash,expires_at,created_by)
-                VALUES (?,?,?,?,?,?) RETURNING id
-                """, Long.class, id, digest(token), input.scope().name(), hash, Timestamp.from(input.expiresAt()), actor.userId());
-        jdbc.batchUpdate("INSERT INTO kb_share_recipient(share_id,user_id) VALUES (?,?)",
-                recipients.stream().map(user -> new Object[]{shareId, user}).toList());
+        long shareId = mapper.create(id, digest(token), input.scope().name(),
+                hash, input.expiresAt(), actor.userId());
+        if (!recipients.isEmpty()) mapper.addRecipients(shareId, recipients);
         audit(actor, node.spaceId(), id, "SHARE_CREATED");
         return new Created(shareId, token);
     }
 
     public List<ShareView> list(Principal actor, long id) {
         nodes.require(actor, id, Action.SHARE);
-        return jdbc.query("SELECT * FROM kb_share WHERE node_id=? ORDER BY id DESC", SHARE, id).stream()
+        return mapper.list(id).stream()
                 .map(share -> new ShareView(share.id(), share.scope(), share.expiresAt(), share.revokedAt(),
                         share.accessCodeHash() != null)).toList();
     }
@@ -121,10 +112,7 @@ public class KbShareService {
     @Transactional(rollbackFor = Exception.class)
     public void revoke(Principal actor, long id, long shareId) {
         var node = nodes.requireLocked(actor, id, Action.SHARE);
-        int changed = jdbc.update("""
-                UPDATE kb_share SET revoked_at=CURRENT_TIMESTAMP,revoked_by=?
-                WHERE id=? AND node_id=? AND revoked_at IS NULL
-                """, actor.userId(), shareId, id);
+        int changed = mapper.revoke(actor.userId(), shareId, id);
         if (changed == 0) throw exception(INVALID);
         audit(actor, node.spaceId(), id, "SHARE_REVOKED");
     }
@@ -167,7 +155,7 @@ public class KbShareService {
     }
 
     public Attachment fromTicket(long shareId, long version, Long userId) {
-        Share share = jdbc.query("SELECT * FROM kb_share WHERE id=?", SHARE, shareId).stream().findFirst().orElse(null);
+        Share share = mapper.fromTicket(shareId);
         requireActive(share, userId, Action.PREVIEW);
         // A share shows the current published version, even when a previously issued ticket names an older version.
         if (documents.document(share.nodeId()).versionNo() != version) throw exception(INVALID);
@@ -187,24 +175,16 @@ public class KbShareService {
         requireActive(share, userId, action);
         if (share.accessCodeHash() != null) {
             if (code == null || code.getBytes(StandardCharsets.UTF_8).length > 72) throw exception(INVALID);
-            int attempts = jdbc.queryForObject("""
-                    INSERT INTO kb_share_attempt(share_id) VALUES (?)
-                    ON CONFLICT(share_id) DO UPDATE SET
-                      window_start=CASE WHEN kb_share_attempt.window_start<CURRENT_TIMESTAMP-INTERVAL '1 minute'
-                                        THEN CURRENT_TIMESTAMP ELSE kb_share_attempt.window_start END,
-                      attempts=CASE WHEN kb_share_attempt.window_start<CURRENT_TIMESTAMP-INTERVAL '1 minute'
-                                    THEN 1 ELSE LEAST(kb_share_attempt.attempts+1,31) END RETURNING attempts
-                    """, Integer.class, share.id());
+            int attempts = mapper.recordAttempt(share.id());
             if (attempts > 30 || !PASSWORDS.matches(code, share.accessCodeHash())) throw exception(INVALID);
-            jdbc.update("DELETE FROM kb_share_attempt WHERE share_id=?", share.id());
+            mapper.clearAttempts(share.id());
         }
         return share;
     }
 
     private Share findByToken(String token) {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw exception(INVALID);
-        return jdbc.query("SELECT * FROM kb_share WHERE token_digest=?", SHARE, digest(token))
-                .stream().findFirst().orElse(null);
+        return mapper.findByToken(digest(token));
     }
 
     private void requireActive(Share share, Long userId, Action action) {
@@ -215,9 +195,7 @@ public class KbShareService {
                 || document.publishedAt() == null) throw exception(INVALID);
         if (share.scope() == Scope.MEMBER) {
             if (userId == null) throw exception(UNAUTHORIZED);
-            if (!Boolean.TRUE.equals(jdbc.queryForObject("""
-                    SELECT EXISTS(SELECT 1 FROM kb_share_recipient WHERE share_id=? AND user_id=?)
-                    """, Boolean.class, share.id(), userId))) throw exception(INVALID);
+            if (!Boolean.TRUE.equals(mapper.isRecipient(share.id(), userId))) throw exception(INVALID);
             try {
                 nodes.require(identity.resolve(userId), share.nodeId(), action);
             } catch (ServiceException denied) {

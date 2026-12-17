@@ -7,25 +7,21 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
-import cn.iocoder.yudao.module.kb.space.KbSpaceService;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbAuditMapper.AuditItem;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.List;
 
-import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
-import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId;
 
@@ -38,11 +34,7 @@ public class KbOperationController {
     private final SecurityFrameworkService security;
     private final KbRecycleService recycle;
     private final KbArchiveService archives;
-    private final KbSpaceService spaces;
-    private final JdbcTemplate jdbc;
-
-    public record AuditItem(long id, long actorId, Long actorOrgId, Long nodeId, String action, Instant occurredAt) {
-    }
+    private final KbAuditService audits;
 
     @GetMapping("/recycle")
     @PreAuthorize("@ss.hasAnyPermissions('kb:operation:recycle', 'kb:node:update')")
@@ -106,14 +98,7 @@ public class KbOperationController {
     @PreAuthorize("@ss.hasPermission('kb:operation:audit')")
     public CommonResult<List<AuditItem>> audit(@RequestParam long spaceId,
                                              @RequestParam(required = false) Long beforeId) {
-        if (!spaces.get(actor(), spaceId).canManage()) throw exception(FORBIDDEN);
-        return success(jdbc.query("""
-                SELECT id,actor_id,actor_org_id,node_id,action,occurred_at
-                FROM kb_audit WHERE space_id=? AND id<?
-                ORDER BY id DESC LIMIT 100
-                """, (row, index) -> new AuditItem(row.getLong(1), row.getLong(2),
-                row.getObject(3, Long.class), row.getObject(4, Long.class), row.getString(5),
-                row.getTimestamp(6).toInstant()), spaceId, beforeId == null ? Long.MAX_VALUE : beforeId));
+        return success(audits.list(actor(), spaceId, beforeId));
     }
 
     private Principal actor() {

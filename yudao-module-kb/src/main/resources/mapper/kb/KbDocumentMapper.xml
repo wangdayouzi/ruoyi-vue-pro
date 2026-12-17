@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbDocumentMapper">
+
+    <select id="document" resultType="cn.iocoder.yudao.module.kb.content.KbDocumentStore$Document">
+        SELECT node_id,space_id,document_type,version_no,number,published_at FROM kb_document WHERE node_id=#{id}
+    </select>
+
+    <select id="fileDocumentIds" resultType="java.lang.Long">
+        SELECT node_id FROM kb_document WHERE space_id=#{spaceId} AND document_type='FILE'
+    </select>
+
+    <select id="version" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbDocumentMapper$VersionRow">
+        SELECT version_no,title,body,attachment_id,editor_id,edited_at FROM kb_document_version WHERE node_id=#{id} AND version_no=#{versionNo}
+    </select>
+
+    <select id="versions" resultType="cn.iocoder.yudao.module.kb.content.KbDocumentStore$VersionHeader">
+        SELECT version_no,title,editor_id,edited_at FROM kb_document_version WHERE node_id=#{id}
+        AND (version_no &lt; 0) = #{legacyDrafts} ORDER BY abs(version_no) DESC
+    </select>
+
+    <select id="draft" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbDocumentMapper$DraftRow">
+        SELECT id,title,body,attachment_id,editor_id,edited_at,metadata FROM kb_document_draft WHERE node_id=#{id}
+    </select>
+
+    <insert id="upsertDraft">
+        INSERT INTO kb_document_draft(node_id,id,title,body,attachment_id,editor_id,metadata)
+        VALUES (#{id},#{draftId},#{title},#{body},#{attachment},#{editor},#{metadata})
+        ON CONFLICT (node_id) DO UPDATE SET title=EXCLUDED.title,body=EXCLUDED.body,
+            attachment_id=EXCLUDED.attachment_id,editor_id=EXCLUDED.editor_id,
+            metadata=COALESCE(EXCLUDED.metadata,kb_document_draft.metadata),edited_at=CURRENT_TIMESTAMP
+    </insert>
+
+    <delete id="clearDraftImages">
+        DELETE FROM kb_document_draft_image WHERE node_id=#{id}
+    </delete>
+
+    <insert id="addDraftImages">
+        INSERT INTO kb_document_draft_image(node_id,attachment_id) VALUES
+        <foreach collection="images" item="item" separator=",">
+            (#{id},CAST(#{item,javaType=java.lang.Object} AS uuid))
+        </foreach>
+    </insert>
+
+    <update id="updateDraftNode">
+        UPDATE kb_node SET revision=revision+1,title=CASE WHEN #{unpublished} THEN #{title} ELSE title END WHERE id=#{id}
+    </update>
+
+    <delete id="deleteDraft">
+        DELETE FROM kb_document_draft WHERE node_id=#{id}
+    </delete>
+
+    <delete id="deleteLegacyDrafts">
+        DELETE FROM kb_document_version v USING kb_document d
+        WHERE d.node_id=#{id} AND d.published_at IS NULL AND v.node_id=d.node_id AND v.version_no=d.version_no
+    </delete>
+
+    <update id="moveVersionHistory">
+        UPDATE kb_document_version SET version_no=-version_no WHERE node_id=#{id} AND version_no>0
+    </update>
+
+    <update id="resetVersion">
+        UPDATE kb_document SET version_no=0 WHERE node_id=#{id} AND published_at IS NULL
+    </update>
+
+    <update id="releaseUnusedAttachments">
+        UPDATE kb_attachment a SET bound_node_id=NULL,created_at=CURRENT_TIMESTAMP WHERE a.bound_node_id=#{id}
+        AND NOT EXISTS (SELECT 1 FROM kb_document_version v WHERE v.node_id=#{id} AND v.attachment_id=a.id)
+        AND NOT EXISTS (SELECT 1 FROM kb_version_image i WHERE i.node_id=#{id} AND i.attachment_id=a.id)
+        AND NOT EXISTS (SELECT 1 FROM kb_document_draft d WHERE d.node_id=#{id} AND d.attachment_id=a.id)
+        AND NOT EXISTS (SELECT 1 FROM kb_document_draft_image i WHERE i.node_id=#{id} AND i.attachment_id=a.id)
+    </update>
+
+    <select id="attachment" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbDocumentMapper$AttachmentRow" flushCache="true" useCache="false">
+        SELECT id,staged_by,space_id,parent_id,filename,content_type,size_bytes,bound_node_id,created_at FROM kb_attachment WHERE id=#{id}<if test="lock"> FOR UPDATE</if>
+    </select>
+
+    <insert id="stage">
+        INSERT INTO kb_attachment(id,staged_by,space_id,parent_id,filename,content_type,size_bytes)
+        VALUES (#{id},#{by},#{spaceId},#{parentId},#{filename},#{contentType},#{size})
+    </insert>
+
+    <update id="bind">
+        UPDATE kb_attachment SET bound_node_id=#{nodeId} WHERE id=#{id}
+    </update>
+
+    <insert id="insert">
+        INSERT INTO kb_document(node_id,space_id,document_type,version_no) VALUES (#{id},#{spaceId},#{type},#{versionNo})
+    </insert>
+
+    <update id="markDraft">
+        UPDATE kb_node SET draft=true WHERE id=#{id}
+    </update>
+
+    <insert id="insertVersion">
+        INSERT INTO kb_document_version(node_id,version_no,title,body,attachment_id,editor_id)
+        VALUES (#{id},#{version},#{title},#{body},#{attachment},#{editor})
+    </insert>
+
+    <insert id="linkImages">
+        INSERT INTO kb_version_image(node_id,version_no,attachment_id) VALUES
+        <foreach collection="attachments" item="item" separator=",">
+            (#{id},#{version},CAST(#{item,javaType=java.lang.Object} AS uuid))
+        </foreach>
+    </insert>
+
+    <select id="hasDraftImage" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_document_draft_image WHERE node_id=#{id} AND attachment_id=#{file})
+    </select>
+
+    <select id="hasVersionImage" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_version_image WHERE node_id=#{id} AND version_no=#{version} AND attachment_id=#{file})
+    </select>
+
+    <update id="updateVersion">
+        UPDATE kb_document SET version_no=version_no+1,number=COALESCE(#{number},number),
+            published_at=CASE WHEN #{publish} THEN COALESCE(published_at,CURRENT_TIMESTAMP) ELSE published_at END
+        WHERE node_id=#{id} AND version_no=#{expected}
+    </update>
+
+    <update id="updateNode">
+        UPDATE kb_node SET title=#{title},draft=CASE WHEN #{publish} THEN false ELSE draft END,revision=revision+1
+        WHERE id=#{id}
+    </update>
+
+    <update id="publishCurrent">
+        UPDATE kb_document SET number=#{number}, published_at=CURRENT_TIMESTAMP
+        WHERE node_id=#{id} AND version_no=#{expectedVersion} AND published_at IS NULL
+    </update>
+
+    <update id="publishNode">
+        UPDATE kb_node SET draft=false, revision=revision+1 WHERE id=#{id}
+    </update>
+
+    <insert id="index">
+        INSERT INTO kb_search_event(node_id,operation) VALUES (#{nodeId},'UPSERT')
+    </insert>
+
+    <select id="numberRules" resultType="cn.iocoder.yudao.module.kb.content.KbDocumentStore$NumberRule">
+        SELECT id,folder_id,prefix,next_number,width FROM kb_number_rule WHERE space_id=#{space} ORDER BY folder_id NULLS FIRST
+    </select>
+
+    <select id="sharedNumberRules" resultType="cn.iocoder.yudao.module.kb.content.KbDocumentStore$SharedNumberRule">
+        SELECT r.folder_id,r.rule_id,r.rule_tenant_id FROM kb_shared_number_rule r
+        LEFT JOIN kb_node n ON n.id=r.folder_id AND n.space_id=r.space_id
+        WHERE r.space_id=#{spaceId} AND (r.folder_id IS NULL OR (n.id IS NOT NULL AND n.recycled_at IS NULL))
+    </select>
+
+    <delete id="clearSharedRule">
+        DELETE FROM kb_shared_number_rule WHERE space_id=#{spaceId} AND COALESCE(folder_id,0)=COALESCE(#{folderId},0)
+    </delete>
+
+    <insert id="bindSharedRule">
+        INSERT INTO kb_shared_number_rule (space_id,folder_id,rule_id,rule_tenant_id) VALUES (#{spaceId},#{folderId},#{ruleId},#{ruleTenantId})
+        ON CONFLICT (space_id,(COALESCE(folder_id,0))) DO UPDATE
+        SET rule_id=EXCLUDED.rule_id,rule_tenant_id=EXCLUDED.rule_tenant_id
+    </insert>
+
+    <insert id="putNumberRule">
+        INSERT INTO kb_number_rule(space_id,folder_id,prefix,width,next_number) VALUES (#{space},#{folder},#{prefix},#{width},#{nextNumber})
+        ON CONFLICT (space_id, (COALESCE(folder_id,0))) DO UPDATE
+        SET prefix=EXCLUDED.prefix,width=EXCLUDED.width,
+            next_number=GREATEST(kb_number_rule.next_number,EXCLUDED.next_number)
+    </insert>
+
+    <select id="issue" resultType="cn.iocoder.yudao.module.kb.content.KbDocumentStore$NumberRule" affectData="true" flushCache="true" useCache="false">
+        UPDATE kb_number_rule SET next_number=next_number+1
+        WHERE id=(SELECT id FROM kb_number_rule WHERE space_id=#{space}
+                  AND (folder_id IS NULL OR folder_id=#{rootFolder}) ORDER BY folder_id NULLS LAST LIMIT 1)
+        RETURNING id,folder_id,prefix,next_number-1 AS next_number,width
+    </select>
+
+    <select id="draftCollaborators" resultType="java.lang.Long">
+        SELECT user_id FROM kb_draft_collaborator WHERE node_id=#{id} ORDER BY user_id
+    </select>
+
+    <delete id="clearCollaborators">
+        DELETE FROM kb_draft_collaborator WHERE node_id=#{id}
+    </delete>
+
+    <insert id="addCollaborators">
+        INSERT INTO kb_draft_collaborator(node_id,user_id) VALUES
+        <foreach collection="users" item="item" separator=",">
+            (#{id},#{item})
+        </foreach>
+    </insert>
+</mapper>

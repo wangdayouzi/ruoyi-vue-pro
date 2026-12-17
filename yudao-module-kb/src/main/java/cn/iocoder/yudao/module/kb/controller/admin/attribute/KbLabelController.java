@@ -2,7 +2,7 @@ package cn.iocoder.yudao.module.kb.controller.admin.attribute;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.kb.attribute.KbLabelService;
-import cn.iocoder.yudao.module.kb.attribute.KbLabelStore.Label;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbLabelMapper.Label;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import jakarta.validation.Valid;

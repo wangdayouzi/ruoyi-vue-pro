@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.kb.org;
 
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbSubjectMapper;
+
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
@@ -10,7 +12,6 @@ import cn.iocoder.yudao.module.kb.node.KbNodeService;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,7 +29,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 @RequiredArgsConstructor
 public class KbSubjectService {
 
-    private final JdbcTemplate jdbc;
+    private final KbSubjectMapper mapper;
     private final KbStore store;
     private final KbIdentityService identity;
     private final KbSpaceService spaces;
@@ -80,11 +81,7 @@ public class KbSubjectService {
             return List.of();
         }
         if (type == SubjectType.DEPT) {
-            return jdbc.query("""
-                    SELECT id,name FROM kb_department WHERE (? OR org_id=?) AND enabled
-                      AND (strpos(lower(name),lower(?))>0 OR CAST(id AS text)=?)
-                    ORDER BY name,id LIMIT 30
-                    """, (row, index) -> new Option(row.getLong(1), row.getString(2)), companyDirectory, orgId, term, term);
+            return mapper.departments(companyDirectory, orgId, term);
         }
         return searchUsers(companyDirectory, orgId, term,
                 scope == Scope.SHARE ? user -> canView(user, resourceId) : null);
@@ -103,20 +100,7 @@ public class KbSubjectService {
         Option after = new Option(0, "");
         boolean first = true;
         while (selected.size() < 30) {
-            List<Option> candidates = jdbc.query("""
-                    SELECT u.id,COALESCE(u.nickname,'') AS name FROM system_users u
-                    WHERE (? OR EXISTS(SELECT 1 FROM kb_org_department_source s
-                                  WHERE s.source_tenant_id=u.tenant_id AND s.org_id=?)
-                           OR (COALESCE(u.tenant_id,0)<=0
-                               AND EXISTS(SELECT 1 FROM kb_org_member m WHERE m.user_id=u.id AND m.org_id=? AND m.enabled
-                                           AND (m.expires_at IS NULL OR m.expires_at>CURRENT_TIMESTAMP))))
-                      AND u.deleted=0 AND u.status=0
-                      AND (strpos(lower(u.nickname),lower(?))>0 OR strpos(lower(u.username),lower(?))>0
-                           OR CAST(u.id AS text)=?)
-                      AND (? OR (COALESCE(u.nickname,''),u.id)>(?,?))
-                    ORDER BY COALESCE(u.nickname,''),u.id LIMIT 30
-                    """, (row, index) -> new Option(row.getLong(1), row.getString(2)),
-                    companyDirectory, orgId, orgId, term, term, term, first, after.name(), after.id());
+            List<Option> candidates = mapper.users(companyDirectory, orgId, term, first, after.name(), after.id());
             if (eligible == null) return candidates;
             for (Option candidate : candidates) {
                 if (eligible.test(candidate.id())) {

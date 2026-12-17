@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbShareMapper">
+
+    <select id="create" resultType="java.lang.Long" affectData="true" flushCache="true" useCache="false">
+        INSERT INTO kb_share(node_id,token_digest,share_scope,access_code_hash,expires_at,created_by)
+        VALUES (#{id},#{tokenDigest},#{scope},#{hash},#{expiresAt},#{userId}) RETURNING id
+    </select>
+
+    <insert id="addRecipients">
+        INSERT INTO kb_share_recipient(share_id,user_id) VALUES
+        <foreach collection="recipients" item="item" separator=",">
+            (#{shareId},#{item})
+        </foreach>
+    </insert>
+
+    <select id="list" resultType="cn.iocoder.yudao.module.kb.operation.KbShareService$Share">
+        SELECT id,node_id,share_scope,access_code_hash,expires_at,revoked_at FROM kb_share WHERE node_id=#{id} ORDER BY id DESC
+    </select>
+
+    <update id="revoke">
+        UPDATE kb_share SET revoked_at=CURRENT_TIMESTAMP,revoked_by=#{userId}
+        WHERE id=#{shareId} AND node_id=#{id} AND revoked_at IS NULL
+    </update>
+
+    <select id="fromTicket" resultType="cn.iocoder.yudao.module.kb.operation.KbShareService$Share">
+        SELECT id,node_id,share_scope,access_code_hash,expires_at,revoked_at FROM kb_share WHERE id=#{shareId}
+    </select>
+
+    <select id="recordAttempt" resultType="java.lang.Integer" affectData="true" flushCache="true" useCache="false">
+        INSERT INTO kb_share_attempt(share_id) VALUES (#{shareId})
+        ON CONFLICT(share_id) DO UPDATE SET
+          window_start=CASE WHEN kb_share_attempt.window_start&lt;CURRENT_TIMESTAMP-INTERVAL '1 minute'
+                            THEN CURRENT_TIMESTAMP ELSE kb_share_attempt.window_start END,
+          attempts=CASE WHEN kb_share_attempt.window_start&lt;CURRENT_TIMESTAMP-INTERVAL '1 minute'
+                        THEN 1 ELSE LEAST(kb_share_attempt.attempts+1,31) END RETURNING attempts
+    </select>
+
+    <delete id="clearAttempts">
+        DELETE FROM kb_share_attempt WHERE share_id=#{shareId}
+    </delete>
+
+    <select id="findByToken" resultType="cn.iocoder.yudao.module.kb.operation.KbShareService$Share">
+        SELECT id,node_id,share_scope,access_code_hash,expires_at,revoked_at FROM kb_share WHERE token_digest=#{tokenDigest}
+    </select>
+
+    <select id="isRecipient" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_share_recipient WHERE share_id=#{shareId} AND user_id=#{userId})
+    </select>
+</mapper>

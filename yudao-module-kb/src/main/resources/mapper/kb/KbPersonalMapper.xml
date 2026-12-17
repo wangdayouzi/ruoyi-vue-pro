@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbPersonalMapper">
+
+    <select id="list" resultType="cn.iocoder.yudao.module.kb.interaction.KbPersonalStore$Entry">
+        SELECT target,id,space_id,updated_at FROM (
+            SELECT 'SPACE' AS target,space_id AS id,space_id,updated_at
+            FROM kb_space_personal_item WHERE user_id=#{userId} AND kind=#{kind}
+            UNION ALL
+            SELECT 'NODE',item.node_id,node.space_id,item.updated_at
+            FROM kb_personal_item item JOIN kb_node node ON node.id=item.node_id
+            WHERE item.user_id=#{userId} AND item.kind=#{kind}
+        ) items ORDER BY updated_at DESC,target,id DESC
+    </select>
+
+    <select id="hasSpace" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_space_personal_item WHERE user_id=#{userId} AND kind=#{kind} AND space_id=#{id})
+    </select>
+
+    <insert id="markSpace">
+        INSERT INTO kb_space_personal_item(user_id,kind,space_id) VALUES (#{userId},#{kind},#{id})
+        ON CONFLICT (user_id,kind,space_id) DO UPDATE SET updated_at=CURRENT_TIMESTAMP
+    </insert>
+
+    <delete id="unmarkSpace">
+        DELETE FROM kb_space_personal_item WHERE user_id=#{userId} AND kind=#{kind} AND space_id=#{id}
+    </delete>
+
+    <select id="hasNode" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_personal_item WHERE user_id=#{userId} AND kind=#{kind} AND node_id=#{id})
+    </select>
+
+    <insert id="markNode">
+        INSERT INTO kb_personal_item(user_id,kind,node_id) VALUES (#{userId},#{kind},#{id})
+        ON CONFLICT (user_id,kind,node_id) DO UPDATE SET updated_at=CURRENT_TIMESTAMP
+    </insert>
+
+    <delete id="unmarkNode">
+        DELETE FROM kb_personal_item WHERE user_id=#{userId} AND kind=#{kind} AND node_id=#{id}
+    </delete>
+</mapper>

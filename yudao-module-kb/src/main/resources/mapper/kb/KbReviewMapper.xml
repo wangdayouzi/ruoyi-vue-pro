@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbReviewMapper">
+
+    <insert id="saveRule">
+        INSERT INTO kb_review_rule(space_id,folder_id,interval_months,remind_days,enabled,reminder_user_id)
+        VALUES (#{spaceId},#{folderId},#{intervalMonths},#{remindDays},#{enabled},#{reminderUserId})
+        ON CONFLICT (space_id,(COALESCE(folder_id,0))) DO UPDATE
+        SET interval_months=EXCLUDED.interval_months,remind_days=EXCLUDED.remind_days,
+            enabled=EXCLUDED.enabled,reminder_user_id=EXCLUDED.reminder_user_id,
+            revision=kb_review_rule.revision+1
+    </insert>
+
+    <insert id="submit">
+        INSERT INTO kb_review_record(node_id,result,remark,reviewed_by,reviewed_on) VALUES (#{nodeId},#{result},#{remark},#{userId},#{reviewedOn})
+    </insert>
+
+    <select id="reminderCandidates" resultType="java.lang.Long">
+        SELECT n.id FROM kb_node n JOIN kb_document d ON d.node_id=n.id
+        WHERE n.recycled_at IS NULL AND NOT n.draft AND d.published_at IS NOT NULL
+    </select>
+
+    <insert id="createReminder">
+        INSERT INTO kb_review_reminder(node_id,rule_id,rule_revision,due_date,recipient_id)
+        VALUES (#{nodeId},#{ruleId},#{ruleRevision},#{dueDate},#{userId}) ON CONFLICT DO NOTHING
+    </insert>
+
+    <select id="reminders" resultType="cn.iocoder.yudao.module.kb.review.KbReviewService$Reminder">
+        SELECT r.node_id,r.rule_id,r.rule_revision,r.due_date,r.recipient_id
+        FROM kb_review_reminder r JOIN kb_node n ON n.id=r.node_id
+        JOIN kb_review_rule rule ON rule.id=r.rule_id AND rule.reminder_user_id=r.recipient_id
+        WHERE r.recipient_id=#{userId} AND n.space_id=#{spaceId} AND n.recycled_at IS NULL AND NOT n.draft
+        ORDER BY r.due_date,r.node_id
+    </select>
+
+    <select id="rules" resultType="cn.iocoder.yudao.module.kb.review.KbReviewService$Rule">
+        SELECT r.id,r.folder_id,r.interval_months,r.remind_days,r.enabled,r.revision,r.reminder_user_id,COALESCE(u.nickname, CAST(r.reminder_user_id AS text)) AS reminder_user_name
+        FROM kb_review_rule r LEFT JOIN system_users u ON u.id=r.reminder_user_id AND u.deleted=0
+        WHERE r.space_id=#{spaceId} ORDER BY r.folder_id NULLS FIRST
+    </select>
+
+    <select id="records" resultType="cn.iocoder.yudao.module.kb.review.KbReviewService$Review">
+        SELECT r.id,r.result,r.remark,r.reviewed_by,r.reviewed_on,COALESCE(u.nickname,CAST(r.reviewed_by AS text)) AS reviewer_name
+        FROM kb_review_record r LEFT JOIN system_users u ON u.id=r.reviewed_by
+        WHERE r.node_id=#{nodeId} ORDER BY r.id DESC
+    </select>
+</mapper>

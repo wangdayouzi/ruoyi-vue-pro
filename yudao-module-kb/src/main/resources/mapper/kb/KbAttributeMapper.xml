@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper">
+
+    <select id="hasValues" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_attribute_value WHERE definition_id=#{definitionId})
+    </select>
+
+    <insert id="upsertDefinition">
+        INSERT INTO kb_attribute_definition(space_id,code,name,value_type,options,required,enabled,sort_order)
+        VALUES (#{spaceId},#{code},#{name},#{type},#{options},#{required},#{enabled},#{sortOrder}) ON CONFLICT (space_id,code) DO UPDATE
+        SET name=EXCLUDED.name,value_type=EXCLUDED.value_type,options=EXCLUDED.options,
+            required=EXCLUDED.required,enabled=EXCLUDED.enabled,sort_order=EXCLUDED.sort_order
+    </insert>
+
+    <insert id="queueSpace">
+        INSERT INTO kb_search_event(node_id,operation)
+        SELECT node_id,'UPSERT' FROM kb_document WHERE space_id=#{spaceId} AND published_at IS NOT NULL
+    </insert>
+
+    <select id="labels" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper$LabelRow">
+        SELECT l.name,l.color FROM kb_document_label dl JOIN kb_label l ON l.id=dl.label_id
+        WHERE dl.node_id=#{nodeId} ORDER BY l.name
+    </select>
+
+    <delete id="deleteValue">
+        DELETE FROM kb_attribute_value WHERE node_id=#{nodeId} AND definition_id=#{definitionId}
+    </delete>
+
+    <insert id="upsertValue">
+        INSERT INTO kb_attribute_value(node_id,definition_id,value) VALUES (#{nodeId},#{definitionId},#{normalized})
+        ON CONFLICT (node_id,definition_id) DO UPDATE SET value=EXCLUDED.value
+    </insert>
+
+    <delete id="clearLabels">
+        DELETE FROM kb_document_label WHERE node_id=#{nodeId}
+    </delete>
+
+    <insert id="ensureLabel">
+        INSERT INTO kb_label(space_id,name) VALUES (#{spaceId},#{label}) ON CONFLICT DO NOTHING
+    </insert>
+
+    <insert id="linkLabel">
+        INSERT INTO kb_document_label(node_id,label_id)
+        SELECT #{nodeId},id FROM kb_label WHERE space_id=#{spaceId} AND name=#{label}
+    </insert>
+
+    <insert id="queueNode">
+        INSERT INTO kb_search_event(node_id,operation) VALUES (#{nodeId},'UPSERT')
+    </insert>
+
+    <update id="bumpRevision">
+        UPDATE kb_node SET revision=revision+1 WHERE id=#{nodeId}
+    </update>
+
+    <select id="values" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper$ValueRow">
+        SELECT d.code,v.value FROM kb_attribute_value v JOIN kb_attribute_definition d ON d.id=v.definition_id
+        JOIN kb_document doc ON doc.node_id=v.node_id AND doc.space_id=d.space_id
+        WHERE v.node_id=#{nodeId} AND d.enabled ORDER BY d.sort_order,d.id
+    </select>
+
+    <select id="labelNames" resultType="java.lang.String">
+        SELECT l.name FROM kb_document_label dl JOIN kb_label l ON dl.label_id=l.id
+        JOIN kb_document doc ON doc.node_id=dl.node_id AND doc.space_id=l.space_id
+        WHERE dl.node_id=#{nodeId} ORDER BY l.name
+    </select>
+
+    <select id="definitions" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper$DefinitionRow">
+        SELECT id,code,name,value_type,options,required,enabled,sort_order FROM kb_attribute_definition WHERE space_id=#{spaceId} ORDER BY sort_order,id
+    </select>
+</mapper>

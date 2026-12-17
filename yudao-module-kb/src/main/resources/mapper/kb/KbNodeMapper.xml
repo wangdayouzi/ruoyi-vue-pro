@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbNodeMapper">
+
+    <select id="find" resultType="cn.iocoder.yudao.module.kb.node.KbNodeStore$Node">
+        SELECT id,space_id,parent_id,node_type,title,acl_mode,revision,created_by,created_at,recycled_at,draft,sort_order FROM kb_node WHERE id=#{id}
+    </select>
+
+    <select id="list" resultType="cn.iocoder.yudao.module.kb.node.KbNodeStore$Node">
+        SELECT id,space_id,parent_id,node_type,title,acl_mode,revision,created_by,created_at,recycled_at,draft,sort_order FROM kb_node WHERE space_id=#{spaceId} ORDER BY node_type DESC,title,id
+    </select>
+
+    <select id="listGrants" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbGrantRow">
+        SELECT a.node_id,a.subject_type,a.subject_id,a.include_descendants,a.actions,a.expires_at FROM kb_node_acl a JOIN kb_node n ON a.node_id=n.id WHERE n.space_id=#{spaceId}
+    </select>
+
+    <select id="sharedDrafts" resultType="java.lang.Long">
+        SELECT c.node_id FROM kb_draft_collaborator c JOIN kb_node n ON n.id=c.node_id
+        WHERE n.space_id=#{spaceId} AND c.user_id=#{userId}
+    </select>
+
+    <select id="hasDefaults" resultType="java.lang.Boolean">
+        SELECT default_acl_configured FROM kb_space WHERE id=#{spaceId}
+    </select>
+
+    <select id="defaults" resultType="cn.iocoder.yudao.module.kb.auth.KbAuthorization$Grant">
+        SELECT subject_type,subject_id,include_descendants,actions,expires_at FROM kb_space_default_acl WHERE space_id=#{spaceId}
+    </select>
+
+    <select id="findRequest" resultType="cn.iocoder.yudao.module.kb.node.KbNodeStore$Node">
+        SELECT id,space_id,parent_id,node_type,title,acl_mode,revision,created_by,created_at,recycled_at,draft,sort_order FROM kb_node WHERE space_id=#{spaceId} AND created_by=#{userId} AND request_id=#{requestId}
+    </select>
+
+    <select id="insert" resultType="java.lang.Long" affectData="true" flushCache="true" useCache="false">
+        INSERT INTO kb_node(space_id,parent_id,node_type,title,created_by,request_id)
+        VALUES (#{spaceId},#{parentId},#{type},#{title},#{userId},#{requestId}) RETURNING id
+    </select>
+
+    <update id="rename">
+        UPDATE kb_node SET title=#{title},revision=revision+1 WHERE id=#{id}
+    </update>
+
+    <update id="reorderSiblings">
+        UPDATE kb_node n SET sort_order=v.position,
+            revision=n.revision+CASE WHEN n.id=#{movedId} THEN 1 ELSE 0 END
+        FROM (VALUES
+            <foreach collection="order" item="id" index="position" separator=",">
+                (CAST(#{id} AS bigint),CAST(#{position} AS integer))
+            </foreach>
+        ) AS v(id,position)
+        WHERE n.id=v.id AND (n.sort_order IS DISTINCT FROM v.position OR n.id=#{movedId})
+    </update>
+
+    <update id="moveDescendants">
+        UPDATE kb_node SET space_id=#{spaceId},revision=revision+1 WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <update id="move">
+        UPDATE kb_node SET space_id=#{targetSpace},parent_id=#{targetParent},sort_order=NULL,revision=revision+1 WHERE id=#{id}
+    </update>
+
+    <update id="recycle">
+        UPDATE kb_node SET recycled_at=CURRENT_TIMESTAMP,recycle_root_id=#{rootId},revision=revision+1
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach> AND recycled_at IS NULL
+    </update>
+
+    <delete id="clearAcl">
+        DELETE FROM kb_node_acl WHERE node_id=#{nodeId}
+    </delete>
+
+    <insert id="addAcl">
+        INSERT INTO kb_node_acl(node_id,subject_type,subject_id,include_descendants,actions,expires_at)
+        VALUES
+        <foreach collection="grants" item="item" separator=",">
+            (#{nodeId},#{item.subjectType},#{item.subjectId},#{item.includeDescendants},#{item.actions},#{item.expiresAt})
+        </foreach>
+    </insert>
+
+    <update id="updateAclMode">
+        UPDATE kb_node SET acl_mode=#{mode},revision=revision+1 WHERE id=#{nodeId}
+    </update>
+
+    <delete id="clearDefaults">
+        DELETE FROM kb_space_default_acl WHERE space_id=#{spaceId}
+    </delete>
+
+    <insert id="addDefaults">
+        INSERT INTO kb_space_default_acl(space_id,subject_type,subject_id,include_descendants,actions,expires_at)
+        VALUES
+        <foreach collection="grants" item="item" separator=",">
+            (#{spaceId},#{item.subjectType},#{item.subjectId},#{item.includeDescendants},#{item.actions},#{item.expiresAt})
+        </foreach>
+    </insert>
+
+    <update id="enableDefaults">
+        UPDATE kb_space SET default_acl_configured=true,revision=revision+1 WHERE id=#{spaceId}
+    </update>
+</mapper>
