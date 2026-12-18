@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbSearchMapper">
+
+    <select id="searchLabels" resultType="java.lang.String">
+        SELECT DISTINCT l.name
+        FROM jsonb_each(CAST(#{visible} AS jsonb)) permitted(space_id, node_ids)
+        CROSS JOIN LATERAL jsonb_array_elements_text(permitted.node_ids) AS ids(id)
+        JOIN kb_node n ON n.id=CAST(ids.id AS bigint) AND n.space_id=CAST(permitted.space_id AS bigint)
+        JOIN kb_document d ON d.node_id=n.id AND d.published_at IS NOT NULL
+        JOIN kb_document_label dl ON dl.node_id=n.id
+        JOIN kb_label l ON l.id=dl.label_id AND l.space_id=n.space_id
+        WHERE n.recycled_at IS NULL AND NOT n.draft
+        ORDER BY l.name
+    </select>
+
+    <select id="tryLock" resultType="java.lang.Boolean" flushCache="true" useCache="false">
+        SELECT pg_try_advisory_xact_lock(hashtext('kb-search-generation'))
+    </select>
+
+    <select id="activeGeneration" resultType="java.lang.Long">
+        SELECT generation_id FROM kb_search_alias WHERE name='active'
+    </select>
+
+    <select id="pendingEvents" resultType="cn.iocoder.yudao.module.kb.search.KbSearchService$Event" flushCache="true" useCache="false">
+        SELECT id,node_id FROM kb_search_event
+        WHERE delivered_at IS NULL AND dead_at IS NULL AND available_at&lt;=CURRENT_TIMESTAMP
+        ORDER BY id LIMIT 40 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="indexedEvent" resultType="java.lang.Long">
+        SELECT MAX(event_id) FROM kb_search_entry WHERE generation_id=#{generation} AND node_id=#{nodeId}
+    </select>
+
+    <update id="finishEvent">
+        UPDATE kb_search_event SET delivered_at=CURRENT_TIMESTAMP WHERE id=#{eventId}
+    </update>
+
+    <update id="retrySearchEvent">
+        UPDATE kb_search_event SET attempts=LEAST(attempts+1, 1000),
+          available_at=CURRENT_TIMESTAMP+
+            (LEAST(CASE WHEN #{retryIndex} THEN 60 ELSE 3600 END,5*(1 &lt;&lt; LEAST(attempts,10)))*INTERVAL '1 second'),
+          dead_at=CASE WHEN NOT #{retryIndex} AND attempts>=7 THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=#{eventId}
+    </update>
+
+    <select id="indexPage" resultType="cn.iocoder.yudao.module.kb.search.KbSearchIndex$Entry">
+        SELECT node_id,space_id,version_no,event_id,searchable_text
+        FROM kb_search_entry WHERE generation_id=#{generation} AND node_id>#{afterId} ORDER BY node_id LIMIT 100
+    </select>
+
+    <select id="lockGeneration" resultType="java.lang.Integer" flushCache="true" useCache="false">
+        SELECT 1 FROM pg_advisory_xact_lock(hashtext('kb-search-generation'))
+    </select>
+
+    <select id="previousGeneration" resultType="java.lang.Long">
+        SELECT generation_id FROM kb_search_alias WHERE name='active'
+    </select>
+
+    <select id="createGeneration" resultType="java.lang.Long" affectData="true" flushCache="true" useCache="false">
+        INSERT INTO kb_search_generation DEFAULT VALUES RETURNING id
+    </select>
+
+    <select id="publishedIds" resultType="java.lang.Long">
+        SELECT n.id FROM kb_node n JOIN kb_document d ON d.node_id=n.id
+        JOIN kb_space s ON s.id=n.space_id AND s.deleted_at IS NULL
+        WHERE n.recycled_at IS NULL AND NOT n.draft AND d.published_at IS NOT NULL
+    </select>
+
+    <select id="projectedCount" resultType="java.lang.Long">
+        SELECT COUNT(*) FROM kb_search_entry WHERE generation_id=#{generation}
+    </select>
+
+    <update id="activateGeneration">
+        UPDATE kb_search_alias SET generation_id=#{generation} WHERE name='active'
+    </update>
+
+    <delete id="discardGenerations">
+        DELETE FROM kb_search_generation WHERE id NOT IN (#{generation},#{previous})
+    </delete>
+
+    <insert id="reindexSpace">
+        INSERT INTO kb_search_event(node_id,operation)
+        SELECT node_id,'UPSERT' FROM kb_document WHERE space_id=#{spaceId} AND published_at IS NOT NULL
+    </insert>
+
+    <delete id="deleteEntry">
+        DELETE FROM kb_search_entry WHERE generation_id=#{generation} AND node_id=#{id} AND event_id&lt;=#{eventId}
+    </delete>
+
+    <insert id="upsertEntry">
+        INSERT INTO kb_search_entry(generation_id,node_id,space_id,event_id,version_no,searchable_text)
+        VALUES (#{generation},#{id},#{spaceId},#{eventId},#{versionNo},#{normalizedText}) ON CONFLICT (generation_id,node_id) DO UPDATE
+        SET space_id=EXCLUDED.space_id,event_id=EXCLUDED.event_id,version_no=EXCLUDED.version_no,
+            searchable_text=EXCLUDED.searchable_text
+        WHERE kb_search_entry.event_id&lt;=EXCLUDED.event_id
+    </insert>
+
+    <sql id="candidateFilter">
+        FROM kb_node n JOIN kb_document d ON d.node_id=n.id
+        JOIN kb_document_version v ON v.node_id=d.node_id AND v.version_no=d.version_no
+        LEFT JOIN kb_attachment f ON f.id=v.attachment_id AND f.space_id=n.space_id
+            AND f.bound_node_id=n.id AND d.document_type='FILE'
+        LEFT JOIN LATERAL (
+            SELECT result FROM kb_review_record WHERE node_id=n.id ORDER BY id DESC LIMIT 1
+        ) r ON true
+        WHERE n.space_id IN
+        <foreach collection="spaces" item="space" separator="," open="(" close=")">#{space}</foreach> AND n.recycled_at IS NULL AND NOT n.draft
+          AND d.published_at IS NOT NULL
+          AND (n.space_id,n.id) IN (
+              SELECT CAST(visible.space_id AS bigint),CAST(ids.id AS bigint)
+              FROM jsonb_each(CAST(#{visible} AS jsonb)) visible(space_id, document_ids)
+              CROSS JOIN LATERAL jsonb_array_elements_text(visible.document_ids) ids(id)
+          )
+        <if test="folderId != null">
+            AND n.id IN (
+                WITH RECURSIVE subtree(id) AS (
+                    SELECT id FROM kb_node
+                    WHERE id=#{folderId} AND space_id=#{folderSpace} AND node_type='FOLDER'
+                      AND recycled_at IS NULL AND NOT draft
+                    UNION
+                    SELECT child.id FROM kb_node child JOIN subtree parent ON child.parent_id=parent.id
+                    WHERE child.space_id=#{folderSpace} AND child.recycled_at IS NULL AND NOT child.draft
+                )
+                SELECT id FROM subtree
+            )
+        </if>
+        <if test="code != null">
+            AND strpos(lower(COALESCE(d.number,'')),lower(#{code}))>0
+        </if>
+        <if test="creator != null">
+            AND n.created_by=#{creator}
+        </if>
+        <if test="updatedFrom != null">
+            AND v.edited_at>=#{updatedFrom}
+        </if>
+        <if test="updatedTo != null">
+            AND v.edited_at&lt;=#{updatedTo}
+        </if>
+        <if test="keyword != null">
+            AND (lower(n.title) LIKE #{keyword} ESCAPE '!' OR lower(COALESCE(d.number,'')) LIKE #{keyword} ESCAPE '!'
+                OR lower(COALESCE(f.filename,'')) LIKE #{keyword} ESCAPE '!'
+            <if test="indexMatches != null">
+                OR EXISTS(SELECT 1
+                    FROM jsonb_to_recordset(CAST(#{indexMatches} AS jsonb))
+                        AS hits(id bigint, version bigint, "eventId" bigint)
+                    JOIN kb_search_alias a ON a.name='active'
+                    JOIN kb_search_entry e ON e.generation_id=a.generation_id
+                        AND e.node_id=hits.id AND e.event_id=hits."eventId"
+                    WHERE hits.id=n.id AND hits.version=d.version_no AND e.space_id=n.space_id)
+            </if>
+            <if test="indexed">
+                OR EXISTS(SELECT 1 FROM kb_search_entry e JOIN kb_search_alias a
+                          ON e.generation_id=a.generation_id AND a.name='active'
+                          WHERE e.node_id=n.id AND e.space_id=n.space_id AND e.version_no=d.version_no
+                            AND e.searchable_text LIKE #{keyword} ESCAPE '!')
+            </if>)
+        </if>
+        <if test="label != null">
+            AND EXISTS (SELECT 1 FROM kb_document_label dl JOIN kb_label l ON l.id=dl.label_id
+                        WHERE dl.node_id=n.id AND l.space_id=n.space_id AND l.name=#{label})
+        </if>
+        <foreach collection="filters" item="filter">
+            AND EXISTS(SELECT 1 FROM kb_attribute_value av JOIN kb_attribute_definition ad ON ad.id=av.definition_id
+                       WHERE av.node_id=n.id AND ad.space_id=n.space_id AND ad.enabled
+                         AND ad.code=#{filter.code}
+                         AND CASE ad.value_type
+                             WHEN 'MULTISELECT' THEN CAST(av.value AS jsonb) @> CAST(#{filter.multi} AS jsonb)
+                             WHEN 'SELECT' THEN av.value=#{filter.value}
+                             WHEN 'DATE' THEN av.value=#{filter.value}
+                             WHEN 'NUMBER' THEN av.value=#{filter.number}
+                             WHEN 'USER' THEN av.value=#{filter.value}
+                             ELSE lower(av.value) LIKE #{filter.text} ESCAPE '!'
+                         END)
+        </foreach>
+        <if test="statuses != null">
+            AND COALESCE(r.result,'UNREVIEWED') IN
+            <foreach collection="statuses" item="status" open="(" close=")" separator=",">#{status}</foreach>
+        </if>
+    </sql>
+
+    <select id="candidates" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbSearchMapper$SearchRow">
+        SELECT n.id,n.space_id,n.title,d.number,d.version_no,r.result,d.document_type,n.created_by,v.edited_at,
+        <choose>
+            <when test="indexed">
+                CASE WHEN d.document_type='FILE' THEN (SELECT e.searchable_text FROM kb_search_entry e
+                    JOIN kb_search_alias a ON a.generation_id=e.generation_id AND a.name='active'
+                    WHERE e.node_id=n.id AND e.space_id=n.space_id AND e.version_no=d.version_no) END
+            </when>
+            <otherwise>NULL</otherwise>
+        </choose> AS indexed_text, count(*) OVER() AS match_count
+        <include refid="candidateFilter"/>
+        ORDER BY d.published_at DESC,n.id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countCandidates" resultType="java.lang.Long">
+        SELECT count(*) <include refid="candidateFilter"/>
+    </select>
+</mapper>

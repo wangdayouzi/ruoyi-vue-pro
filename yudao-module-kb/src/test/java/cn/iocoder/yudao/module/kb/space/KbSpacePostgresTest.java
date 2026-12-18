@@ -7,6 +7,12 @@ import cn.iocoder.yudao.module.infra.dal.mysql.number.NumberRuleMapper;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbAuditMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbLabelMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbSpaceGroupMapper;
+import cn.iocoder.yudao.module.kb.operation.KbAuditService;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 
 import cn.iocoder.yudao.module.kb.attribute.KbAttributeService;
@@ -56,7 +62,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbDocumentMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbSpaceMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbInteractionMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbPersonalMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbNodeMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbRecycleMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbShareMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbSubjectMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbReviewMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbSearchMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbTemplateMapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.MybatisXMLMapperBuilder;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.handler.MultiDataPermissionHandler;
+import com.baomidou.mybatisplus.extension.plugins.inner.DataPermissionInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -95,6 +118,7 @@ import static org.mockito.Mockito.when;
 @EnabledIfEnvironmentVariable(named = "KB_TEST_PG_URL", matches = "jdbc:postgresql://(?:localhost|127\\.0\\.0\\.1):.*")
 class KbSpacePostgresTest {
 
+    private SqlSessionTemplate sessionTemplate;
     private JdbcTemplate bootstrap;
     private JdbcTemplate jdbc;
     private String schema;
@@ -131,6 +155,21 @@ class KbSpacePostgresTest {
         var dataSource = new DriverManagerDataSource(url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema,
                 user, password);
         jdbc = new JdbcTemplate(dataSource);
+        var configuration = new MybatisConfiguration(new Environment("kb", new SpringManagedTransactionFactory(), dataSource));
+        var plugins = new MybatisPlusInterceptor();
+        plugins.addInnerInterceptor(new TenantLineInnerInterceptor(() -> new net.sf.jsqlparser.expression.LongValue(123)));
+        plugins.addInnerInterceptor(new DataPermissionInterceptor((MultiDataPermissionHandler) (table, where, statement) -> null));
+        configuration.addInterceptor(plugins);
+        configuration.addMapper(KbLabelMapper.class);
+        configuration.addMapper(KbSpaceGroupMapper.class);
+        configuration.addMapper(KbAuditMapper.class);
+        for (var resource : new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                .getResources("classpath*:mapper/kb/*.xml")) {
+            try (var input = resource.getInputStream()) {
+                new MybatisXMLMapperBuilder(input, configuration, resource.toString(), configuration.getSqlFragments()).parse();
+            }
+        }
+        sessionTemplate = new SqlSessionTemplate(new SqlSessionFactoryBuilder().build(configuration));
         jdbc.execute("CREATE TABLE system_users(id bigint PRIMARY KEY,username text,nickname text,status smallint,deleted smallint,tenant_id bigint)");
         String migration = Files.readString(Path.of("../sql/postgresql/增量/2026-11-30-kb-m1.sql"));
         jdbc.execute(migration);
@@ -177,7 +216,7 @@ class KbSpacePostgresTest {
         jdbc.execute(coverSql);
         jdbc.execute(coverSql);
         tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
-        KbStore store = new KbStore(jdbc);
+        KbStore store = new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class));
         group = orgId("GROUP");
         shanghai = orgId("SHANGHAI");
         ningbo = orgId("NINGBO");
@@ -191,24 +230,24 @@ class KbSpacePostgresTest {
                 .setId(call.getArgument(0)).setStatus(0));
         identity = new KbIdentityService(store, users, mock(PermissionApi.class));
         service = new KbSpaceService(store, identity);
-        var nodeStore = new KbNodeStore(jdbc, new NamedParameterJdbcTemplate(jdbc));
+        var nodeStore = new KbNodeStore(sessionTemplate.getMapper(KbNodeMapper.class));
         nodes = new KbNodeService(nodeStore, store, service);
-        documentStore = new KbDocumentStore(jdbc);
+        documentStore = new KbDocumentStore(sessionTemplate.getMapper(KbDocumentMapper.class));
         numberRules = mock(NumberRuleApi.class);
-        attributes = new KbAttributeService(jdbc, new ObjectMapper(), nodes, service, store, identity);
+        attributes = new KbAttributeService(sessionTemplate.getMapper(KbAttributeMapper.class), new ObjectMapper(), nodes, service, store, identity);
         documents = new KbDocumentService(documentStore, nodeStore, nodes, store, service, identity,
                 new KbPrivateFiles(privateFiles.toString()), tx, attributes, numberRules);
         reviewUsers = users;
         reviewNotifications = mock(DingTalkNotificationQueue.class);
-        reviews = new KbReviewService(jdbc, nodes, nodeStore, documentStore, service, store, identity, reviewNotifications);
-        search = new KbSearchService(jdbc, new NamedParameterJdbcTemplate(jdbc), tx, service, nodes, nodeStore,
+        reviews = new KbReviewService(sessionTemplate.getMapper(KbReviewMapper.class), nodes, nodeStore, documentStore, service, store, identity, reviewNotifications);
+        search = new KbSearchService(sessionTemplate.getMapper(KbSearchMapper.class), tx, service, nodes, nodeStore,
                 documentStore, new KbPrivateFiles(privateFiles.toString()), attributes, store, mock(KbSearchIndex.class), identity);
-        shares = new KbShareService(jdbc, store, nodeStore, nodes, documentStore, identity);
-        recycle = new KbRecycleService(jdbc, new NamedParameterJdbcTemplate(jdbc),
+        shares = new KbShareService(sessionTemplate.getMapper(KbShareMapper.class), store, nodeStore, nodes, documentStore, identity);
+        recycle = new KbRecycleService(sessionTemplate.getMapper(KbRecycleMapper.class),
                 new KbPrivateFiles(privateFiles.toString()), nodes, service, store, tx, documentStore);
         archives = new KbArchiveService(nodes, nodeStore, service, documents, documentStore,
                 new KbPrivateFiles(privateFiles.toString()), store, new ObjectMapper(), attributes);
-        interactions = new KbInteractionService(jdbc, nodes, store);
+        interactions = new KbInteractionService(sessionTemplate.getMapper(KbInteractionMapper.class), nodes, store);
     }
 
     @Test
@@ -280,7 +319,7 @@ class KbSpacePostgresTest {
         var directory = mock(AdminUserApi.class);
         when(directory.getUser(55L)).thenReturn(new AdminUserRespDTO().setId(55L).setStatus(0).setDeptId(101L));
         when(directory.getUserTenantId(55L)).thenReturn(123L);
-        var tenantIdentity = new KbIdentityService(new KbStore(jdbc), directory, mock(PermissionApi.class));
+        var tenantIdentity = new KbIdentityService(new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)), directory, mock(PermissionApi.class));
         assertEquals(Set.of(child), tenantIdentity.resolve(55L).departments());
         assertEquals(Set.of(previous), tenantIdentity.resolve(55L).ancestorDepartments());
         jdbc.update("UPDATE system_dept SET parent_id=102 WHERE id=101");
@@ -301,7 +340,7 @@ class KbSpacePostgresTest {
         AdminUserApi directory = mock(AdminUserApi.class);
         when(directory.getUser(55L)).thenReturn(new AdminUserRespDTO().setId(55L).setStatus(0));
         when(directory.getUserTenantId(55L)).thenReturn(123L);
-        var tenantIdentity = new KbIdentityService(new KbStore(jdbc), directory, mock(PermissionApi.class));
+        var tenantIdentity = new KbIdentityService(new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)), directory, mock(PermissionApi.class));
         assertEquals(Set.of(shanghai), tenantIdentity.resolve(55L).organizations());
         when(directory.getUserTenantId(55L)).thenReturn(125L);
         assertTrue(tenantIdentity.resolve(55L).organizations().isEmpty());
@@ -309,7 +348,7 @@ class KbSpacePostgresTest {
         long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
         long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, null,
                 "共享人员搜索", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 内容", null, true)));
-        var subjects = new KbSubjectController(identity, new KbSubjectService(jdbc, new KbStore(jdbc), identity, service, nodes));
+        var subjects = new KbSubjectController(identity, new KbSubjectService(sessionTemplate.getMapper(KbSubjectMapper.class), new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)), identity, service, nodes));
         try (var login = mockStatic(SecurityFrameworkUtils.class)) {
             login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(10L);
             var company = subjects.search(KbSubjectService.Scope.ADMIN, space, group, SubjectType.USER, "测试");
@@ -349,9 +388,10 @@ class KbSpacePostgresTest {
                     KbDocumentStore.DocumentType.RICH_TEXT, "# 源正文", null, true));
             documents.numberRule(owner, source, new KbDocumentService.NumberRuleInput(top, "TMP-", 4, 88));
         });
-        var template = new KbTemplateService(new KbTemplateStore(jdbc), service, new KbStore(jdbc), nodes,
+        var template = new KbTemplateService(new KbTemplateStore(sessionTemplate.getMapper(KbTemplateMapper.class)), service, new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)), nodes,
                 attributes, reviews, documents, new ObjectMapper());
-        var groups = new KbSpaceGroupController(jdbc, identity, service, tx);
+        var groups = new KbSpaceGroupController(identity,
+                new KbSpaceGroupService(sessionTemplate.getMapper(KbSpaceGroupMapper.class), service, tx));
         try (var login = mockStatic(SecurityFrameworkUtils.class)) {
             login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(10L);
             long model = tx.execute(status ->
@@ -383,13 +423,21 @@ class KbSpacePostgresTest {
                     new KbTemplateService.Save("入门模板", "", false, 1, "BLUE", starters))));
             assertTrue(template.list(owner, group, true).stream().noneMatch(item -> item.id() == starterTemplate));
             login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(20L);
-            groups.save(null, new KbSpaceGroupController.Save("常用", Set.of(source)));
+            long groupId = groups.save(null, new KbSpaceGroupController.Save("常用", Set.of(source))).getData();
+            groups.save(groupId, new KbSpaceGroupController.Save("空分组", Set.of()));
+            assertTrue(groups.list().getData().get(0).spaceIds().isEmpty());
+            groups.save(groupId, new KbSpaceGroupController.Save("常用", Set.of(source)));
             assertEquals(List.of(source), groups.list().getData().get(0).spaceIds());
             tx.executeWithoutResult(status -> service.replaceGrants(owner, source,
                     new KbSpaceService.UpdateGrants(service.get(owner, source).revision(), List.of(allActions(10)))));
             assertTrue(groups.list().getData().get(0).spaceIds().isEmpty());
             login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(10L);
             assertTrue(groups.list().getData().isEmpty());
+            assertThrows(ServiceException.class, () -> groups.delete(groupId));
+            assertThrows(ServiceException.class, () -> groups.save(groupId,
+                    new KbSpaceGroupController.Save("其他人的分组", Set.of())));
+            login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(20L);
+            assertTrue(groups.delete(groupId).getData());
         }
     }
 
@@ -406,7 +454,7 @@ class KbSpacePostgresTest {
         long file = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, folder, "已发布附件",
                 UUID.randomUUID(), KbDocumentStore.DocumentType.FILE, null, upload.id(), true)));
         var controller = new KbSpaceController(service, identity, nodes,
-                mock(cn.iocoder.yudao.module.kb.org.KbSubjectService.class), documentStore, new KbStore(jdbc));
+                mock(cn.iocoder.yudao.module.kb.org.KbSubjectService.class), documentStore, new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)));
         try (var login = mockStatic(SecurityFrameworkUtils.class)) {
             login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(20L);
             assertEquals(List.of(new KbSpaceController.Statistics(space, 2, 1, 1, 1)),
@@ -424,7 +472,7 @@ class KbSpacePostgresTest {
         try (var context = new org.springframework.web.context.support.GenericWebApplicationContext()) {
             context.setServletContext(new org.springframework.mock.web.MockServletContext());
             context.getBeanFactory().registerSingleton("kbSpace", new KbSpaceController(service, identity, nodes,
-                    mock(cn.iocoder.yudao.module.kb.org.KbSubjectService.class), documentStore, new KbStore(jdbc)));
+                    mock(cn.iocoder.yudao.module.kb.org.KbSubjectService.class), documentStore, new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class))));
             context.getBeanFactory().registerSingleton("kbShare", new KbShareController(shares, identity,
                     new KbPrivateFiles(privateFiles.toString()), mock(KbOfficePreview.class)));
             context.refresh();
@@ -446,7 +494,7 @@ class KbSpacePostgresTest {
         var reader = identity.resolve(20);
         long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
         long folder = folder(owner, space, null, "收藏目录");
-        var personal = new KbPersonalService(new KbPersonalStore(jdbc), service, nodes);
+        var personal = new KbPersonalService(new KbPersonalStore(sessionTemplate.getMapper(KbPersonalMapper.class)), service, nodes);
         var kind = KbInteractionService.Kind.FAVORITE;
         tx.executeWithoutResult(status -> {
             personal.mark(reader, KbPersonalStore.Target.SPACE, space, kind, true);
@@ -720,9 +768,8 @@ class KbSpacePostgresTest {
             var index = new KbSearchIndex(beans.getBeanProvider(
                     org.opensearch.client.opensearch.OpenSearchClient.class), indexName);
             try {
-                var named = new NamedParameterJdbcTemplate(jdbc);
-                var indexedSearch = new KbSearchService(jdbc, named, tx, service, nodes, new KbNodeStore(jdbc, named),
-                        documentStore, new KbPrivateFiles(privateFiles.toString()), attributes, new KbStore(jdbc), index, identity);
+                var indexedSearch = new KbSearchService(sessionTemplate.getMapper(KbSearchMapper.class), tx, service, nodes, new KbNodeStore(sessionTemplate.getMapper(KbNodeMapper.class)),
+                        documentStore, new KbPrivateFiles(privateFiles.toString()), attributes, new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)), index, identity);
                 Principal owner = identity.resolve(10);
                 Principal reader = identity.resolve(20);
                 long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
@@ -814,10 +861,21 @@ class KbSpacePostgresTest {
     }
 
     @Test
+    void auditRequiresSpaceManagementAndUsesExclusiveCursor() {
+        Principal owner = identity.resolve(10);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10)));
+        var audits = new KbAuditService(service, sessionTemplate.getMapper(KbAuditMapper.class));
+        var latest = audits.list(owner, space, null).get(0);
+        assertNotNull(latest.occurredAt());
+        assertTrue(audits.list(owner, space, latest.id()).stream().allMatch(item -> item.id() < latest.id()));
+        assertThrows(ServiceException.class, () -> audits.list(identity.resolve(20), space, null));
+    }
+
+    @Test
     void preservesLabelColorWhenAnOlderClientRenamesIt() {
         Principal owner = identity.resolve(10);
         long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10)));
-        var labels = new cn.iocoder.yudao.module.kb.attribute.KbLabelStore(jdbc);
+        var labels = sessionTemplate.getMapper(KbLabelMapper.class);
         labels.insert(space, "受控", "#409EFF");
         var label = labels.list(space).get(0);
         assertTrue(labels.update(space, label.id(), "已受控", null));
@@ -1527,6 +1585,30 @@ class KbSpacePostgresTest {
     }
 
     @Test
+    void directoryRefreshLinksParentsAcrossBatchesAndPreservesOtherTenants() {
+        var store = new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class));
+        var departments = java.util.stream.LongStream.rangeClosed(1, 1001)
+                .mapToObj(id -> new KbStore.SourceDepartment(id, id == 1001 ? null : 1001L, "dept-" + id))
+                .toList();
+        tx.executeWithoutResult(status -> {
+            assertEquals(shanghai, store.bindDepartmentSource(123, shanghai));
+            assertEquals(ningbo, store.bindDepartmentSource(124, ningbo));
+            store.replaceSourceDepartments(124, ningbo, List.of(new KbStore.SourceDepartment(1, null, "nb")),
+                    List.of(new KbStore.SourceAssignment(30, 1)));
+            store.replaceSourceDepartments(123, shanghai, departments,
+                    List.of(new KbStore.SourceAssignment(20, 1), new KbStore.SourceAssignment(30, 1)));
+        });
+        assertEquals(1000, jdbc.queryForObject("""
+                SELECT count(*) FROM kb_department child JOIN kb_department parent ON child.parent_id=parent.id
+                WHERE child.source_tenant_id=123 AND parent.source_tenant_id=123 AND parent.source_department_id=1001
+                """, Integer.class));
+        assertEquals(List.of(shanghai), jdbc.queryForList(
+                "SELECT org_id FROM kb_department_member WHERE user_id=20", Long.class));
+        assertEquals(List.of(ningbo), jdbc.queryForList(
+                "SELECT org_id FROM kb_department_member WHERE user_id=30", Long.class));
+    }
+
+    @Test
     void configuresNewLibraryFromPlatformSetupThroughPublishedSearchAndRevocation() {
         AdminUserApi directory = mock(AdminUserApi.class);
         when(directory.getUser(anyLong())).thenAnswer(call -> new AdminUserRespDTO()
@@ -1536,10 +1618,11 @@ class KbSpacePostgresTest {
         PermissionApi permissions = mock(PermissionApi.class);
         when(permissions.hasAnyRoles(90L, "super_admin")).thenReturn(true);
         when(permissions.hasAnyRoles(91L, "super_admin")).thenReturn(true);
-        var platformIdentity = new KbIdentityService(new KbStore(jdbc), directory, permissions);
+        var platformIdentity = new KbIdentityService(new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)), directory, permissions);
         Principal platform = platformIdentity.resolve(90);
         assertTrue(platform.platformAdmin());
-        assertFalse(platformIdentity.resolve(91).platformAdmin());
+        Principal tenantAdmin = platformIdentity.resolve(91);
+        assertFalse(tenantAdmin.platformAdmin());
         assertEquals(Set.of(group, shanghai, ningbo), service.creationOrganizations(platform).stream()
                 .map(KbStore.Organization::id).collect(java.util.stream.Collectors.toSet()));
 
@@ -1555,7 +1638,8 @@ class KbSpacePostgresTest {
         Principal reader = identity.resolve(30);
         long space = create(platform, shanghai, 20, Visibility.GRANTED,
                 List.of(allActions(30), grant(SubjectType.USER, 40, false)));
-        assertThrows(ServiceException.class, () -> service.get(platform, space));
+        assertTrue(service.get(platform, space).canManage());
+        assertThrows(ServiceException.class, () -> service.get(tenantAdmin, space));
         long initialRevision = service.get(maintainer, space).revision();
         tx.executeWithoutResult(status -> service.replaceAdministrators(maintainer, space,
                 new KbSpaceService.UpdateAdmins(initialRevision, List.of(20L, 40L))));
@@ -1571,7 +1655,8 @@ class KbSpacePostgresTest {
         long id = tx.execute(status -> documents.create(maintainer, new KbDocumentService.Create(space, parent,
                 "跨租户验收", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 上线检查词", null, true)));
         assertEquals(id, documents.get(reader, id).node().id());
-        assertThrows(ServiceException.class, () -> documents.get(platform, id));
+        assertEquals(id, documents.get(platform, id).node().id());
+        assertThrows(ServiceException.class, () -> documents.get(tenantAdmin, id));
         search.consume();
         var query = new KbSearchService.Query(space, "上线检查词", null, null, null, null, 1, 10);
         assertEquals(List.of(id), search.search(reader, query).getList().stream().map(KbSearchService.Result::id).toList());
@@ -1588,7 +1673,8 @@ class KbSpacePostgresTest {
         jdbc.update("DELETE FROM kb_space_admin WHERE space_id=?", space);
         tx.executeWithoutResult(status -> service.recoverAdministrators(platform, space, recovery));
         assertTrue(service.get(maintainer, space).canManage());
-        assertThrows(ServiceException.class, () -> service.get(platform, space));
+        assertTrue(service.get(platform, space).canManage());
+        assertThrows(ServiceException.class, () -> service.get(tenantAdmin, space));
     }
 
     @Test

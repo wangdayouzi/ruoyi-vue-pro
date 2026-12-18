@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.kb.review;
 
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbReviewMapper;
+
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
@@ -22,7 +24,6 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,7 +50,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 public class KbReviewService {
 
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
-    private final JdbcTemplate jdbc;
+    private final KbReviewMapper mapper;
     private final KbNodeService nodes;
     private final KbNodeStore nodeStore;
     private final KbDocumentStore documents;
@@ -60,7 +61,7 @@ public class KbReviewService {
 
     static final String NOTIFICATION_TYPE = "kb-periodic-review";
 
-    private record Reminder(long nodeId, long ruleId, long revision, LocalDate dueDate, long userId) {
+    public record Reminder(long nodeId, long ruleId, long revision, LocalDate dueDate, long userId) {
         String businessId() {
             return nodeId + ":" + ruleId + ":" + revision + ":" + dueDate + ":" + userId;
         }
@@ -109,15 +110,8 @@ public class KbReviewService {
             if (input.folderId() == null) spaces.get(recipient, spaceId);
             else nodes.require(recipient, input.folderId(), Action.VIEW);
         }
-        jdbc.update("""
-                INSERT INTO kb_review_rule(space_id,folder_id,interval_months,remind_days,enabled,reminder_user_id)
-                VALUES (?,?,?,?,?,?)
-                ON CONFLICT (space_id,(COALESCE(folder_id,0))) DO UPDATE
-                SET interval_months=EXCLUDED.interval_months,remind_days=EXCLUDED.remind_days,
-                    enabled=EXCLUDED.enabled,reminder_user_id=EXCLUDED.reminder_user_id,
-                    revision=kb_review_rule.revision+1
-                """, spaceId, input.folderId(), input.intervalMonths(), input.remindDays(), input.enabled(),
-                input.reminderUserId());
+        mapper.saveRule(spaceId, input.folderId(), input.intervalMonths(),
+                input.remindDays(), input.enabled(), input.reminderUserId());
         store.audit(actor.userId(), auditOrg(actor), spaceId, "REVIEW_RULE_UPDATED");
     }
 
@@ -138,9 +132,7 @@ public class KbReviewService {
         }
         Node node = nodes.requireLocked(actor, nodeId, Action.EDIT);
         if (node.draft() || node.type() != NodeType.DOCUMENT) throw exception(NOT_FOUND);
-        jdbc.update("""
-                INSERT INTO kb_review_record(node_id,result,remark,reviewed_by,reviewed_on) VALUES (?,?,?,?,?)
-                """, nodeId, input.result().name(), input.remark() == null ? "" : input.remark().trim(),
+        mapper.submit(nodeId, input.result().name(), input.remark() == null ? "" : input.remark().trim(),
                 actor.userId(), LocalDate.now(BUSINESS_ZONE));
         documents.index(nodeId);
         store.auditNode(actor.userId(), auditOrg(actor), node.spaceId(), nodeId, "DOCUMENT_REVIEW_SUBMITTED");
@@ -166,10 +158,7 @@ public class KbReviewService {
     @Scheduled(cron = "${yudao.kb.review-cron:-}", zone = "Asia/Shanghai")
     public void generateReminders() {
         LocalDate today = LocalDate.now(BUSINESS_ZONE);
-        List<Long> published = jdbc.queryForList("""
-                SELECT n.id FROM kb_node n JOIN kb_document d ON d.node_id=n.id
-                WHERE n.recycled_at IS NULL AND NOT n.draft AND d.published_at IS NOT NULL
-                """, Long.class);
+        List<Long> published = mapper.reminderCandidates();
         for (long nodeId : published) {
             Node node = nodeStore.find(nodeId);
             if (node == null) continue;
@@ -180,10 +169,8 @@ public class KbReviewService {
                 if (summary != null && summary.reminding()) {
                     var actor = identity.resolve(rule.reminderUserId());
                     publishedNode(actor, nodeId, Action.VIEW);
-                    jdbc.update("""
-                            INSERT INTO kb_review_reminder(node_id,rule_id,rule_revision,due_date,recipient_id)
-                            VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING
-                            """, nodeId, summary.ruleId(), summary.ruleRevision(), summary.dueDate(), actor.userId());
+                    mapper.createReminder(nodeId, summary.ruleId(), summary.ruleRevision(),
+                summary.dueDate(), actor.userId());
                     enqueueReminder(new Reminder(nodeId, rule.id(), rule.revision(), summary.dueDate(), actor.userId()),
                             summary.title());
                 }
@@ -240,14 +227,7 @@ public class KbReviewService {
 
     public List<Summary> reminders(Principal actor, long spaceId) {
         spaces.get(actor, spaceId);
-        var pending = jdbc.query("""
-                SELECT r.node_id,r.rule_id,r.rule_revision,r.due_date
-                FROM kb_review_reminder r JOIN kb_node n ON n.id=r.node_id
-                JOIN kb_review_rule rule ON rule.id=r.rule_id AND rule.reminder_user_id=r.recipient_id
-                WHERE r.recipient_id=? AND n.space_id=? AND n.recycled_at IS NULL AND NOT n.draft
-                ORDER BY r.due_date,r.node_id
-                """, (row, index) -> new Reminder(row.getLong(1), row.getLong(2), row.getLong(3),
-                row.getObject(4, LocalDate.class), actor.userId()), actor.userId(), spaceId);
+        var pending = mapper.reminders(actor.userId(), spaceId);
         if (pending.isEmpty()) return List.of();
         var ownReminders = new java.util.HashSet<>(pending);
         return workbench(actor, spaceId, true).stream().filter(Summary::reminding)
@@ -289,27 +269,11 @@ public class KbReviewService {
     }
 
     private List<Rule> rules(long spaceId) {
-        return jdbc.query("""
-                SELECT r.*,COALESCE(u.nickname, CAST(r.reminder_user_id AS text)) AS reminder_user_name
-                FROM kb_review_rule r LEFT JOIN system_users u ON u.id=r.reminder_user_id AND u.deleted=0
-                WHERE r.space_id=? ORDER BY r.folder_id NULLS FIRST
-                """,
-                (row, index) -> new Rule(row.getLong("id"), row.getObject("folder_id", Long.class),
-                        row.getInt("interval_months"), row.getInt("remind_days"), row.getBoolean("enabled"),
-                        row.getLong("revision"), row.getObject("reminder_user_id", Long.class),
-                        row.getString("reminder_user_name")), spaceId);
+        return mapper.rules(spaceId);
     }
 
     private List<Review> records(long nodeId) {
-        return jdbc.query("""
-                SELECT r.*,COALESCE(u.nickname,CAST(r.reviewed_by AS text)) AS reviewer_name
-                FROM kb_review_record r LEFT JOIN system_users u ON u.id=r.reviewed_by
-                WHERE r.node_id=? ORDER BY r.id DESC
-                """,
-                (row, index) -> new Review(row.getLong("id"), Result.valueOf(row.getString("result")),
-                        row.getString("remark"), row.getLong("reviewed_by"), row.getObject("reviewed_on", LocalDate.class),
-                        row.getString("reviewer_name")),
-                nodeId);
+        return mapper.records(nodeId);
     }
 
     private long rootFolder(Node node) {

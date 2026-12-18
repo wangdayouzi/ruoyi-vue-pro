@@ -1,8 +1,8 @@
 package cn.iocoder.yudao.module.kb.space;
 
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbTemplateMapper;
+
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -10,10 +10,7 @@ import java.util.List;
 @Repository
 @RequiredArgsConstructor
 public class KbTemplateStore {
-    private final JdbcTemplate jdbc;
-    private static final RowMapper<Template> TEMPLATE = (row, index) -> new Template(row.getLong("id"),
-            row.getString("name"), row.getString("description"), row.getBoolean("enabled"),
-            row.getInt("sort_order"), row.getString("cover"));
+    private final KbTemplateMapper mapper;
 
     public record Template(long id, String name, String description, boolean enabled, int sortOrder, String cover) {
     }
@@ -22,54 +19,42 @@ public class KbTemplateStore {
     }
 
     public List<Template> list(long orgId, boolean onlyEnabled) {
-        return jdbc.query("SELECT * FROM kb_template WHERE org_id=? AND (NOT ? OR enabled) ORDER BY sort_order,id",
-                TEMPLATE, orgId, onlyEnabled);
+        return mapper.list(orgId, onlyEnabled);
     }
 
     public Stored get(long orgId, long id, boolean lock) {
-        String sql = "SELECT * FROM kb_template WHERE org_id=? AND id=?" + (lock ? " FOR UPDATE" : "");
-        return jdbc.query(sql, (row, index) -> new Stored(TEMPLATE.mapRow(row, index),
-                row.getString("configuration")), orgId, id).stream().findFirst().orElse(null);
+        var row = mapper.get(orgId, id, lock);
+        return row == null ? null : new Stored(new Template(row.id(), row.name(), row.description(),
+                row.enabled(), row.sortOrder(), row.cover()), row.configuration());
     }
 
     public long insert(long orgId, Template input, String configuration, long actorId) {
-        return jdbc.queryForObject("""
-                INSERT INTO kb_template(org_id,name,configuration,created_by,description,enabled,sort_order,cover)
-                VALUES (?,?,?,?,?,?,?,?) RETURNING id
-                """, Long.class, orgId, input.name(), configuration, actorId, input.description(),
-                input.enabled(), input.sortOrder(), input.cover());
+        return mapper.insert(orgId, input.name(), configuration,
+                actorId, input.description(), input.enabled(), input.sortOrder(), input.cover());
     }
 
     public void update(long orgId, Template input, String configuration) {
-        jdbc.update("""
-                UPDATE kb_template SET name=?,configuration=?,description=?,enabled=?,sort_order=?,cover=?
-                WHERE org_id=? AND id=?
-                """, input.name(), configuration, input.description(), input.enabled(), input.sortOrder(),
-                input.cover(), orgId, input.id());
+        mapper.update(input.name(), configuration, input.description(),
+                input.enabled(), input.sortOrder(), input.cover(), orgId, input.id());
     }
 
     public boolean rename(long orgId, long id, String name) {
-        return jdbc.update("UPDATE kb_template SET name=? WHERE id=? AND org_id=?", name, id, orgId) > 0;
+        return mapper.rename(name, id, orgId) > 0;
     }
 
     public boolean delete(long orgId, long id) {
-        return jdbc.update("DELETE FROM kb_template WHERE id=? AND org_id=?", id, orgId) > 0;
+        return mapper.delete(id, orgId) > 0;
     }
 
     public long insert(long orgId, String name, String configuration, long actorId) {
-        return jdbc.queryForObject("""
-                INSERT INTO kb_template(org_id,name,configuration,created_by) VALUES (?,?,?,?) RETURNING id
-                """, Long.class, orgId, name, configuration, actorId);
+        return mapper.insertBasic(orgId, name, configuration, actorId);
     }
 
-
     public boolean wasApplied(long spaceId, long templateId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM kb_template_application WHERE space_id=? AND template_id=?)
-                """, Boolean.class, spaceId, templateId));
+        return Boolean.TRUE.equals(mapper.wasApplied(spaceId, templateId));
     }
 
     public void recordApplication(long spaceId, long templateId) {
-        jdbc.update("INSERT INTO kb_template_application(space_id,template_id) VALUES (?,?)", spaceId, templateId);
+        mapper.recordApplication(spaceId, templateId);
     }
 }

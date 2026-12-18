@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbSpaceMapper">
+
+    <select id="organizations" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Organization">
+        SELECT id, code, name, parent_id, virtual_org FROM kb_org WHERE enabled ORDER BY id
+    </select>
+
+    <select id="memberships" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Membership">
+        SELECT m.org_id, m.org_admin FROM kb_org_member m JOIN kb_org o ON o.id=m.org_id
+        WHERE m.user_id=#{userId} AND o.enabled AND m.enabled
+          AND (m.expires_at IS NULL OR m.expires_at>CURRENT_TIMESTAMP)
+    </select>
+
+    <select id="organizationForTenant" resultType="java.lang.Long">
+        SELECT o.id FROM kb_org_department_source s JOIN kb_org o ON o.id=s.org_id
+        WHERE s.source_tenant_id=#{tenantId} AND o.enabled
+    </select>
+
+    <select id="departmentsForAccount" resultType="java.lang.Long">
+        SELECT d.id FROM kb_department d
+        JOIN kb_org_department_source s ON s.source_tenant_id=d.source_tenant_id AND s.org_id=d.org_id
+        JOIN system_dept sd ON sd.id=d.source_department_id AND sd.tenant_id=d.source_tenant_id
+        WHERE d.source_tenant_id=#{tenantId} AND d.source_department_id=#{sourceDepartmentId} AND d.enabled AND sd.status=0 AND sd.deleted=0
+    </select>
+
+    <select id="liveDepartmentAncestors" resultType="java.lang.Long">
+        WITH RECURSIVE ancestors(id) AS (
+            SELECT parent_id FROM system_dept
+            WHERE id=#{departmentId} AND tenant_id=#{tenantId} AND status=0 AND deleted=0
+            UNION
+            SELECT d.parent_id FROM ancestors a JOIN system_dept d ON d.id=a.id
+            WHERE d.tenant_id=#{tenantId} AND d.status=0 AND d.deleted=0
+        )
+        SELECT mapped.id FROM ancestors a
+        JOIN system_dept d ON d.id=a.id AND d.tenant_id=#{tenantId} AND d.status=0 AND d.deleted=0
+        JOIN kb_department mapped ON mapped.source_department_id=d.id AND mapped.source_tenant_id=d.tenant_id
+        JOIN kb_org_department_source s ON s.source_tenant_id=mapped.source_tenant_id AND s.org_id=mapped.org_id
+        WHERE mapped.enabled AND d.id&lt;>#{departmentId}
+    </select>
+
+    <select id="departments" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Department">
+        SELECT d.id,d.org_id,d.parent_id,d.name FROM kb_department d
+        JOIN kb_org o ON o.id=d.org_id WHERE d.enabled AND o.enabled
+    </select>
+
+    <select id="departmentMemberships" resultType="java.lang.Long">
+        SELECT d.id FROM kb_department_member dm JOIN kb_department d ON d.id=dm.department_id
+        JOIN kb_org_member m ON m.org_id=dm.org_id AND m.user_id=dm.user_id
+        JOIN kb_org o ON o.id=m.org_id
+        WHERE dm.user_id=#{userId} AND d.enabled AND o.enabled AND m.enabled
+          AND (m.expires_at IS NULL OR m.expires_at>CURRENT_TIMESTAMP)
+    </select>
+
+    <select id="administeredSpaces" resultType="java.lang.Long">
+        SELECT space_id FROM kb_space_admin WHERE user_id=#{userId}
+    </select>
+
+    <select id="spaces" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Space">
+        SELECT id,org_id,name,description,visibility,revision,cover,created_at FROM kb_space WHERE deleted_at IS NULL ORDER BY id DESC
+    </select>
+
+    <select id="space" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Space" flushCache="true" useCache="false">
+        SELECT id,org_id,name,description,visibility,revision,cover,created_at FROM kb_space WHERE id=#{id} AND deleted_at IS NULL<if test="lock"> FOR UPDATE</if>
+    </select>
+
+    <select id="deletedSpaces" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$DeletedSpace">
+        SELECT id,org_id,name,revision,deleted_at FROM kb_space
+        WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC,id DESC
+    </select>
+
+    <select id="deletedSpacesByAdmin" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$DeletedSpace">
+        SELECT s.id,s.org_id,s.name,s.revision,s.deleted_at
+        FROM kb_space s JOIN kb_space_admin a ON a.space_id=s.id
+        WHERE a.user_id=#{administrator} AND s.deleted_at IS NOT NULL ORDER BY s.deleted_at DESC,s.id DESC
+    </select>
+
+    <select id="lockDeletedSpace" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$DeletedSpace" flushCache="true" useCache="false">
+        SELECT id,org_id,name,revision,deleted_at FROM kb_space WHERE id=#{id} AND deleted_at IS NOT NULL FOR UPDATE
+    </select>
+
+    <update id="markSpaceDeleted">
+        UPDATE kb_space SET deleted_at=CASE WHEN #{deleted} THEN CURRENT_TIMESTAMP ELSE NULL END,
+            deleted_by=#{actorId},revision=revision+1 WHERE id=#{id}
+    </update>
+
+    <insert id="queueSpace">
+        INSERT INTO kb_search_event(node_id,operation)
+        SELECT node_id,'UPSERT' FROM kb_document WHERE space_id=#{id} AND published_at IS NOT NULL
+    </insert>
+
+    <select id="grants" resultType="cn.iocoder.yudao.module.kb.auth.KbAuthorization$Grant">
+        SELECT subject_type,subject_id,include_descendants,actions,expires_at FROM kb_space_grant WHERE space_id=#{spaceId} ORDER BY subject_type, subject_id
+    </select>
+
+    <select id="allGrants" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbGrantRow">
+        SELECT space_id,subject_type,subject_id,include_descendants,actions,expires_at FROM kb_space_grant
+    </select>
+
+    <select id="admins" resultType="java.lang.Long">
+        SELECT user_id FROM kb_space_admin WHERE space_id=#{id} ORDER BY user_id
+    </select>
+
+    <select id="createSpace" resultType="java.lang.Long" affectData="true" flushCache="true" useCache="false">
+        INSERT INTO kb_space(org_id,name,description,visibility,created_by,request_id,cover)
+        VALUES (#{orgId},#{name},#{description},#{visibility},#{actor},#{requestId},#{cover})
+        ON CONFLICT (created_by,request_id) DO NOTHING
+        RETURNING id
+    </select>
+
+    <select id="existingRequest" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Space">
+        SELECT id,org_id,name,description,visibility,revision,cover,created_at FROM kb_space WHERE created_by=#{actor} AND request_id=#{requestId}
+    </select>
+
+    <select id="lockOrganization" resultType="java.lang.Long" flushCache="true" useCache="false">
+        SELECT id FROM kb_org WHERE id=#{orgId} FOR UPDATE
+    </select>
+
+    <update id="updateSpace">
+        UPDATE kb_space SET name=#{name},description=#{description},visibility=#{visibility},cover=#{cover},revision=revision+1 WHERE id=#{id}
+    </update>
+
+    <update id="bumpSpace">
+        UPDATE kb_space SET revision=revision+1 WHERE id=#{id}
+    </update>
+
+    <delete id="clearAdmins">
+        DELETE FROM kb_space_admin WHERE space_id=#{id}
+    </delete>
+
+    <insert id="addAdmins">
+        INSERT INTO kb_space_admin(space_id,user_id) VALUES
+        <foreach collection="admins" item="item" separator=",">
+            (#{id},#{item})
+        </foreach>
+    </insert>
+
+    <delete id="clearGrants">
+        DELETE FROM kb_space_grant WHERE space_id=#{id}
+    </delete>
+
+    <insert id="addGrants">
+        INSERT INTO kb_space_grant(space_id,subject_type,subject_id,include_descendants,actions,expires_at)
+        VALUES
+        <foreach collection="grants" item="item" separator=",">
+            (#{id},#{item.subjectType},#{item.subjectId},#{item.includeDescendants},#{item.actions},#{item.expiresAt})
+        </foreach>
+    </insert>
+
+    <insert id="saveMembership">
+        INSERT INTO kb_org_member(org_id,user_id,org_admin,enabled,expires_at) VALUES (#{orgId},#{userId},#{admin},#{enabled},#{expiresAt})
+        ON CONFLICT (org_id,user_id) DO UPDATE
+        SET org_admin=EXCLUDED.org_admin,enabled=EXCLUDED.enabled,expires_at=EXCLUDED.expires_at
+    </insert>
+
+    <insert id="bindDepartmentSource">
+        INSERT INTO kb_org_department_source(source_tenant_id,org_id) VALUES (#{tenantId},#{orgId})
+        ON CONFLICT (source_tenant_id) DO NOTHING
+    </insert>
+
+    <select id="lockDepartmentSource" resultType="java.lang.Long" flushCache="true" useCache="false">
+        SELECT org_id FROM kb_org_department_source WHERE source_tenant_id=#{tenantId} FOR UPDATE
+    </select>
+
+    <update id="disableDepartments">
+        UPDATE kb_department SET enabled=false,parent_id=NULL WHERE source_tenant_id=#{tenantId} AND org_id=#{orgId}
+    </update>
+
+    <insert id="upsertDepartments">
+        INSERT INTO kb_department(org_id,source_tenant_id,source_department_id,name)
+        VALUES
+        <foreach collection="departments" item="item" separator=",">
+            (#{orgId},#{tenantId},#{item.id},#{item.name})
+        </foreach> ON CONFLICT (source_tenant_id,source_department_id)
+        DO UPDATE SET enabled=true,name=EXCLUDED.name
+    </insert>
+
+    <update id="updateParents">
+        UPDATE kb_department child SET parent_id=parent.id
+        FROM kb_department parent JOIN (VALUES
+            <foreach collection="departments" item="department" separator=",">
+                (CAST(#{department.id} AS bigint),CAST(#{department.parentId} AS bigint))
+            </foreach>
+        ) AS source(id,parent_id) ON parent.source_department_id=source.parent_id
+        WHERE child.org_id=#{orgId} AND child.source_tenant_id=#{tenantId}
+          AND child.source_department_id=source.id AND source.parent_id>0
+          AND parent.org_id=child.org_id AND parent.source_tenant_id=child.source_tenant_id AND parent.enabled
+    </update>
+
+    <delete id="clearAssignments">
+        DELETE FROM kb_department_member m USING kb_department d
+        WHERE m.department_id=d.id AND d.org_id=#{orgId} AND d.source_tenant_id=#{tenantId}
+    </delete>
+
+    <insert id="addAssignments">
+        INSERT INTO kb_department_member(department_id,org_id,user_id)
+        SELECT d.id,d.org_id,m.user_id FROM kb_department d
+        JOIN kb_org_member m ON m.org_id=d.org_id
+        JOIN (VALUES
+            <foreach collection="assignments" item="assignment" separator=",">
+                (CAST(#{assignment.departmentId} AS bigint),CAST(#{assignment.userId} AS bigint))
+            </foreach>
+        ) AS source(department_id,user_id) ON d.source_department_id=source.department_id AND m.user_id=source.user_id
+        WHERE d.org_id=#{orgId} AND d.source_tenant_id=#{tenantId} AND d.enabled
+          AND m.enabled AND (m.expires_at IS NULL OR m.expires_at>CURRENT_TIMESTAMP)
+        ON CONFLICT DO NOTHING
+    </insert>
+
+    <select id="activePublicShares" resultType="java.lang.Integer">
+        SELECT count(*) FROM kb_share s JOIN kb_node n ON n.id=s.node_id
+        WHERE n.space_id=#{spaceId} AND s.share_scope='PUBLIC'
+          AND s.revoked_at IS NULL AND s.expires_at>CURRENT_TIMESTAMP
+    </select>
+
+    <update id="revokePublicShares">
+        UPDATE kb_share s SET revoked_at=CURRENT_TIMESTAMP,revoked_by=#{actor}
+        FROM kb_node n WHERE n.id=s.node_id AND n.space_id=#{spaceId}
+          AND s.share_scope='PUBLIC' AND s.revoked_at IS NULL AND s.expires_at>CURRENT_TIMESTAMP
+    </update>
+
+    <update id="revokePublicSharesInSubtree">
+        WITH RECURSIVE subtree(id) AS (
+            SELECT id FROM kb_node WHERE id=#{rootId} AND space_id=#{spaceId}
+            UNION
+            SELECT n.id FROM kb_node n JOIN subtree parent ON parent.id=n.parent_id WHERE n.space_id=#{spaceId}
+        )
+        UPDATE kb_share SET revoked_at=CURRENT_TIMESTAMP,revoked_by=#{actor}
+        WHERE node_id IN (SELECT id FROM subtree) AND share_scope='PUBLIC'
+          AND revoked_at IS NULL AND expires_at>CURRENT_TIMESTAMP
+    </update>
+
+    <insert id="audit">
+        INSERT INTO kb_audit(actor_id,actor_org_id,space_id,action) VALUES (#{actor},#{actorOrg},#{spaceId},#{action})
+    </insert>
+
+    <insert id="auditNode">
+        INSERT INTO kb_audit(actor_id,actor_org_id,space_id,node_id,action) VALUES (#{actorId},#{actorOrg},#{spaceId},#{nodeId},#{action})
+    </insert>
+</mapper>

@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.kb.attribute;
 
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper;
+
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
 import cn.iocoder.yudao.framework.common.exception.ErrorCode;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
@@ -16,7 +18,6 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -61,7 +62,7 @@ public class KbAttributeService {
                          @NotNull @Size(max = 30) List<@NotBlank @Size(max = 64) String> labels) {
     }
 
-    private final JdbcTemplate jdbc;
+    private final KbAttributeMapper mapper;
     private final ObjectMapper json;
     private final KbNodeService nodes;
     private final KbSpaceService spaces;
@@ -90,22 +91,12 @@ public class KbAttributeService {
                 ? nextCode(input.name(), fields) : input.code();
         Definition old = fields.stream().filter(field -> field.code().equals(code))
                 .findFirst().orElse(null);
-        if (old != null && old.type() != input.type() && Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM kb_attribute_value WHERE definition_id=?)
-                """, Boolean.class, old.id()))) {
+        if (old != null && old.type() != input.type() && Boolean.TRUE.equals(mapper.hasValues(old.id()))) {
             throw invalidParamException("已有历史值，请新建字段编码");
         }
-        jdbc.update("""
-                INSERT INTO kb_attribute_definition(space_id,code,name,value_type,options,required,enabled,sort_order)
-                VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (space_id,code) DO UPDATE
-                SET name=EXCLUDED.name,value_type=EXCLUDED.value_type,options=EXCLUDED.options,
-                    required=EXCLUDED.required,enabled=EXCLUDED.enabled,sort_order=EXCLUDED.sort_order
-                """, spaceId, code, input.name().trim(), input.type().name(), write(options),
-                input.required(), input.enabled(), input.sortOrder());
-        jdbc.update("""
-                INSERT INTO kb_search_event(node_id,operation)
-                SELECT node_id,'UPSERT' FROM kb_document WHERE space_id=? AND published_at IS NOT NULL
-                """, spaceId);
+        mapper.upsertDefinition(spaceId, code, input.name().trim(),
+                input.type().name(), write(options), input.required(), input.enabled(), input.sortOrder());
+        mapper.queueSpace(spaceId);
         store.audit(actor.userId(), auditOrg(actor), spaceId, "ATTRIBUTE_DEFINITION_UPDATED");
     }
 
@@ -130,15 +121,10 @@ public class KbAttributeService {
         var node = nodes.require(actor, nodeId, Action.VIEW);
         if (node.type() != NodeType.DOCUMENT) throw exception(NOT_FOUND);
         Map<String, String> labelColors = new LinkedHashMap<>();
-        List<String> names = jdbc.query("""
-                SELECT l.name,l.color FROM kb_document_label dl JOIN kb_label l ON l.id=dl.label_id
-                WHERE dl.node_id=? ORDER BY l.name
-                """, (row, index) -> {
-            String name = row.getString("name");
-            String color = row.getString("color");
-            if (color != null) labelColors.put(name, color);
-            return name;
-        }, nodeId);
+        List<String> names = mapper.labels(nodeId).stream().map(label -> {
+            if (label.color() != null) labelColors.put(label.name(), label.color());
+            return label.name();
+        }).toList();
         return new Metadata(node.revision(), definitions(node.spaceId()).stream().filter(Definition::enabled).toList(),
                 values(nodeId), names, labelColors);
     }
@@ -160,25 +146,19 @@ public class KbAttributeService {
                 if (definition.required() && !node.draft()) {
                     throw invalidParamException("属性 {} 为必填", definition.name());
                 }
-                jdbc.update("DELETE FROM kb_attribute_value WHERE node_id=? AND definition_id=?", nodeId, definition.id());
+                mapper.deleteValue(nodeId, definition.id());
             } else {
                 String normalized = normalize(definition, value.getValue());
-                jdbc.update("""
-                        INSERT INTO kb_attribute_value(node_id,definition_id,value) VALUES (?,?,?)
-                        ON CONFLICT (node_id,definition_id) DO UPDATE SET value=EXCLUDED.value
-                        """, nodeId, definition.id(), normalized);
+                mapper.upsertValue(nodeId, definition.id(), normalized);
             }
         }
-        jdbc.update("DELETE FROM kb_document_label WHERE node_id=?", nodeId);
+        mapper.clearLabels(nodeId);
         for (String label : input.labels().stream().map(String::trim).distinct().toList()) {
-            jdbc.update("INSERT INTO kb_label(space_id,name) VALUES (?,?) ON CONFLICT DO NOTHING", node.spaceId(), label);
-            jdbc.update("""
-                    INSERT INTO kb_document_label(node_id,label_id)
-                    SELECT ?,id FROM kb_label WHERE space_id=? AND name=?
-                    """, nodeId, node.spaceId(), label);
+            mapper.ensureLabel(node.spaceId(), label);
+            mapper.linkLabel(nodeId, node.spaceId(), label);
         }
-        if (!node.draft()) jdbc.update("INSERT INTO kb_search_event(node_id,operation) VALUES (?,'UPSERT')", nodeId);
-        jdbc.update("UPDATE kb_node SET revision=revision+1 WHERE id=?", nodeId);
+        if (!node.draft()) mapper.queueNode(nodeId);
+        mapper.bumpRevision(nodeId);
         store.auditNode(actor.userId(), auditOrg(actor), node.spaceId(), nodeId, "DOCUMENT_METADATA_UPDATED");
     }
 
@@ -193,27 +173,17 @@ public class KbAttributeService {
 
     public Map<String, String> values(long nodeId) {
         Map<String, String> values = new LinkedHashMap<>();
-        jdbc.query("""
-                SELECT d.code,v.value FROM kb_attribute_value v JOIN kb_attribute_definition d ON d.id=v.definition_id
-                JOIN kb_document doc ON doc.node_id=v.node_id AND doc.space_id=d.space_id
-                WHERE v.node_id=? AND d.enabled ORDER BY d.sort_order,d.id
-                """, row -> { values.put(row.getString(1), row.getString(2)); }, nodeId);
+        mapper.values(nodeId).forEach(row -> values.put(row.code(), row.value()));
         return values;
     }
 
     public List<String> labels(long nodeId) {
-        return jdbc.queryForList("""
-                SELECT l.name FROM kb_document_label dl JOIN kb_label l ON dl.label_id=l.id
-                JOIN kb_document doc ON doc.node_id=dl.node_id AND doc.space_id=l.space_id
-                WHERE dl.node_id=? ORDER BY l.name
-                """, String.class, nodeId);
+        return mapper.labelNames(nodeId);
     }
 
     private List<Definition> definitions(long spaceId) {
-        return jdbc.query("SELECT * FROM kb_attribute_definition WHERE space_id=? ORDER BY sort_order,id",
-                (row, index) -> new Definition(row.getLong("id"), row.getString("code"), row.getString("name"),
-                        Type.valueOf(row.getString("value_type")), read(row.getString("options")),
-                        row.getBoolean("required"), row.getBoolean("enabled"), row.getInt("sort_order")), spaceId);
+        return mapper.definitions(spaceId).stream().map(row -> new Definition(row.id(), row.code(), row.name(),
+                Type.valueOf(row.type()), read(row.options()), row.required(), row.enabled(), row.sortOrder())).toList();
     }
 
     private String normalize(Definition definition, String original) {

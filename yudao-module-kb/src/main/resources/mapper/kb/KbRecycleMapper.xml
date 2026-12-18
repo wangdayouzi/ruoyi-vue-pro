@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbRecycleMapper">
+
+    <sql id="batchQuery">
+        SELECT n.id,n.space_id,n.parent_id,n.title,n.revision,n.recycled_at,n.node_type,
+               deletion.actor_id,NULLIF(BTRIM(u.nickname),'') AS deleted_by_name,
+               (SELECT count(*) FROM kb_node member WHERE member.space_id=n.space_id
+                    AND member.recycle_root_id=n.id) AS item_count,
+               EXISTS(SELECT 1 FROM kb_audit a WHERE a.space_id=n.space_id AND a.node_id=n.id
+                    AND a.action='RECYCLE_PARENT_PURGED' AND a.id>COALESCE(deletion.id,0)) AS original_parent_purged
+        FROM kb_node n
+        LEFT JOIN LATERAL (
+            SELECT id,actor_id FROM kb_audit
+            WHERE space_id=n.space_id AND node_id=n.id AND action='NODE_RECYCLED' ORDER BY id DESC LIMIT 1
+        ) deletion ON TRUE
+        LEFT JOIN system_users u ON u.id=deletion.actor_id AND u.deleted=0
+        WHERE n.space_id=#{spaceId} AND n.id=n.recycle_root_id
+    </sql>
+
+    <select id="list" resultType="cn.iocoder.yudao.module.kb.operation.KbRecycleService$Batch">
+        <include refid="batchQuery"/>  ORDER BY n.recycled_at DESC,n.id DESC
+    </select>
+
+    <select id="entries" resultType="cn.iocoder.yudao.module.kb.operation.KbRecycleService$BatchEntry">
+        SELECT id,parent_id,title,node_type FROM kb_node
+        WHERE space_id=#{spaceId} AND recycle_root_id=#{id} AND id&lt;>#{id} ORDER BY node_type DESC,title,id
+    </select>
+
+    <select id="resolveOfficePreview" resultType="cn.iocoder.yudao.module.kb.operation.KbRecycleService$PreviewTarget">
+        SELECT n.space_id,n.recycle_root_id,batch.revision,n.id
+        FROM kb_node n JOIN kb_node batch ON batch.id=n.recycle_root_id
+        WHERE n.id=#{nodeId} AND n.revision=#{revision}
+    </select>
+
+    <select id="officeRevision" resultType="java.lang.Long">
+        SELECT revision FROM kb_node WHERE id=#{nodeId} AND space_id=#{spaceId} AND recycle_root_id=#{batchId}
+    </select>
+
+    <update id="setParent">
+        UPDATE kb_node SET parent_id=#{targetParentId} WHERE id=#{id}
+    </update>
+
+    <update id="restore">
+        UPDATE kb_node SET recycled_at=NULL,recycle_root_id=NULL,revision=revision+1
+        WHERE space_id=#{spaceId} AND recycle_root_id=#{id}
+    </update>
+
+    <select id="expired" resultType="cn.iocoder.yudao.module.kb.operation.KbRecycleService$Expired">
+        SELECT n.id,n.space_id,n.revision FROM kb_node n JOIN kb_space s ON s.id=n.space_id
+        WHERE s.deleted_at IS NULL AND n.id=n.recycle_root_id
+            AND n.recycled_at&lt;=CURRENT_TIMESTAMP-INTERVAL '30 day'
+        ORDER BY n.recycled_at LIMIT 100
+    </select>
+
+    <insert id="queueExpiredFiles">
+        WITH removed AS (
+          DELETE FROM kb_attachment WHERE id IN (
+            SELECT id FROM kb_attachment
+            WHERE bound_node_id IS NULL AND created_at&lt;=CURRENT_TIMESTAMP-INTERVAL '1 day'
+            ORDER BY created_at LIMIT 200 FOR UPDATE SKIP LOCKED
+          ) RETURNING id
+        ) INSERT INTO kb_file_cleanup(attachment_id) SELECT id FROM removed ON CONFLICT DO NOTHING
+    </insert>
+
+    <select id="cleanupFiles" resultType="java.lang.String">
+        SELECT attachment_id FROM kb_file_cleanup ORDER BY queued_at LIMIT 200
+    </select>
+
+    <delete id="finishCleanup">
+        DELETE FROM kb_file_cleanup WHERE attachment_id=#{id}
+    </delete>
+
+    <update id="retryCleanup">
+        UPDATE kb_file_cleanup SET queued_at=CURRENT_TIMESTAMP WHERE attachment_id=#{id}
+    </update>
+
+    <select id="recycledBatch" resultType="java.lang.Long">
+        SELECT id FROM kb_node WHERE space_id=#{spaceId} AND recycle_root_id=#{rootId}
+    </select>
+
+    <insert id="detachChildren">
+        WITH detached AS (
+            UPDATE kb_node SET parent_id=NULL,revision=revision+1
+            WHERE space_id=#{spaceId} AND parent_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach> AND id=recycle_root_id AND id NOT IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            RETURNING id
+        )
+        INSERT INTO kb_audit(actor_id,space_id,node_id,action)
+        SELECT 0,#{spaceId},id,'RECYCLE_PARENT_PURGED' FROM detached
+    </insert>
+
+    <insert id="queueAttachments">
+        INSERT INTO kb_file_cleanup(attachment_id)
+        SELECT id FROM kb_attachment WHERE bound_node_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach> ON CONFLICT DO NOTHING
+    </insert>
+
+    <delete id="clearNumberRules">
+        DELETE FROM kb_number_rule WHERE folder_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <delete id="clearReminders">
+        DELETE FROM kb_review_reminder WHERE rule_id IN (SELECT id FROM kb_review_rule WHERE folder_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>)
+    </delete>
+
+    <delete id="clearReviewRules">
+        DELETE FROM kb_review_rule WHERE folder_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <delete id="deleteNodes">
+        DELETE FROM kb_node WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <delete id="deleteOrphanFiles">
+        DELETE FROM kb_attachment a USING kb_file_cleanup q WHERE a.id=q.attachment_id AND a.bound_node_id IS NULL
+    </delete>
+
+    <select id="requireRoot" resultType="cn.iocoder.yudao.module.kb.operation.KbRecycleService$Batch">
+        <include refid="batchQuery"/>  AND n.id=#{id} AND n.revision=#{revision}
+    </select>
+
+    <select id="isMember" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_node WHERE space_id=#{spaceId} AND recycle_root_id=#{batchId} AND id=#{nodeId})
+    </select>
+
+    <select id="isCurrentRoot" resultType="java.lang.Boolean">
+        SELECT EXISTS(SELECT 1 FROM kb_node WHERE id=#{id} AND id=recycle_root_id AND revision=#{revision})
+    </select>
+</mapper>
