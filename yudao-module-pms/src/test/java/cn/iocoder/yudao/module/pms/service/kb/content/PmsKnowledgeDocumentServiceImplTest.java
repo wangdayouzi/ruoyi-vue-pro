@@ -137,7 +137,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         Long documentId = documentService.createDocument(reqVO, userId);
-
         // 断言
         PmsKnowledgeDocumentDO document = documentMapper.selectById(documentId);
         assertEquals(folder.getId(), document.getFolderId());
@@ -166,7 +165,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         Long documentId = documentService.createDocument(reqVO, userId);
-
         // 断言
         PmsKnowledgeDocumentDO document = documentMapper.selectById(documentId);
         assertEquals(PmsKnowledgeDocumentTypeEnum.FILE.getType(), document.getType());
@@ -194,7 +192,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         documentService.updateDocument(reqVO, userId);
-
         // 断言
         PmsKnowledgeDocumentDO updatedDocument = documentMapper.selectById(document.getId());
         assertEquals("新正文", updatedDocument.getContent());
@@ -221,7 +218,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         documentService.updateDocument(reqVO, userId);
-
         // 断言
         PmsKnowledgeDocumentDO updatedDocument = documentMapper.selectById(document.getId());
         assertEquals("新标题", updatedDocument.getTitle());
@@ -303,7 +299,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         documentService.deleteDocument(parent.getId(), userId);
-
         // 断言
         assertEquals(PmsKnowledgeDocumentStatusEnum.RECYCLED.getStatus(),
                 documentMapper.selectById(parent.getId()).getStatus());
@@ -383,7 +378,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         documentService.moveDocument(reqVO, userId);
-
         // 断言
         PmsKnowledgeDocumentDO movedDocument = documentMapper.selectById(document.getId());
         assertEquals(targetLibrary.getId(), movedDocument.getLibraryId());
@@ -437,7 +431,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         PmsKnowledgeDocumentDO foundDocument = documentService.getDocument(document.getId(), userId);
-
         // 断言
         assertEquals(document.getId(), foundDocument.getId());
         verify(contentPermissionService).validateContentPermissionReadable(document.getPermissionId(), library.getId(), userId);
@@ -480,7 +473,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
         // 调用
         Map<Long, Map<Integer, Long>> typeCountMap = documentService.getDocumentTypeCountMap(
                 Arrays.asList(libraryId, otherLibraryId));
-
         // 断言
         assertEquals(2L, typeCountMap.get(libraryId).get(PmsKnowledgeDocumentTypeEnum.RICH_TEXT.getType()));
         assertEquals(1L, typeCountMap.get(libraryId).get(PmsKnowledgeDocumentTypeEnum.FILE.getType()));
@@ -514,7 +506,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         PageResult<PmsKnowledgeDocumentDO> pageResult = documentService.getDocumentSearchPage(pageReqVO, userId);
-
         // 断言
         assertEquals(2, pageResult.getTotal());
         verify(searchIndex).search(pageReqVO, Arrays.asList(libraryId, otherLibraryId),
@@ -558,7 +549,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         PageResult<PmsKnowledgeDocumentDO> pageResult = documentService.getDocumentSearchPage(pageReqVO, userId);
-
         // 断言
         assertEquals(0, pageResult.getTotal());
     }
@@ -582,7 +572,6 @@ public class PmsKnowledgeDocumentServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         PageResult<PmsKnowledgeDocumentDO> pageResult = documentService.getDocumentSearchPage(pageReqVO, userId);
-
         // 断言：空关键词按当前产品语义返回可读文档
         assertEquals(2, pageResult.getTotal());
     }

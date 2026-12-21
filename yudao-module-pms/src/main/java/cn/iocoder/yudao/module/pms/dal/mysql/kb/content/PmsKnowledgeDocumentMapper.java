@@ -60,6 +60,12 @@ public interface PmsKnowledgeDocumentMapper extends BaseMapperX<PmsKnowledgeDocu
                 .apply(MyBatisUtils.findInSet("label_ids"), labelId));
     }
 
+    /**
+     * 在指定的内容权限编号中，查询仍被未删除的文档引用的编号；只查 permissionId 列
+     *
+     * @param permissionIds 内容权限编号集合
+     * @return 仍被文档引用的内容权限编号集合
+     */
     default Set<Long> selectExistingPermissionIdSet(Collection<Long> permissionIds) {
         return convertSet(selectList(new LambdaQueryWrapperX<PmsKnowledgeDocumentDO>()
                 .in(PmsKnowledgeDocumentDO::getPermissionId, permissionIds)

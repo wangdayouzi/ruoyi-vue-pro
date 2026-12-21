@@ -559,6 +559,7 @@ public class PmsKnowledgeDocumentServiceImpl implements PmsKnowledgeDocumentServ
                 return indexedPage;
             }
         }
+        // 2. 按标题和正文模糊搜索
         return documentMapper.selectPage(pageReqVO, readableLibraryIds, readablePermissionIds,
                 Collections.singleton(PmsKnowledgeDocumentStatusEnum.NORMAL.getStatus()));
     }
@@ -705,7 +706,7 @@ public class PmsKnowledgeDocumentServiceImpl implements PmsKnowledgeDocumentServ
     }
 
     /**
-     * 获得根文档及全部子文档列表
+     * 查询根文档及全部子文档列表
      *
      * @param root 根文档
      * @return 根文档及全部子文档列表

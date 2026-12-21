@@ -563,6 +563,8 @@ CREATE TABLE IF NOT EXISTS "pms_knowledge_document_share" (
     "document_id" bigint NOT NULL,
     "share_user_ids" varchar(5000) DEFAULT NULL,
     "token" varchar(64) NOT NULL,
+    "expire_time" timestamp DEFAULT NULL,
+    "access_code_hash" varchar(255) DEFAULT NULL,
     "status" tinyint NOT NULL DEFAULT 0,
     "close_user_id" bigint DEFAULT NULL,
     "close_time" timestamp DEFAULT NULL,

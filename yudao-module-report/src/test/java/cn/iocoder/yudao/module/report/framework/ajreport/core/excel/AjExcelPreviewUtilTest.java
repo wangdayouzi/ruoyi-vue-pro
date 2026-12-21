@@ -10,7 +10,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-// TODO @AI：AjExcelPreviewUtil 所爱 的 Test 噢。DONE：本类即 AjExcelPreviewUtil 对应的测试类，用例都只测它的 applyLineBreaks、lineBreaks、lineHeight，保持原位
 /**
  * {@link AjExcelPreviewUtil} 的单元测试：预览里单元格换行的显示（上游 ICC9BM、ICCAAJ）
  *
@@ -43,7 +42,6 @@ public class AjExcelPreviewUtilTest {
 
         // 调用
         AjExcelPreviewUtil.applyLineBreaks(sheets);
-
         // 断言：转成一段富文本，换行统一为 \r\n，字体同单元格，格式 fa 为文本（Luckysheet 才保留富文本），v、m 原样保留
         JSONObject first = v(sheets, 0);
         assertEquals("inlineStr", first.getJSONObject("ct").getString("t"));
@@ -82,7 +80,6 @@ public class AjExcelPreviewUtilTest {
 
         // 调用
         AjExcelPreviewUtil.applyLineBreaks(sheets);
-
         // 断言：都不转、不改行高；没有换行的工作表不加 config
         for (int i = 0; i < 3; i++) {
             assertNull(v(sheets, i).get("ct"), "第 " + i + " 个");
@@ -103,7 +100,6 @@ public class AjExcelPreviewUtilTest {
 
         // 调用
         AjExcelPreviewUtil.applyLineBreaks(sheets);
-
         // 断言：富文本段原样（文字、样式不改），按 3 行、最大字号 14 撑高
         JSONArray runs = v(sheets, 0).getJSONObject("ct").getJSONArray("s");
         assertEquals(2, runs.size());
@@ -131,7 +127,6 @@ public class AjExcelPreviewUtilTest {
 
         // 调用
         AjExcelPreviewUtil.applyLineBreaks(sheets);
-
         // 断言：撑高行之下的图表、图片下移 19 像素；撑高行内的、固定位置的不动
         int grow = AjExcelPreviewUtil.lineHeight(10) * 2 + 4 - AjExcelPreviewUtil.DEFAULT_ROW_HEIGHT;
         JSONObject sheet = sheets.get(0);
@@ -157,7 +152,6 @@ public class AjExcelPreviewUtilTest {
 
         // 调用
         AjExcelPreviewUtil.applyLineBreaks(sheets);
-
         // 断言：被覆盖格子的隐藏文字不转富文本，v、m 原样；富文本也不计行数
         assertNull(v(sheets, 1).get("ct"));
         assertEquals("旧\n隐藏", v(sheets, 1).getString("v"));
@@ -181,7 +175,6 @@ public class AjExcelPreviewUtilTest {
 
         // 调用
         AjExcelPreviewUtil.applyLineBreaks(sheets);
-
         // 断言：起始格照常转富文本、按两行撑高；被覆盖的 B1 不转，不按三行撑高
         assertEquals("a\r\nb", v(sheets, 0).getJSONObject("ct").getJSONArray("s").getJSONObject(0).getString("v"));
         assertNull(v(sheets, 1).get("ct"));

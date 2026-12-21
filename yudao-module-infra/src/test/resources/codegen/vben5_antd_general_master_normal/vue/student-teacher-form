@@ -1,10 +1,10 @@
 <script lang="ts" setup>
-import type { StudentApi } from '#/api/infra/demo';
+import type { StudentTeacher } from '#/api/infra/demo';
 
-import { ref, watch, nextTick } from 'vue';
+import { ref } from 'vue';
 
 import { DICT_TYPE } from '@vben/constants';
-import { getDictOptions } from '@vben/hooks';
+import { getBoolDictOptions, getIntDictOptions } from '@vben/hooks';
 
 import { Form, Input, Textarea, Select, RadioGroup, Radio, DatePicker } from 'ant-design-vue';
 
@@ -13,12 +13,8 @@ import { Tinymce as RichTextarea } from '#/components/tinymce';
 import { getStudentTeacherByStudentId } from '#/api/infra/demo';
 import { ImageUpload, FileUpload } from "#/components/upload";
 
-const props = defineProps<{
-   studentId?: number // 学生编号（主表的关联字段）
-}>()
-
 const formRef = ref();
-const formData = ref<Partial<StudentApi.StudentTeacher>>({
+const formData = ref<Partial<StudentTeacher>>({
                     id: undefined,
                     studentId: undefined,
                     name: undefined,
@@ -31,7 +27,6 @@ const formData = ref<Partial<StudentApi.StudentTeacher>>({
                     memo: undefined,
 });
 const rules: Record<string, Rule[]> = {
-                studentId: [{ required: true, message: '学生编号不能为空', trigger: 'blur' }],
                 name: [{ required: true, message: '名字不能为空', trigger: 'blur' }],
                 description: [{ required: true, message: '简介不能为空', trigger: 'blur' }],
                 birthday: [{ required: true, message: '出生日期不能为空', trigger: 'blur' }],
@@ -40,36 +35,20 @@ const rules: Record<string, Rule[]> = {
                 avatar: [{ required: true, message: '头像不能为空', trigger: 'blur' }],
                 memo: [{ required: true, message: '备注不能为空', trigger: 'blur' }],
 };
-/** 暴露出表单校验方法和表单值获取方法 */
-defineExpose({
-  validate: async () => await formRef.value?.validate(),
-  getValues: ()=> formData.value,
-});
 
-/** 监听主表的关联字段的变化，加载对应的子表数据 */
-watch(
-    () => props.studentId,
-    async (val) => {
-      formData.value = {
-        id: undefined,
-        studentId: undefined,
-        name: undefined,
-        description: undefined,
-        birthday: undefined,
-        sex: undefined,
-        enabled: undefined,
-        avatar: undefined,
-        video: undefined,
-        memo: undefined,
-      };
-      if (!val) {
-        return;
-      }
-      await nextTick();
-      formData.value = await getStudentTeacherByStudentId(props.studentId!);
-    },
-    { immediate: true },
-);
+/** 加载学生班主任，不存在时保留可编辑的空表单 */
+async function load(studentId: number) {
+  const data = await getStudentTeacherByStudentId(studentId);
+  if (!data) return;
+  formData.value = data;
+}
+
+/** 校验学生班主任，字段校验失败时 reject */
+async function validate() {
+  return await formRef.value!.validate();
+}
+
+defineExpose({ getValues: () => formData.value, load, validate });
 </script>
 
 <template>
@@ -97,7 +76,7 @@ watch(
                 <Form.Item label="性别" name="sex">
                   <Select v-model:value="formData.sex" placeholder="请选择性别">
                         <Select.Option
-                            v-for="dict in getDictOptions(DICT_TYPE.SYSTEM_USER_SEX, 'number')"
+                            v-for="dict in getIntDictOptions(DICT_TYPE.SYSTEM_USER_SEX)"
                             :key="dict.value"
                             :value="dict.value"
                         >
@@ -108,7 +87,7 @@ watch(
                 <Form.Item label="是否有效" name="enabled">
                   <RadioGroup v-model:value="formData.enabled">
                         <Radio
-                            v-for="dict in getDictOptions(DICT_TYPE.INFRA_BOOLEAN_STRING, 'boolean')"
+                            v-for="dict in getBoolDictOptions(DICT_TYPE.INFRA_BOOLEAN_STRING)"
                             :key="String(dict.value)"
                             :value="dict.value"
                         >

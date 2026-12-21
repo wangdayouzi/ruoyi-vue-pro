@@ -29,15 +29,15 @@ public interface BpmProcessDefinitionService {
     String SHARED_REAGENT_PROCESS_KEY = "reagent-apply";
 
     /**
-     * 获得流程定义分页
+     * 查询流程定义分页
      *
-     * @param pageReqVO 分页入参
-     * @return 流程定义 Page
+     * @param pageReqVO 分页查询
+     * @return 流程定义分页
      */
     PageResult<ProcessDefinition> getProcessDefinitionPage(BpmProcessDefinitionPageReqVO pageReqVO);
 
     /**
-     * 获得流程定义列表
+     * 查询指定中断状态的流程定义列表
      *
      * @param suspensionState 中断状态
      * @return 流程定义列表
@@ -45,7 +45,7 @@ public interface BpmProcessDefinitionService {
     List<ProcessDefinition> getProcessDefinitionListBySuspensionState(Integer suspensionState);
 
     /**
-     * 基于流程模型，创建流程定义
+     * 基于流程模型，新增流程定义
      *
      * @param model 流程模型
      * @param modelMetaInfo 流程模型元信息
@@ -66,15 +66,15 @@ public interface BpmProcessDefinitionService {
     void updateProcessDefinitionState(String id, Integer state);
 
     /**
-     * 更新模型编号
+     * 更新指定流程模型的流程定义排序
      *
-     * @param modelId 流程定义编号
+     * @param modelId 流程模型编号
      * @param sort 排序
      */
-    void updateProcessDefinitionSortByModelId(String modelId, Long sort);
+    void updateProcessDefinitionListSortByModelId(String modelId, Long sort);
 
     /**
-     * 获得流程定义对应的 BPMN
+     * 查询流程定义对应的 BPMN
      *
      * @param id 流程定义编号
      * @return BPMN
@@ -82,7 +82,7 @@ public interface BpmProcessDefinitionService {
     BpmnModel getProcessDefinitionBpmnModel(String id);
 
     /**
-     * 获得流程定义的信息
+     * 查询流程定义的信息
      *
      * @param id 流程定义编号
      * @return 流程定义信息
@@ -90,10 +90,10 @@ public interface BpmProcessDefinitionService {
     BpmProcessDefinitionInfoDO getProcessDefinitionInfo(String id);
 
     /**
-     * 获得流程定义的信息 List
+     * 按流程定义编号查询流程定义信息列表
      *
      * @param ids 流程定义编号数组
-     * @return 流程额定义信息数组
+     * @return 流程定义信息列表
      */
     List<BpmProcessDefinitionInfoDO> getProcessDefinitionInfoList(Collection<String> ids);
 
@@ -102,7 +102,7 @@ public interface BpmProcessDefinitionService {
     }
 
     /**
-     * 获得流程定义编号对应的 ProcessDefinition
+     * 查询流程定义编号对应的 ProcessDefinition
      *
      * @param id 流程定义编号
      * @return 流程定义
@@ -110,7 +110,7 @@ public interface BpmProcessDefinitionService {
     ProcessDefinition getProcessDefinition(String id);
 
     /**
-     * 获得 ids 对应的 ProcessDefinition 数组
+     * 按编号查询 ProcessDefinition 列表
      *
      * @param ids 编号的数组
      * @return 流程定义的数组
@@ -122,7 +122,7 @@ public interface BpmProcessDefinitionService {
     }
 
     /**
-     * 获得 deploymentId 对应的 ProcessDefinition
+     * 查询 deploymentId 对应的 ProcessDefinition
      *
      * @param deploymentId 部署编号
      * @return 流程定义
@@ -130,7 +130,7 @@ public interface BpmProcessDefinitionService {
     ProcessDefinition getProcessDefinitionByDeploymentId(String deploymentId);
 
     /**
-     * 获得 deploymentIds 对应的 ProcessDefinition 数组
+     * 查询 deploymentIds 对应的 ProcessDefinition 列表
      *
      * @param deploymentIds 部署编号的数组
      * @return 流程定义的数组
@@ -138,7 +138,7 @@ public interface BpmProcessDefinitionService {
     List<ProcessDefinition> getProcessDefinitionListByDeploymentIds(Set<String> deploymentIds);
 
     /**
-     * 获得流程定义标识对应的激活的流程定义
+     * 查询流程定义标识对应的激活的流程定义
      *
      * @param key 流程定义的标识
      * @return 流程定义
@@ -155,7 +155,7 @@ public interface BpmProcessDefinitionService {
     boolean canUserStartProcessDefinition(BpmProcessDefinitionInfoDO processDefinition, Long userId);
 
     /**
-     * 获得 ids 对应的 Deployment Map
+     * 查询指定编号的 Deployment Map
      *
      * @param ids 部署编号的数组
      * @return 流程部署 Map
@@ -165,7 +165,7 @@ public interface BpmProcessDefinitionService {
     }
 
     /**
-     * 获得 ids 对应的 Deployment 数组
+     * 按编号查询 Deployment 列表
      *
      * @param ids 部署编号的数组
      * @return 流程部署的数组
@@ -173,7 +173,7 @@ public interface BpmProcessDefinitionService {
     List<Deployment> getDeploymentList(Set<String> ids);
 
     /**
-     * 获得 id 对应的 Deployment
+     * 查询 id 对应的 Deployment
      *
      * @param id 部署编号
      * @return 流程部署

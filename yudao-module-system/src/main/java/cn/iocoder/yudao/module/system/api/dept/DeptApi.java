@@ -20,7 +20,7 @@ public interface DeptApi {
     List<DeptRespDTO> getEnabledDeptList();
 
     /**
-     * 获得部门信息
+     * 查询部门
      *
      * @param id 部门编号
      * @return 部门信息
@@ -28,10 +28,10 @@ public interface DeptApi {
     DeptRespDTO getDept(Long id);
 
     /**
-     * 获得部门信息数组
+     * 按编号查询部门列表
      *
      * @param ids 部门编号数组
-     * @return 部门信息数组
+     * @return 部门列表
      */
     List<DeptRespDTO> getDeptList(Collection<Long> ids);
 
@@ -40,12 +40,12 @@ public interface DeptApi {
      * 1. 部门编号不存在
      * 2. 部门被禁用
      *
-     * @param ids 角色编号数组
+     * @param ids 部门编号数组
      */
     void validateDeptList(Collection<Long> ids);
 
     /**
-     * 获得指定编号的部门 Map
+     * 查询指定编号的部门 Map
      *
      * @param ids 部门编号数组
      * @return 部门 Map
@@ -59,7 +59,7 @@ public interface DeptApi {
     }
 
     /**
-     * 获得指定部门的所有子部门
+     * 查询指定部门的所有子部门
      *
      * @param id 部门编号
      * @return 子部门列表
@@ -69,7 +69,7 @@ public interface DeptApi {
     }
 
     /**
-     * 获得指定部门的所有子部门
+     * 查询指定部门的所有子部门
      *
      * @param ids 部门编号数组
      * @return 子部门列表
@@ -77,7 +77,7 @@ public interface DeptApi {
     List<DeptRespDTO> getChildDeptList(Collection<Long> ids);
 
     /**
-     * 获得指定部门的所有父部门
+     * 查询指定部门的所有父部门
      *
      * 按直属父部门到根部门的顺序返回，不包含指定部门自身。
      *

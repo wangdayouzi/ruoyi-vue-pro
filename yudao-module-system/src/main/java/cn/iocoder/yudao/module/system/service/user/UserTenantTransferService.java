@@ -156,7 +156,7 @@ public class UserTenantTransferService {
 
         transferSocialBindings(user.getId(), sourceTenantId, targetTenantId);
         userRoleMapper.deleteListByUserId(user.getId());
-        userPostMapper.deleteByUserId(user.getId());
+        userPostMapper.deleteListByUserId(user.getId());
         oauth2TokenService.removeAdminUserTokens(List.of(user.getId()));
         AdminUserDO update = new AdminUserDO().setId(user.getId()).setDeptId(reqVO.deptId()).setPostIds(reqVO.postIds());
         update.setTenantId(targetTenantId);
@@ -168,7 +168,7 @@ public class UserTenantTransferService {
             userRoleMapper.deleteListByUserId(user.getId());
             userRoleMapper.insertBatch(convertList(reqVO.roleIds(),
                     roleId -> new UserRoleDO().setUserId(user.getId()).setRoleId(roleId)));
-            userPostMapper.deleteByUserId(user.getId());
+            userPostMapper.deleteListByUserId(user.getId());
             if (!reqVO.postIds().isEmpty()) {
                 userPostMapper.insertBatch(convertList(reqVO.postIds(),
                         postId -> new UserPostDO().setUserId(user.getId()).setPostId(postId)));

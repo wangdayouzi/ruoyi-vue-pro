@@ -1,9 +1,8 @@
 package cn.iocoder.yudao.module.pay.service.wallet;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.module.pay.controller.admin.wallet.vo.rechargepackage.WalletRechargePackageCreateReqVO;
 import cn.iocoder.yudao.module.pay.controller.admin.wallet.vo.rechargepackage.WalletRechargePackagePageReqVO;
-import cn.iocoder.yudao.module.pay.controller.admin.wallet.vo.rechargepackage.WalletRechargePackageUpdateReqVO;
+import cn.iocoder.yudao.module.pay.controller.admin.wallet.vo.rechargepackage.WalletRechargePackageSaveReqVO;
 import cn.iocoder.yudao.module.pay.dal.dataobject.wallet.PayWalletRechargePackageDO;
 
 import jakarta.validation.Valid;
@@ -18,7 +17,7 @@ import java.util.List;
 public interface PayWalletRechargePackageService {
 
     /**
-     * 获取钱包充值套餐
+     * 查询钱包充值套餐
      *
      * @param packageId 充值套餐编号
      * @return 钱包充值套餐
@@ -34,40 +33,40 @@ public interface PayWalletRechargePackageService {
     PayWalletRechargePackageDO validateWalletRechargePackage(Long packageId);
 
     /**
-     * 创建充值套餐
+     * 新增钱包充值套餐
      *
      * @param createReqVO 创建信息
      * @return 编号
      */
-    Long createWalletRechargePackage(@Valid WalletRechargePackageCreateReqVO createReqVO);
+    Long createWalletRechargePackage(@Valid WalletRechargePackageSaveReqVO createReqVO);
 
     /**
-     * 更新充值套餐
+     * 更新钱包充值套餐
      *
      * @param updateReqVO 更新信息
      */
-    void updateWalletRechargePackage(@Valid WalletRechargePackageUpdateReqVO updateReqVO);
+    void updateWalletRechargePackage(@Valid WalletRechargePackageSaveReqVO updateReqVO);
 
     /**
-     * 删除充值套餐
+     * 删除钱包充值套餐
      *
      * @param id 编号
      */
     void deleteWalletRechargePackage(Long id);
 
     /**
-     * 获得充值套餐分页
+     * 查询钱包充值套餐分页
      *
      * @param pageReqVO 分页查询
-     * @return 充值套餐分页
+     * @return 钱包充值套餐分页
      */
     PageResult<PayWalletRechargePackageDO> getWalletRechargePackagePage(WalletRechargePackagePageReqVO pageReqVO);
 
     /**
-     * 获得充值套餐列表
+     * 查询指定状态的钱包充值套餐列表
      *
      * @param status 状态
-     * @return 充值套餐列表
+     * @return 钱包充值套餐列表
      */
     List<PayWalletRechargePackageDO> getWalletRechargePackageListByStatus(Integer status);
 

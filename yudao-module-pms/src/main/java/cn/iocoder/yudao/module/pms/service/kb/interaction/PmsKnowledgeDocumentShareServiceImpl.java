@@ -56,6 +56,7 @@ public class PmsKnowledgeDocumentShareServiceImpl implements PmsKnowledgeDocumen
 
     @Resource
     private PmsKnowledgeContentPermissionService contentPermissionService;
+
     @Resource
     private NotifyMessageSendApi notifyMessageSendApi;
     @Resource

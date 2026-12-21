@@ -1,7 +1,7 @@
 package cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task;
 
 import cn.iocoder.yudao.framework.common.core.KeyValue;
-import cn.iocoder.yudao.module.bpm.controller.admin.base.user.UserSimpleBaseVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.base.user.UserSimpleRespVO;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -29,10 +29,10 @@ public class BpmTaskRespVO {
     @Schema(description = "持续时间", example = "1000")
     private Long durationInMillis;
 
-    @Schema(description = "任务状态", requiredMode = Schema.RequiredMode.REQUIRED, example = "2")
-    private Integer status; // 参见 BpmTaskStatusEnum 枚举
+    @Schema(description = "任务状态，参见 BpmTaskStatusEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "2")
+    private Integer status;
 
-    @Schema(description = "审批理由", requiredMode = Schema.RequiredMode.REQUIRED, example = "2")
+    @Schema(description = "审批理由", requiredMode = Schema.RequiredMode.REQUIRED, example = "同意")
     private String reason;
 
     @Schema(description = "签名", example = "https://www.iocoder.cn/sign.png")
@@ -47,7 +47,7 @@ public class BpmTaskRespVO {
     /**
      * 负责人的用户信息
      */
-    private UserSimpleBaseVO ownerUser;
+    private UserSimpleRespVO ownerUser;
 
     @Schema(description = "任务分配人编号", requiredMode = Schema.RequiredMode.NOT_REQUIRED, example = "2048")
     @JsonIgnore // 不返回，只是方便后续读取，赋值给 assigneeUser
@@ -55,7 +55,7 @@ public class BpmTaskRespVO {
     /**
      * 审核的用户信息
      */
-    private UserSimpleBaseVO assigneeUser;
+    private UserSimpleRespVO assigneeUser;
 
     @Schema(description = "任务定义的标识", requiredMode = Schema.RequiredMode.REQUIRED, example = "Activity_one")
     private String taskDefinitionKey;
@@ -94,8 +94,8 @@ public class BpmTaskRespVO {
     @Schema(description = "退回修改的批次编号", example = "a1b2c3") // 待办任务退回修改过时返回，审批时传递
     private String revisionId;
 
-    @Schema(description = "节点类型", example = "10")
-    private Integer nodeType; // 参见 BpmSimpleModelNodeTypeEnum 枚举。
+    @Schema(description = "节点类型，参见 BpmSimpleModelNodeTypeEnum 枚举", example = "10")
+    private Integer nodeType;
 
     @Data
     @Schema(description = "流程实例")
@@ -119,7 +119,7 @@ public class BpmTaskRespVO {
         /**
          * 发起人的用户信息
          */
-        private UserSimpleBaseVO startUser;
+        private UserSimpleRespVO startUser;
 
     }
 

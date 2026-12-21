@@ -14,7 +14,7 @@ import jakarta.validation.constraints.Size;
 @Data
 public class NoticeSaveReqVO {
 
-    @Schema(description = "岗位公告编号", example = "1024")
+    @Schema(description = "公告编号", example = "1024")
     private Long id;
 
     @Schema(description = "公告标题", requiredMode = Schema.RequiredMode.REQUIRED, example = "小博主")
@@ -30,7 +30,7 @@ public class NoticeSaveReqVO {
     @Schema(description = "公告内容", requiredMode = Schema.RequiredMode.REQUIRED, example = "半生编码")
     private String content;
 
-    @Schema(description = "状态，参见 CommonStatusEnum 枚举类", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
+    @Schema(description = "状态，参见 CommonStatusEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
     @InEnum(value = CommonStatusEnum.class, message = "状态必须是 {value}")
     private Integer status;
 

@@ -16,7 +16,7 @@ import java.util.List;
 public interface MesWmTransactionService {
 
     /**
-     * 创建库存事务（含校验 + 库存更新 + 插入流水）
+     * 新增库存事务（含校验 + 库存更新 + 插入流水）
      *
      * @param reqDTO 事务数据
      * @return 事务流水编号
@@ -24,7 +24,7 @@ public interface MesWmTransactionService {
     Long createTransaction(@Valid MesWmTransactionSaveReqDTO reqDTO);
 
     /**
-     * 批量创建库存事务
+     * 批量新增库存事务
      *
      * @param reqDTOs 事务数据列表
      */
