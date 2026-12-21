@@ -50,11 +50,10 @@ FROM _lcms_dict s WHERE NOT EXISTS (
     SELECT 1 FROM system_dict_data d WHERE d.dict_type=s.kind AND d.value=s.value AND d.deleted=0
 );
 
-CREATE TEMP TABLE _lcms_source (
-    name text, english_name text, code text PRIMARY KEY, model text, manufacturer text, location text,
-    grade text, serial_no text, source_row integer, primary_name text, secondary_name text
-) ON COMMIT DROP;
-INSERT INTO _lcms_source VALUES
+-- 源数据仅在本条语句内生效，不依赖会话中的同名临时表。
+WITH source_rows(name,english_name,code,model,manufacturer,location,grade,serial_no,
+                 source_row,primary_name,secondary_name) AS (
+VALUES
     ('液相色谱串联质谱','LC-MS/MS','LCMS-01','Nexera XR/SCIEX Triple Quad 6500+','岛津/SCIEX','412-2','C','L20455903488 /L20225947248 /L20205923493  /L20435911229 /L20435910605 /L20585901303 /DZ240182107',372,'Kecheng Wang','Ting Zhu'),
     ('液相色谱串联质谱','LC-MS/MS','LCMS-02','Nexera XR/SCIEX  QTRAP 6500+','岛津/SCIEX','412-2','C','L20455903994/L20225990028/ L20215826167 /L20435912568/ L20435912558/L20585901304 /L22806130847/  DY257862009',373,'Kecheng Wang','Ting Zhu'),
     ('液相色谱串联质谱','LC-MS/MS','LCMS-03','Nexera XR/SCIEX Triple Quad 6500+','岛津/SCIEX','412-2','C','L20645550393/L20225550655 /L20215553141 /L20435554126 /L20435554125 /CF23561709',374,'Kecheng Wang','Ting Zhu'),
@@ -64,30 +63,36 @@ INSERT INTO _lcms_source VALUES
     ('液相色谱串联质谱','LC-MS/MS','LCMS-07','Nexera XR/SCIEX  QTRAP 6500+','岛津/SCIEX','412-6','C',E'L22786330976/L22826332532 \nL20216341516 /L23136333019 /\n L23136332881 /L20586201445/\nDY266502410',378,'Kecheng Wang','Ting Zhu'),
     ('液相色谱串联质谱','LC-MS/MS','LCMS-08','Nexera XR/SCIEX Triple Quad 6500+','岛津/SCIEX','412-6','C','L22786431248/ L22826332425/ L20216341373 /L23136333220 /L23136333223 /L20586201449/DZ250452311',379,'Kecheng Wang','Ting Zhu'),
     ('液相色谱串联质谱','LC-MS/MS','LCMS-09','Nexera XR/SCIEX  QTRAP 6500+','岛津/SCIEX','412-6','C',E'L23236301196/\nL22796433491/\nL20565471585/\nL23136433558/\nL23136433560/\nL20586301469/\nDY256502002',380,NULL,NULL),
-    ('液相色谱串联质谱','LC-MS/MS','LCMS-10','Nexera XR/SCIEX Triple Quad 6500+','岛津/SCIEX','412-6','C',E'L20586301468/\nL23136433561/\nL23136433563/\nL20565170764/\nL22796433493/\nL23236301191/\nDZ228982012',381,'Kecheng Wang','Ting Zhu');
-
-WITH owners AS (
+    ('液相色谱串联质谱','LC-MS/MS','LCMS-10','Nexera XR/SCIEX Triple Quad 6500+','岛津/SCIEX','412-6','C',E'L20586301468/\nL23136433561/\nL23136433563/\nL20565170764/\nL22796433493/\nL23236301191/\nDZ228982012',381,'Kecheng Wang','Ting Zhu')
+), owners AS (
     SELECT lower(split_part(u.email,'@',1)) AS account, min(u.id) AS id
     FROM system_users u JOIN _lcms_tenant t ON t.id=u.tenant_id
     WHERE u.deleted=0 AND u.status=0 AND u.email LIKE '%@%'
     GROUP BY 1 HAVING count(*)=1
-)
+), inserted AS (
 INSERT INTO reagent_instrument(tenant_id,site,code,name,english_name,category,model,manufacturer,
     location,grade,serial_no,owner_id,secondary_id,primary_label,secondary_label,state,enabled,
     bookable,source_row,original_code)
 SELECT t.id,'',s.code,s.name,s.english_name,'lc_ms_ms',s.model,s.manufacturer,s.location,s.grade,
     s.serial_no,a.id,b.id,CASE WHEN a.id IS NULL THEN s.primary_name END,
     CASE WHEN b.id IS NULL THEN s.secondary_name END,'在用',true,true,s.source_row,s.code
-FROM _lcms_source s CROSS JOIN _lcms_tenant t
+FROM source_rows s CROSS JOIN _lcms_tenant t
 LEFT JOIN owners a ON a.account=regexp_replace(lower(trim(s.primary_name)), '[[:space:]]+', '.', 'g')
 LEFT JOIN owners b ON b.account=regexp_replace(lower(trim(s.secondary_name)), '[[:space:]]+', '.', 'g')
 WHERE NOT EXISTS (SELECT 1 FROM reagent_instrument i WHERE i.tenant_id=t.id AND i.code=s.code)
-ORDER BY s.code ON CONFLICT (tenant_id,code) DO NOTHING;
+ORDER BY s.code ON CONFLICT (tenant_id,code) DO NOTHING
+RETURNING *
+), inventory AS (
+    SELECT i.*,false AS newly_added FROM reagent_instrument i
+    JOIN _lcms_tenant t ON t.id=i.tenant_id JOIN source_rows s ON s.code=i.code
+    UNION ALL
+    SELECT i.*,true AS newly_added FROM inserted i
+)
 
 -- 核对 10 台设备。已存在的同编号设备保留原状态及序列号，差异单独标识。
-SELECT i.tenant_id,i.code,i.model,i.location,i.state,i.enabled,i.bookable,
+SELECT i.tenant_id,i.code,i.newly_added,i.model,i.location,i.state,i.enabled,i.bookable,
     i.serial_no IS DISTINCT FROM s.serial_no AS serial_mismatch,
     i.owner_id,i.secondary_id,i.primary_label,i.secondary_label
-FROM reagent_instrument i JOIN _lcms_tenant t ON t.id=i.tenant_id JOIN _lcms_source s ON s.code=i.code
+FROM inventory i JOIN source_rows s ON s.code=i.code
 ORDER BY i.code;
 COMMIT;
