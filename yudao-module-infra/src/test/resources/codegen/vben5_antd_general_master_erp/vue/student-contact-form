@@ -1,12 +1,12 @@
 <script lang="ts" setup>
 import type { Rule } from 'ant-design-vue/es/form';
-import type { StudentApi } from '#/api/infra/demo';
+import type { StudentContact } from '#/api/infra/demo';
 
 import { computed, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
-import { getDictOptions } from '@vben/hooks';
+import { getBoolDictOptions, getIntDictOptions } from '@vben/hooks';
 import { Tinymce as RichTextarea } from '#/components/tinymce';
 import { ImageUpload, FileUpload } from "#/components/upload";
 import { message, Form, Input, Textarea, Select, RadioGroup, Radio, DatePicker } from 'ant-design-vue';
@@ -15,15 +15,12 @@ import { $t } from '#/locales';
 
 import { getStudentContact, createStudentContact, updateStudentContact } from '#/api/infra/demo';
 
-const emit = defineEmits(['success']);
-const getTitle = computed(() => {
-  return formData.value?.id
-      ? $t('ui.actionTitle.edit', ['学生联系人'])
-      : $t('ui.actionTitle.create', ['学生联系人']);
-});
+const emit = defineEmits<{ success: [] }>();
+
+const title = computed(() => `${formData.value?.id ? '编辑' : '新增'}学生联系人`);
 
 const formRef = ref();
-const formData = ref<Partial<StudentApi.StudentContact>>({
+const formData = ref<Partial<StudentContact>>({
           id: undefined,
           studentId: undefined,
           name: undefined,
@@ -36,7 +33,6 @@ const formData = ref<Partial<StudentApi.StudentContact>>({
           memo: undefined,
 });
 const rules: Record<string, Rule[]> = {
-        studentId: [{ required: true, message: '学生编号不能为空', trigger: 'blur' }],
         name: [{ required: true, message: '名字不能为空', trigger: 'blur' }],
         description: [{ required: true, message: '简介不能为空', trigger: 'blur' }],
         birthday: [{ required: true, message: '出生日期不能为空', trigger: 'blur' }],
@@ -46,17 +42,17 @@ const rules: Record<string, Rule[]> = {
         memo: [{ required: true, message: '备注不能为空', trigger: 'blur' }],
 };
 
-const [Modal, modalApi] = useVbenModal({
+const [Modal, modalApi] = useVbenModal<{ id?: number; studentId: number }>({
   async onConfirm() {
-    await formRef.value?.validate();
-
+    // 校验表单
+    await formRef.value!.validate();
     modalApi.lock();
-    // 提交表单
-    const data = formData.value as StudentApi.StudentContact;
     try {
+      // 提交请求
+      const data = formData.value as StudentContact;
       await (formData.value?.id ? updateStudentContact(data) : createStudentContact(data));
-      // 关闭并提示
       await modalApi.close();
+      // 发送操作成功的事件
       emit('success');
       message.success({
         content: $t('ui.actionMessage.operationSuccess'),
@@ -70,22 +66,20 @@ const [Modal, modalApi] = useVbenModal({
       resetForm()
       return;
     }
-
-    // 加载数据
-    let data = modalApi.getData() as StudentApi.StudentContact;
-    if (!data) {
-      return;
-    }
+    const data = modalApi.getData();
+    if (!data) return;
+    formData.value = { id: data.id, studentId: data.studentId };
     if (data.id) {
       modalApi.lock();
       try {
-        data = await getStudentContact(data.id);
+        formData.value = await getStudentContact(data.id);
+      } catch (error) {
+        await modalApi.close();
+        throw error;
       } finally {
         modalApi.unlock();
       }
     }
-    // 设置到 values
-    formData.value = data;
   },
 });
 
@@ -108,7 +102,7 @@ function resetForm(){
 </script>
 
 <template>
-  <Modal :title="getTitle">
+  <Modal :title="title">
     <Form
       ref="formRef"
       :model="formData"
@@ -132,7 +126,7 @@ function resetForm(){
             <Form.Item label="性别" name="sex">
               <Select v-model:value="formData.sex" placeholder="请选择性别">
                   <Select.Option
-                          v-for="dict in getDictOptions(DICT_TYPE.SYSTEM_USER_SEX, 'number')"
+                          v-for="dict in getIntDictOptions(DICT_TYPE.SYSTEM_USER_SEX)"
                           :key="dict.value"
                           :value="dict.value"
                   >
@@ -143,7 +137,7 @@ function resetForm(){
             <Form.Item label="是否有效" name="enabled">
               <RadioGroup v-model:value="formData.enabled">
                   <Radio
-                          v-for="dict in getDictOptions(DICT_TYPE.INFRA_BOOLEAN_STRING, 'boolean')"
+                          v-for="dict in getBoolDictOptions(DICT_TYPE.INFRA_BOOLEAN_STRING)"
                           :key="String(dict.value)"
                           :value="dict.value"
                   >

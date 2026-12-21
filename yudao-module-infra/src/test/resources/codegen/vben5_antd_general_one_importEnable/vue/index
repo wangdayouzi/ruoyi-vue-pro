@@ -1,13 +1,14 @@
+<!-- 学生列表页 -->
 <script lang="ts" setup>
-import type { StudentApi } from '#/api/infra/demo';
+import type { InfraStudentRespVO } from '#/api/infra/demo';
 
 import { ref, h, reactive, onMounted } from 'vue';
 
-import { Page, useVbenModal } from '@vben/common-ui';
+import { confirm, Page, useVbenModal } from '@vben/common-ui';
 import { DICT_TYPE } from '@vben/constants';
-import { getDictOptions } from '@vben/hooks';
+import { getBoolDictOptions, getIntDictOptions } from '@vben/hooks';
 import { useTableToolbar, VbenVxeTableToolbar } from '@vben/plugins/vxe-table';
-import { cloneDeep, downloadFileFromBlobPart, formatDateTime, isEmpty } from '@vben/utils';
+import { cloneDeep, download, formatDateTime, isEmpty } from '@vben/utils';
 import { Button, Card, message, Pagination, Form, RangePicker, DatePicker, Select, Input } from 'ant-design-vue';
 import StudentForm from './modules/form.vue';
 import { Download, Plus, Trash2 } from '@vben/icons';
@@ -22,7 +23,7 @@ import StudentImport from './modules/import-form.vue';
 
 
 const loading = ref(true) // 列表的加载中
-const list = ref<StudentApi.Student[]>([]) // 列表的数据
+const list = ref<InfraStudentRespVO[]>([]) // 列表的数据
 
 const total = ref(0) // 列表的总页数
 const queryParams = reactive({
@@ -37,8 +38,8 @@ const queryParams = reactive({
 const queryFormRef = ref() // 搜索的表单
 const exportLoading = ref(false) // 导出的加载中
 
-/** 查询列表 */
-async function getList() {
+/** 刷新列表 */
+async function handleRefresh() {
   loading.value = true
   try {
     const params = cloneDeep(queryParams) as any;
@@ -48,7 +49,7 @@ async function getList() {
                 if (params.createTime && Array.isArray(params.createTime)) {
                   params.createTime = (params.createTime as string[]).join(',');
                 }
-              const data = await getStudentPage(params)
+        const data = await getStudentPage(params)
         list.value = data.list
         total.value = data.total
   } finally {
@@ -56,14 +57,14 @@ async function getList() {
   }
 }
 
-/** 搜索按钮操作 */
+/** 搜索列表 */
 function handleQuery() {
   queryParams.pageNo = 1
-  getList()
+  handleRefresh()
 }
 
-/** 重置按钮操作 */
-function resetQuery() {
+/** 重置搜索条件 */
+function handleReset() {
   queryFormRef.value.resetFields()
   handleQuery()
 }
@@ -77,32 +78,24 @@ const [ImportFormModal, importFormModalApi] = useVbenModal({
   destroyOnClose: true,
 });
 
-/** 导入学生 */
-function handleImport() {
-  importFormModalApi.open();
+/** 新增或编辑学生 */
+function handleForm(id?: number) {
+  formModalApi.setData({ id }).open();
 }
-
-/** 创建学生 */
-function handleCreate() {
-  formModalApi.setData(null).open();
-}
-
-/** 编辑学生 */
-function handleEdit(row: StudentApi.Student) {
-  formModalApi.setData(row).open();
-}
-
 
 /** 删除学生 */
-async function handleDelete(row: StudentApi.Student) {
+async function handleDelete(row: InfraStudentRespVO) {
+  await confirm($t('ui.actionMessage.deleteConfirm', [row.id]));
   const hideLoading = message.loading({
     content: $t('ui.actionMessage.deleting', [row.id]),
     duration: 0,
   });
   try {
-    await deleteStudent(row.id!);
+    // 发起删除
+    await deleteStudent(row.id);
     message.success($t('ui.actionMessage.deleteSuccess', [row.id]));
-    await getList();
+    // 刷新列表
+    await handleRefresh();
   } finally {
     hideLoading();
   }
@@ -110,30 +103,35 @@ async function handleDelete(row: StudentApi.Student) {
 
 /** 批量删除学生 */
 async function handleDeleteBatch() {
+  await confirm($t('ui.actionMessage.deleteBatchConfirm'));
   const hideLoading = message.loading({
     content: $t('ui.actionMessage.deleting'),
     duration: 0,
   });
   try {
+    // 发起批量删除
     await deleteStudentList(checkedIds.value);
     checkedIds.value = [];
     message.success($t('ui.actionMessage.deleteSuccess'));
-    await getList();
+    // 刷新列表
+    await handleRefresh();
   } finally {
     hideLoading();
   }
 }
 
-const checkedIds = ref<number[]>([])
+const checkedIds = ref<number[]>([]); // 勾选的学生编号
+
+/** 记录勾选的学生编号 */
 function handleRowCheckboxChange({
   records,
 }: {
-  records: StudentApi.Student[];
+  records: InfraStudentRespVO[];
 }) {
-  checkedIds.value = records.map((item) => item.id!);
+  checkedIds.value = records.map((item) => item.id);
 }
 
-/** 导出表格 */
+/** 导出学生 */
 async function handleExport() {
 try {
   exportLoading.value = true;
@@ -145,10 +143,15 @@ try {
                   params.createTime = (params.createTime as string[]).join(',');
                 }
   const data = await exportStudent(params);
-  downloadFileFromBlobPart({ fileName: '学生.xls', source: data });
+  download.excel(data, '学生.xls');
 }finally {
   exportLoading.value = false;
 }
+}
+
+/** 导入学生 */
+function handleImport() {
+  importFormModalApi.open();
 }
 
 
@@ -161,15 +164,13 @@ function setTableToolbarRef(el: any) {
 function setTableRef(el: any) {
   tableRef.value = el;
 }
-onMounted(() => {
-  getList();
-});
+onMounted(handleRefresh);
 </script>
 
 <template>
   <Page auto-content-height>
-    <FormModal @success="getList" />
-    <ImportFormModal @success="getList" />
+    <FormModal @success="handleRefresh" />
+    <ImportFormModal @success="handleRefresh" />
 
     <Card v-if="!hiddenSearchBar" class="mb-4">
       <!-- 搜索工作栏 -->
@@ -204,7 +205,7 @@ onMounted(() => {
                            class="w-full"
                       >
                             <Select.Option
-                                v-for="dict in getDictOptions(DICT_TYPE.SYSTEM_USER_SEX, 'number')"
+                                v-for="dict in getIntDictOptions(DICT_TYPE.SYSTEM_USER_SEX)"
                                 :key="dict.value"
                                 :value="dict.value"
                             >
@@ -220,7 +221,7 @@ onMounted(() => {
                            class="w-full"
                       >
                             <Select.Option
-                                v-for="dict in getDictOptions(DICT_TYPE.INFRA_BOOLEAN_STRING, 'boolean')"
+                                v-for="dict in getBoolDictOptions(DICT_TYPE.INFRA_BOOLEAN_STRING)"
                                 :key="String(dict.value)"
                                 :value="dict.value"
                             >
@@ -236,7 +237,7 @@ onMounted(() => {
                           />
                         </Form.Item>
         <Form.Item>
-          <Button class="ml-2" @click="resetQuery"> 重置 </Button>
+          <Button class="ml-2" @click="handleReset"> 重置 </Button>
           <Button class="ml-2" @click="handleQuery" type="primary">
             搜索
           </Button>
@@ -255,7 +256,7 @@ onMounted(() => {
               class="ml-2"
               :icon="h(Plus)"
               type="primary"
-              @click="handleCreate"
+              @click="handleForm()"
               v-access:code="['infra:student:create']"
           >
             {{ $t('ui.actionTitle.create', ['学生']) }}
@@ -300,7 +301,7 @@ onMounted(() => {
           @checkboxChange="handleRowCheckboxChange"
       >
         <VxeColumn type="checkbox" width="40" />
-                              <VxeColumn field="id" title="编号" align="center" />
+                    <VxeColumn field="id" title="编号" align="center" />
                     <VxeColumn field="name" title="名字" align="center" />
                     <VxeColumn field="description" title="简介" align="center" />
                     <VxeColumn field="birthday" title="出生日期" align="center">
@@ -331,7 +332,7 @@ onMounted(() => {
             <Button
                 size="small"
                 type="link"
-                @click="handleEdit(row)"
+                @click="handleForm(row.id)"
                 v-access:code="['infra:student:update']"
             >
               {{ $t('ui.actionTitle.edit') }}
@@ -356,7 +357,7 @@ onMounted(() => {
             v-model:current="queryParams.pageNo"
             v-model:page-size="queryParams.pageSize"
             show-size-changer
-            @change="getList"
+            @change="handleRefresh"
         />
       </div>
     </Card>

@@ -38,15 +38,15 @@ public class AjShareController {
     private AjShareService shareService;
 
     @PostMapping("/create")
-    @Operation(summary = "创建 AJ 报表分享", description = "按报表类型要求 report:aj:dashboard:share（大屏）、report:aj:document:share（Excel、Word、PDF）或 report:aj:print:share（打印模板），在 Service 里判断")
+    @Operation(summary = "新增 AJ 报表分享", description = "按报表类型要求 report:aj:dashboard:share（大屏）、report:aj:document:share（Excel、Word、PDF）或 report:aj:print:share（打印模板），在 Service 里判断")
     public CommonResult<AjShareCreateRespVO> createShare(@Valid @RequestBody AjShareCreateReqVO createReqVO) {
         return success(shareService.createShare(createReqVO));
     }
 
     @GetMapping("/page")
-    @Operation(summary = "获得 AJ 报表分享分页")
+    @Operation(summary = "查询 AJ 报表分享分页")
     @PreAuthorize("@ss.hasPermission('report:aj:share:query')")
-    public CommonResult<PageResult<AjShareRespVO>> getSharePage(@Valid AjSharePageReqVO pageReqVO) {
+    public CommonResult<PageResult<AjShareRespVO>> getSharePage(@Validated AjSharePageReqVO pageReqVO) {
         PageResult<AjShareDO> pageResult = shareService.getSharePage(pageReqVO);
         return success(new PageResult<>(convertList(pageResult.getList(), share -> BeanUtils.toBean(share, AjShareRespVO.class,
                 respVO -> respVO.setPasswordEnabled(StrUtil.isNotEmpty(share.getPassword())))), pageResult.getTotal()));

@@ -101,7 +101,6 @@ public class AjExcelChartUtilTest {
         List<JSONObject> sheets = expand(sheets(SCORE_NUMBER, chart("c1", "echarts|column|default", "A1:B2", 2, 300, 0)));
         assertEquals(2, options(sheets, 0).getJSONArray("chartData").size());
         AjExcelChartUtil.refreshCharts(sheets);
-
         // 断言：数据区域随展开改为 A1:B4，chartData 是展开后的单元格
         JSONObject options = options(sheets, 0);
         assertEquals("A1:B4", options.getString("rangeTxt"));
@@ -158,8 +157,9 @@ public class AjExcelChartUtilTest {
                 chart("c2", "echarts|radar|default", "A1:B2", 2, 300, 300)));
         List<JSONObject> pie = expand(sheets(SCORE_TEXT, chart("c3", "echarts|pie|ring", "A1:B2", 2, 300, 0)));
 
-        // 调用、断言：柱状图引用展开后的区域，带缓存值；雷达图跳过
+        // 调用
         byte[] columnBytes = AjXlsExportUtil.toXlsxBytes(column);
+        // 断言：柱状图引用展开后的区域，带缓存值；雷达图跳过
         try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(columnBytes))) {
             XSSFDrawing drawing = workbook.getSheetAt(0).getDrawingPatriarch();
             List<XSSFChart> charts = drawing.getCharts();
@@ -182,8 +182,10 @@ public class AjExcelChartUtilTest {
             assertEquals(4, anchor.getCol1());
             assertEquals(0, anchor.getRow1());
         }
-        // 调用、断言：环形饼图；值是文本格式的数字，只写缓存值不引用单元格
+
+        // 调用
         try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(AjXlsExportUtil.toXlsxBytes(pie)))) {
+            // 断言：环形饼图；值是文本格式的数字，只写缓存值不引用单元格
             XSSFChart chart = workbook.getSheetAt(0).getDrawingPatriarch().getCharts().get(0);
             XDDFChartData data = chart.getChartSeries().get(0);
             assertInstanceOf(XDDFDoughnutChartData.class, data);
@@ -212,12 +214,17 @@ public class AjExcelChartUtilTest {
             List<JSONObject> deferred = results.get(1);
             assertEquals(2 * 3, AjExcelSheetExpander.countDeferredCells(deferred));
 
-            // 调用、断言：有效范围计入延迟生成的单元格，同逐格展开
-            assertArrayEquals(AjExcelChartUtil.sheetExtent(eager.get(0)), AjExcelChartUtil.sheetExtent(deferred.get(0)));
-            assertEquals(3, AjExcelChartUtil.sheetExtent(deferred.get(0))[1]);
-            // 调用、断言：写出的图表与逐格展开时一致，数据区域含 C 列
+            // 调用：计算有效范围
+            int[] eagerExtent = AjExcelChartUtil.sheetExtent(eager.get(0));
+            int[] deferredExtent = AjExcelChartUtil.sheetExtent(deferred.get(0));
+            // 断言：有效范围计入延迟生成的单元格，同逐格展开
+            assertArrayEquals(eagerExtent, deferredExtent);
+            assertEquals(3, deferredExtent[1]);
+
+            // 调用：写出
             try (XSSFWorkbook expected = new XSSFWorkbook(new ByteArrayInputStream(AjXlsExportUtil.toXlsxBytes(eager)));
                  XSSFWorkbook actual = new XSSFWorkbook(new ByteArrayInputStream(AjXlsExportUtil.toXlsxBytes(deferred)))) {
+                // 断言：写出的图表与逐格展开时一致，数据区域含 C 列
                 assertEquals(30d, actual.getSheetAt(0).getRow(2).getCell(2).getNumericCellValue(), 0.001);
                 List<XSSFChart> expectedCharts = expected.getSheetAt(0).getDrawingPatriarch().getCharts();
                 XSSFDrawing drawing = actual.getSheetAt(0).getDrawingPatriarch();
@@ -230,7 +237,6 @@ public class AjExcelChartUtilTest {
         }
     }
 
-    // TODO @AI：应该AjDataSetService 所爱 的 Test 噢。DONE：（原 AjExcelChartPairingTest，并入为本类的 @Nested PairingTest；实际被测的是 AjExcelChartUtil.refreshCharts，AjDataSetService 只是 mock 的数据来源）
     /**
      * 图表（上游 IB74GZ）的配对与系列顺序：
      * 1. 只有部分列扩展、各列下移的行数不同时，同一图表里的 x 值、y 值按模板行（及扩展序号）配对，不按展开后的物理行
@@ -580,7 +586,6 @@ public class AjExcelChartUtilTest {
         }
     }
 
-    // TODO @AI：应该AjDataSetService 所爱 的 Test 噢。DONE：（原 AjExcelChartReviewTest，并入为本类的 @Nested ReviewTest；实际被测的是 AjExcelChartUtil.refreshCharts，AjDataSetService 只是 mock 的数据来源）
     /**
      * 图表（上游 IB74GZ）的评审场景：公式重算后的 chartData 与 xlsx 缓存、作者显式的转置与标题设置、
      * 不需要图表的路径与大范围图表的 chartData、只有部分列扩展的数据区域、数据恰好一行（展开前后行列数相同）时的标题识别
@@ -1095,7 +1100,7 @@ public class AjExcelChartUtilTest {
 
         @Test
         public void testExpand_singleCellRefs() {
-            // 准备：分类、数值写成单格（旧的写法、手写的引用），系列名引用一格展开的占位符
+            // 准备参数：分类、数值写成单格（旧的写法、手写的引用），系列名引用一格展开的占位符
             List<JSONObject> sheets = workbook("echarts|line|default", "{\"categoryRef\":\"'销售数据'!$A$2\",\"series\":["
                     + "{\"nameRef\":\"'销售数据'!$B$1\",\"valueRef\":\"'销售数据'!$B$2\"},"
                     + "{\"nameRef\":\"'销售数据'!$A$2\",\"valueRef\":\"'趋势'!$B$2:$B$4\"}]}");
@@ -1118,7 +1123,7 @@ public class AjExcelChartUtilTest {
         @Test
         public void testPreview_invalidRefsClearStaleData() {
             for (boolean delete : new boolean[]{false, true}) {
-                // 准备：先按有效的引用生成 chartData（旧缓存）
+                // 准备参数：先按有效的引用生成 chartData（旧缓存）
                 List<JSONObject> sheets = workbook("echarts|line|default");
                 AjExcelChartUtil.refreshCharts(sheets);
                 assertEquals(Arrays.asList("n3", "30", "32"), points(options(sheets, 0).getJSONArray("chartData")).get(2));

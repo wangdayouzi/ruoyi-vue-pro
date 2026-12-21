@@ -3,9 +3,8 @@ package cn.iocoder.yudao.module.pay.service.app;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.collection.CollectionUtils;
-import cn.iocoder.yudao.module.pay.controller.admin.app.vo.PayAppCreateReqVO;
 import cn.iocoder.yudao.module.pay.controller.admin.app.vo.PayAppPageReqVO;
-import cn.iocoder.yudao.module.pay.controller.admin.app.vo.PayAppUpdateReqVO;
+import cn.iocoder.yudao.module.pay.controller.admin.app.vo.PayAppSaveReqVO;
 import cn.iocoder.yudao.module.pay.dal.dataobject.app.PayAppDO;
 import jakarta.validation.Valid;
 
@@ -21,22 +20,22 @@ import java.util.Map;
 public interface PayAppService {
 
     /**
-     * 创建支付应用
+     * 新增支付应用
      *
      * @param createReqVO 创建
      * @return 编号
      */
-    Long createApp(@Valid PayAppCreateReqVO createReqVO);
+    Long createApp(@Valid PayAppSaveReqVO createReqVO);
 
     /**
      * 更新支付应用
      *
      * @param updateReqVO 更新
      */
-    void updateApp(@Valid PayAppUpdateReqVO updateReqVO);
+    void updateApp(@Valid PayAppSaveReqVO updateReqVO);
 
     /**
-     * 修改应用状态
+     * 更新支付应用状态
      *
      * @param id     应用编号
      * @param status 状态
@@ -51,7 +50,7 @@ public interface PayAppService {
     void deleteApp(Long id);
 
     /**
-     * 获得支付应用
+     * 查询支付应用
      *
      * @param id 编号
      * @return 支付应用
@@ -59,22 +58,22 @@ public interface PayAppService {
     PayAppDO getApp(Long id);
 
     /**
-     * 获得支付应用列表
+     * 按编号查询支付应用列表
      *
-     * @param ids 编号
+     * @param ids 编号数组
      * @return 支付应用列表
      */
     List<PayAppDO> getAppList(Collection<Long> ids);
 
     /**
-     * 获得支付应用列表
+     * 查询全部支付应用列表
      *
      * @return 支付应用列表
      */
     List<PayAppDO> getAppList();
 
     /**
-     * 获得支付应用分页
+     * 查询支付应用分页
      *
      * @param pageReqVO 分页查询
      * @return 支付应用分页
@@ -82,7 +81,7 @@ public interface PayAppService {
     PageResult<PayAppDO> getAppPage(PayAppPageReqVO pageReqVO);
 
     /**
-     * 获得指定编号的支付应用 Map
+     * 查询指定编号的支付应用 Map
      *
      * @param ids 应用编号集合
      * @return 支付应用 Map
@@ -93,7 +92,7 @@ public interface PayAppService {
     }
 
     /**
-     * 支付应用的合法性
+     * 校验支付应用的合法性
      * <p>
      * 如果不合法，抛出 {@link ServiceException} 业务异常
      *
@@ -103,7 +102,7 @@ public interface PayAppService {
     PayAppDO validatePayApp(Long id);
 
     /**
-     * 支付应用的合法性
+     * 校验支付应用的合法性
      * <p>
      * 如果不合法，抛出 {@link ServiceException} 业务异常
      *

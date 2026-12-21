@@ -1,6 +1,6 @@
 package cn.iocoder.yudao.module.bpm.controller.admin.comment.vo;
 
-import cn.iocoder.yudao.module.bpm.controller.admin.base.user.UserSimpleBaseVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.base.user.UserSimpleRespVO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -22,7 +22,7 @@ public class BpmCommentRespVO {
     @Schema(description = "流程实例编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "4096")
     private String processInstanceId;
 
-    @Schema(description = "评论类型", requiredMode = Schema.RequiredMode.REQUIRED, example = "0")
+    @Schema(description = "评论类型，参见 BpmCommentTypeEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "0")
     private String type;
 
     @Schema(description = "评论内容", requiredMode = Schema.RequiredMode.REQUIRED, example = "请关注报销发票附件")
@@ -32,7 +32,7 @@ public class BpmCommentRespVO {
     private LocalDateTime createTime;
 
     @Schema(description = "创建人")
-    private UserSimpleBaseVO user;
+    private UserSimpleRespVO user;
 
     @Schema(description = "任务")
     @Data

@@ -27,6 +27,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -53,7 +54,8 @@ public abstract class CodegenEngineAbstractTest extends BaseMockitoUnitTest {
             .setVoType(CodegenVOTypeEnum.VO.getType())
             .setDeleteBatchEnable(true)
             .setUnitTestEnable(true)
-            .setImportEnable(false);
+            .setImportEnable(false)
+            .setExportEnable(true); // 历史快照包含导出，显式开启；关闭导出的产物由开关组合用例断言
 
     @BeforeEach
     public void setUp() {
@@ -110,7 +112,7 @@ public abstract class CodegenEngineAbstractTest extends BaseMockitoUnitTest {
         List<HashMap> asserts = JsonUtils.parseArray(assertContent, HashMap.class);
         Set<String> expectedFiles = asserts.stream()
                 .map(m -> (String) m.get("filePath"))
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+                .collect(Collectors.toCollection(LinkedHashSet::new));
         assertEquals(expectedFiles, result.keySet(), "生成文件集合不匹配");
         // 校验每个文件；归一化 \r\n 为 \n，让断言不依赖文件落盘的换行风格
         asserts.forEach(assertMap -> {
@@ -182,12 +184,12 @@ public abstract class CodegenEngineAbstractTest extends BaseMockitoUnitTest {
 
     @Test
     void testNormalizeLineEndings_longInput() {
-        String inner = "\n".repeat(200_000);
-        String content = "x" + inner + "y" + "\r\n".repeat(200_000);
+        String inner = StrUtil.repeat("\n", 200_000);
+        String content = "x" + inner + "y" + StrUtil.repeat("\r\n", 200_000);
         String result = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> normalizeLineEndings(content));
         assertEquals("x" + inner + "y", result);
 
-        String onlyNewlines = "\r\n".repeat(500_000);
+        String onlyNewlines = StrUtil.repeat("\r\n", 500_000);
         assertEquals("", assertTimeoutPreemptively(Duration.ofSeconds(5), () -> normalizeLineEndings(onlyNewlines)));
     }
 

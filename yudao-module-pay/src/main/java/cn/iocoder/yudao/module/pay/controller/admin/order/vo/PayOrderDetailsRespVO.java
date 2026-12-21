@@ -7,23 +7,15 @@ import java.time.LocalDateTime;
 
 @Schema(description = "管理后台 - 支付订单详细信息 Response VO")
 @Data
-public class PayOrderDetailsRespVO extends PayOrderBaseVO {
-
-    @Schema(description = "支付订单编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
-    private Long id;
+public class PayOrderDetailsRespVO extends PayOrderRespVO {
 
     @Schema(description = "应用名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "芋道源码")
     private String appName;
 
-    @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
-    private LocalDateTime createTime;
-
     @Schema(description = "更新时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime updateTime;
 
-    /**
-     * 支付订单扩展
-     */
+    @Schema(description = "支付订单扩展")
     private PayOrderExtension extension;
 
     @Data
