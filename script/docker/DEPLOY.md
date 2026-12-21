@@ -22,6 +22,8 @@
 
 ```
 /home/yudao/
+├── backup.sh                   # 发布前备份后端 JAR、Web 和 App
+├── backup/YYYY-MM-DD/          # 按日期直接存放 JAR 和两个前端压缩包
 ├── docker-compose.yml          # 编排文件
 ├── .env                        # 环境变量（从 .env.example 复制后填写）
 ├── redis/
@@ -137,9 +139,30 @@ pnpm build:h5:prod
 
 ### 3.4 上传文件到服务器
 
+**已有正式环境时，先备份，再上传新 JAR 或前端文件。** 首次部署没有旧包，可跳过备份。
+首次使用先将本目录的 `backup.sh` 上传至 `/home/yudao/`，以后每次发布前在服务器终端执行
+
+```bash
+bash /home/yudao/backup.sh
+```
+
+看到“备份成功，已校验”后再替换要更新的文件。命令失败时保留原文件，先排查原因。每次发布请同时保留与线上版本对应的 Web 和 App 压缩包。
+
+按服务器日期归档，同一次备份的三个文件共用完整日期和时间（YYYYMMDD_HHMMSS）。脚本直接复制 JAR 和两个现成压缩包，逐个比对文件内容，不重新打包。分别在 `yudao-ui-admin/`、`yudao-ui-uniapp/` 及各自的 `dist/` 子目录查找以 `dist` 开头的压缩包（zip、tar.gz、tgz、7z、rar）。任一端找不到或匹配多个都会停止，避免备错版本。
+
+```text
+/home/yudao/backup/2026-12-21/
+├── yudao-server_20261221_101204.jar  # yudao-server/yudao-server.jar
+├── web_20261221_101204.zip      # yudao-ui-admin/dist.zip
+└── app_20261221_101204.zip      # yudao-ui-uniapp/dist.zip
+```
+
+同秒重复执行会追加 `_1`、`_2` 等序号。脚本不会停止服务、覆盖旧备份或自动删除历史文件。请定期检查磁盘空间。
+
 | 本地路径 | 服务器路径 |
 |---|---|
 | `script/docker/docker-compose.yml` | `/home/yudao/docker-compose.yml` |
+| `script/docker/backup.sh` | `/home/yudao/backup.sh` |
 | `script/docker/.env.example` | `/home/yudao/.env` |
 | `yudao-server/target/yudao-server.jar` | `/home/yudao/yudao-server/yudao-server.jar` |
 | `yudao-ui-admin-vue3-xn/nginx.conf` | `/home/yudao/yudao-ui-admin/nginx.conf` |
@@ -235,9 +258,11 @@ docker compose --env-file .env down               # 停止全部
 docker compose --env-file .env restart server     # 重启后端（仅重启进程，不更新环境变量）
 
 # ===== 更新 =====
-# 更新后端 JAR 包后（环境变量没变）：
-docker compose --env-file .env restart server
-docker compose --env-file .env restart admin
+# 第一步：上传新 JAR 或前端文件前，先执行备份并确认成功
+bash /home/yudao/backup.sh
+
+# 第二步：手动上传并替换 JAR 后，单独执行下行，确保容器重新挂载新文件
+docker compose --env-file .env up -d --no-deps --force-recreate server
 
 # 改了 .env 后（环境变量变了，必须重建容器才能生效）：
 docker compose --env-file .env up -d --force-recreate server
