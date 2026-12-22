@@ -70,4 +70,9 @@ public class PmsProjectSaveReqVO {
                 || startTime != null && endTime != null && startTime.isBefore(endTime);
     }
 
+    private Boolean worklogEnabled;
+    private Boolean restrictedTasks;
+    private String noticePolicy;
+    private Long templateId;
+    private String taskPlan;
 }

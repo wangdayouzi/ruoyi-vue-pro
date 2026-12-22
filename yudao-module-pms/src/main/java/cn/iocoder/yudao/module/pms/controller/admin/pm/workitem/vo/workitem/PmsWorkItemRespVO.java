@@ -122,4 +122,12 @@ public class PmsWorkItemRespVO {
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime createTime;
 
+
+    private Long revision;
+    private Boolean milestone;
+    private Long reviewerId;
+    private Boolean requireFile;
+    private Long submittedBy;
+    private java.time.LocalDateTime completedAt;
+    private java.time.LocalDateTime originalEndTime;
 }

@@ -123,4 +123,5 @@ public class PmsProjectTemplateSaveReqVO {
         private List<String> statusCodes;
     }
 
+    private String taskPlan;
 }

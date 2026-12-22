@@ -153,4 +153,12 @@ public class PmsWorkItemDO extends BaseDO {
      */
     private Integer sort;
 
+
+    private Long revision;
+    private Boolean milestone;
+    private Long reviewerId;
+    private Boolean requireFile;
+    private Long submittedBy;
+    private java.time.LocalDateTime completedAt;
+    private java.time.LocalDateTime originalEndTime;
 }

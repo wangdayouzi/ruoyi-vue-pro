@@ -143,4 +143,5 @@ public class PmsProjectTemplateDO extends BaseDO {
         private List<String> statusCodes;
     }
 
+    private String taskPlan;
 }

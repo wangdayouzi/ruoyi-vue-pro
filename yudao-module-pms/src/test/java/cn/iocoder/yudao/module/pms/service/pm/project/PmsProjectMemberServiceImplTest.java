@@ -305,6 +305,19 @@ public class PmsProjectMemberServiceImplTest extends BaseDbUnitTest {
     }
 
     @Test
+    public void pausedProjectRejectsWritableMember() {
+        Long uid = randomLongId();
+        PmsProjectDO project = randomProjectDO("暂停项目", PmsProjectStatusEnum.ACTIVE.getStatus()).setProjectState("PAUSED");
+        when(projectService.getProject(project.getId())).thenReturn(project);
+        projectMemberMapper.insert(randomProjectMemberDO(project.getId(), uid)
+                .setLevel(PmsProjectMemberLevelEnum.WRITE.getLevel()));
+        var error = org.junit.jupiter.api.Assertions.assertThrows(
+                cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+                () -> projectMemberService.validateProjectWritable(project.getId(), uid));
+        assertEquals("项目未处于进行中，暂不可编辑", error.getMessage());
+    }
+
+    @Test
     public void testValidateProjectWritable_writeLevel() {
         // mock 数据
         Long userId = randomLongId();
@@ -416,7 +429,7 @@ public class PmsProjectMemberServiceImplTest extends BaseDbUnitTest {
     // ========== 随机对象 ==========
 
     private static PmsProjectDO randomProjectDO(Long projectId, Long creatorId) {
-        return randomPojo(PmsProjectDO.class, project -> project.setId(projectId).setName("测试项目")
+        return randomPojo(PmsProjectDO.class, project -> project.setProjectState("ACTIVE").setId(projectId).setName("测试项目")
                 .setStatus(1).setType(1).setLevel(3).setOpenStatus(false).setCreator(String.valueOf(creatorId)));
     }
 
@@ -427,7 +440,7 @@ public class PmsProjectMemberServiceImplTest extends BaseDbUnitTest {
     }
 
     private static PmsProjectDO randomProjectDO(String name, Integer status) {
-        return randomPojo(PmsProjectDO.class, project -> project.setName(name).setStatus(status)
+        return randomPojo(PmsProjectDO.class, project -> project.setProjectState("ACTIVE").setName(name).setStatus(status)
                 .setType(1).setLevel(3).setOpenStatus(true));
     }
 

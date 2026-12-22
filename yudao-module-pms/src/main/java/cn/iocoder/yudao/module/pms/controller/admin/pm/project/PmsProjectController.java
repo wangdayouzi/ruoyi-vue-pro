@@ -191,6 +191,8 @@ public class PmsProjectController {
             }
             Map<Integer, Long> statusCountMap = projectStatusCountMap.getOrDefault(
                     projectVO.getId(), Collections.emptyMap());
+            if (Boolean.TRUE.equals(projectVO.getRestrictedTasks()) && !superAdmin
+                    && !managedProjectIds.contains(projectVO.getId())) statusCountMap = Collections.emptyMap();
             projectVO.setAdminNames(adminNames).setMemberCount(memberCountMap.getOrDefault(projectVO.getId(), 0))
                     .setPendingWorkItemCount(statusCountMap.getOrDefault(PmsWorkItemStatusTypeEnum.PENDING.getType(), 0L))
                     .setProcessingWorkItemCount(statusCountMap.getOrDefault(PmsWorkItemStatusTypeEnum.PROCESSING.getType(), 0L))

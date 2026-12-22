@@ -81,4 +81,6 @@ public class PmsWorkItemPageReqVO extends PageParam {
     @Schema(description = "负责人用户编号列表", example = "[1024, 2048]")
     private List<Long> assigneeUserIds;
 
+    private Boolean overdue;
+    @com.fasterxml.jackson.annotation.JsonIgnore private Long viewerId;
 }

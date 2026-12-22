@@ -109,4 +109,11 @@ public class PmsWorkItemSaveReqVO {
         return remainingHours == null || actualHours != null;
     }
 
+
+    private Long revision;
+    private Boolean milestone;
+    private Long reviewerId;
+    private Boolean requireFile;
+    @Size(max = 500) private String reason;
+    private Long initialStatusId;
 }

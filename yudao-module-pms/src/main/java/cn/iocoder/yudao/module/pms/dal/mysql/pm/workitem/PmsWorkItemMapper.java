@@ -20,6 +20,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 
 /**
  * PMS 工作项 Mapper
@@ -212,7 +213,6 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                                                            Integer completedStatus) {
         LambdaQueryWrapperX<PmsWorkItemDO> queryWrapper = new LambdaQueryWrapperX<PmsWorkItemDO>()
                 .in(PmsWorkItemDO::getProjectId, projectIds)
-                .eq(PmsWorkItemDO::getAssigneeUserId, userId)
                 .eq(PmsWorkItemDO::getLifecycleStatus, PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus())
                 .eqIfPresent(PmsWorkItemDO::getProjectId, projectId)
                 .eqIfPresent(PmsWorkItemDO::getType, type)
@@ -220,6 +220,7 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                 .eqIfPresent(PmsWorkItemDO::getPriority, priority)
                 .eqIfPresent(PmsWorkItemDO::getIterationId, iterationId)
                 .betweenIfPresent(PmsWorkItemDO::getEndTime, endTime);
+        applyScope(queryWrapper, (PmsWorkbenchPageReqVO) pageParam, userId);
         queryWrapper.ne(status == null, PmsWorkItemDO::getStatus, completedStatus);
         appendNameOrSerialNumberQuery(queryWrapper, name);
         return selectPage(pageParam, queryWrapper
@@ -242,13 +243,13 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                                                            Integer lifecycleStatus, Integer completedStatus) {
         QueryWrapperX<PmsWorkItemDO> queryWrapper = new QueryWrapperX<PmsWorkItemDO>()
                 .in("project_id", projectIds)
-                .eq("assignee_user_id", userId)
                 .eq("lifecycle_status", lifecycleStatus)
                 .eqIfPresent("project_id", pageReqVO.getProjectId())
                 .eqIfPresent("status", pageReqVO.getStatus())
                 .eqIfPresent("priority", pageReqVO.getPriority())
                 .eqIfPresent("iteration_id", pageReqVO.getIterationId())
                 .betweenIfPresent("end_time", pageReqVO.getEndTime());
+        applyScope(queryWrapper, pageReqVO, userId);
         queryWrapper.ne(pageReqVO.getStatus() == null, "status", completedStatus);
         appendNameOrSerialNumberQuery(queryWrapper, pageReqVO.getName());
         queryWrapper.select("type", "COUNT(*) AS count").groupBy("type");
@@ -307,6 +308,7 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
      */
     default int updateForSave(PmsWorkItemDO updateObj) {
         return update(updateObj, new LambdaUpdateWrapper<PmsWorkItemDO>()
+                .set(updateObj.getReviewerId() == null, PmsWorkItemDO::getReviewerId, null)
                 .set(updateObj.getDescription() == null, PmsWorkItemDO::getDescription, null)
                 .set(updateObj.getAssigneeUserId() == null, PmsWorkItemDO::getAssigneeUserId, null)
                 .set(updateObj.getIterationId() == null, PmsWorkItemDO::getIterationId, null)
@@ -367,6 +369,12 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                 .eqIfPresent(PmsWorkItemDO::getAssigneeUserId, pageReqVO.getAssigneeUserId())
                 .inIfPresent(PmsWorkItemDO::getAssigneeUserId, pageReqVO.getAssigneeUserIds());
         appendNameOrSerialNumberQuery(queryWrapper, pageReqVO.getName());
+        if (Boolean.TRUE.equals(pageReqVO.getOverdue())) {
+            queryWrapper.lt(PmsWorkItemDO::getEndTime, LocalDateTime.now()).ne(PmsWorkItemDO::getStatus, 3);
+        }
+        if (pageReqVO.getViewerId() != null) {
+            queryWrapper.apply(VISIBLE, pageReqVO.getViewerId(), pageReqVO.getViewerId().toString());
+        }
         if (Boolean.TRUE.equals(pageReqVO.getUnplannedOnly())) {
             queryWrapper.isNull(PmsWorkItemDO::getIterationId);
         }
@@ -450,4 +458,16 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                 .eq(PmsWorkItemDO::getId, id));
     }
 
+
+    String PARTICIPATES = "exists (select 1 from pms_work_item_member wm where wm.work_item_id=pms_work_item.id and wm.deleted=0 and wm.user_id={0})";
+    String VISIBLE = "(assignee_user_id={0} or reviewer_id={0} or creator={1} or " + PARTICIPATES + ")";
+
+    static void applyScope(AbstractWrapper<?, ?, ?> query, PmsWorkbenchPageReqVO req, Long uid) {
+        switch (String.valueOf(req.getScope())) {
+            case "joined" -> query.apply(PARTICIPATES, uid);
+            case "created" -> query.apply("creator={0}", uid.toString());
+            case "review" -> query.apply("reviewer_id={0} and submitted_by is not null", uid);
+            default -> query.apply("assignee_user_id={0}", uid);
+        }
+    }
 }

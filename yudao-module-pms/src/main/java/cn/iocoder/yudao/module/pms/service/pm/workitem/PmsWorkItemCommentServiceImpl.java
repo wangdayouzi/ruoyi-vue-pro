@@ -35,6 +35,7 @@ public class PmsWorkItemCommentServiceImpl implements PmsWorkItemCommentService 
 
     @Resource
     private PmsWorkItemCommentMapper commentMapper;
+    @Resource private org.springframework.context.ApplicationEventPublisher events;
 
     @Resource
     private PmsWorkItemService workItemService;
@@ -60,6 +61,12 @@ public class PmsWorkItemCommentServiceImpl implements PmsWorkItemCommentService 
         PmsWorkItemCommentDO comment = BeanUtils.toBean(saveReqVO, PmsWorkItemCommentDO.class)
                 .setUserId(userId).setMainId(mainId);
         commentMapper.insert(comment);
+        if (saveReqVO.getMentionIds()!=null) {
+            for (Long recipient : new java.util.HashSet<>(saveReqVO.getMentionIds())) {
+                events.publishEvent(new PmsWorkItemServiceImpl.Change(workItem.getProjectId(),workItem.getId(),
+                        userId,"mention",recipient,"评论 #"+comment.getId()));
+            }
+        }
         // 2.2 记录评论动态
         workItemActivityService.createWorkItemActivity(workItem.getProjectId(), workItem.getId(), userId,
                 ObjUtil.equals(PmsWorkItemCommentDO.MAIN_ID_ROOT, mainId) ? COMMENT_CREATED : COMMENT_REPLIED);

@@ -284,7 +284,7 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
         workItemMapper.insert(parent);
         PmsWorkItemDO workItem = randomWorkItemDO(projectId, PmsWorkItemTypeEnum.TASK.getType(), status, 2)
                 .setDescription("旧描述").setAssigneeUserId(randomLongId()).setParentId(parent.getId())
-                .setStartTime(LocalDateTime.now()).setEndTime(LocalDateTime.now().plusDays(1))
+                .setStartTime(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)).setEndTime(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusDays(1))
                 .setEstimatedHours(8).setFileUrls(Collections.singletonList("https://example.com/a.png"));
         workItemMapper.insert(workItem);
         // mock 方法
@@ -296,6 +296,8 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
                 .setStartTime(null).setEndTime(null).setEstimatedHours(null).setFileUrls(null);
 
         // 调用
+        when(projectMemberService.hasProjectManagerPermission(projectId, userId)).thenReturn(true);
+        reqVO.setReason("调整截止日期");
         workItemService.updateWorkItem(reqVO, userId);
         // 断言
         PmsWorkItemDO updatedWorkItem = workItemMapper.selectById(workItem.getId());
@@ -437,7 +439,8 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
         PmsWorkItemDO updatedWorkItem = workItemMapper.selectById(workItem.getId());
         assertEquals(completedStatus.getId(), updatedWorkItem.getStatusId());
         assertEquals(PmsWorkItemStatusTypeEnum.COMPLETED.getType(), updatedWorkItem.getStatus());
-        assertEquals(0, updatedWorkItem.getProgress());
+        assertEquals(100, updatedWorkItem.getProgress());
+        org.junit.jupiter.api.Assertions.assertNotNull(updatedWorkItem.getCompletedAt());
     }
 
     @Test
@@ -1233,8 +1236,8 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
     // ========== 随机对象 ==========
 
     private static PmsWorkItemSaveReqVO randomSaveReqVO(Long projectId, Integer type) {
-        LocalDateTime startTime = LocalDateTime.now().plusDays(1);
-        return randomPojo(PmsWorkItemSaveReqVO.class, reqVO -> reqVO.setId(null).setProjectId(projectId)
+        LocalDateTime startTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusDays(1);
+        return randomPojo(PmsWorkItemSaveReqVO.class, reqVO -> reqVO.setInitialStatusId(null).setRevision(null).setReviewerId(null).setRequireFile(false).setMilestone(false).setId(null).setProjectId(projectId)
                 .setType(type).setName("登录任务").setPriority(PmsWorkItemPriorityEnum.MEDIUM.getPriority())
                 .setProgress(0).setDescription(null).setAssigneeUserId(null).setMemberUserIds(null)
                 .setIterationId(null).setParentId(null).setRelatedRequirementId(null).setDefectType(null)
@@ -1244,8 +1247,8 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
     }
 
     private static PmsWorkItemSaveReqVO randomSaveReqVO(PmsWorkItemDO workItem) {
-        LocalDateTime startTime = LocalDateTime.now().plusDays(1);
-        return randomPojo(PmsWorkItemSaveReqVO.class, reqVO -> reqVO.setId(workItem.getId())
+        LocalDateTime startTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusDays(1);
+        return randomPojo(PmsWorkItemSaveReqVO.class, reqVO -> reqVO.setInitialStatusId(null).setRevision(null).setReviewerId(null).setRequireFile(false).setMilestone(false).setId(workItem.getId())
                 .setProjectId(workItem.getProjectId()).setType(workItem.getType()).setName(workItem.getName())
                 .setPriority(workItem.getPriority()).setProgress(workItem.getProgress())
                 .setDescription(null).setAssigneeUserId(null).setMemberUserIds(null).setIterationId(null)
@@ -1256,7 +1259,7 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
     }
 
     private static PmsProjectDO randomProjectDO(Long id, Integer type) {
-        return randomPojo(PmsProjectDO.class, project -> project.setId(id).setName("测试项目")
+        return randomPojo(PmsProjectDO.class, project -> project.setId(id).setProjectState("ACTIVE").setRestrictedTasks(false).setName("测试项目")
                 .setStatus(PmsProjectStatusEnum.ACTIVE.getStatus()).setType(type).setLevel(3).setOpenStatus(false));
     }
 
@@ -1269,7 +1272,7 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
 
     private static PmsWorkItemDO randomWorkItemDO(Long projectId, Integer type, PmsWorkItemStatusDO status,
                                                  int serialNumber) {
-        return randomPojo(PmsWorkItemDO.class, workItem -> workItem.setId(null).setProjectId(projectId).setType(type)
+        return randomPojo(PmsWorkItemDO.class, workItem -> workItem.setId(null).setRevision(0L).setMilestone(false).setReviewerId(null).setSubmittedBy(null).setRequireFile(false).setCompletedAt(null).setProjectId(projectId).setType(type)
                 .setSerialNumber(serialNumber).setName("工作项" + serialNumber)
                 .setPriority(PmsWorkItemPriorityEnum.MEDIUM.getPriority()).setStatusId(status.getId())
                 .setStatus(status.getStatusType()).setProgress(0).setSort(serialNumber)
@@ -1279,4 +1282,34 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
                 .setStartTime(null).setEndTime(null).setEstimatedHours(null).setFileUrls(null).setLabelIds(null));
     }
 
+
+    @Test
+    public void reviewRequiresSeparateReviewerAndFreshRevision() {
+        Long pid = 901L;
+        PmsWorkItemStatusDO pending = randomStatusDO(pid, 3, 1, true, 1);
+        PmsWorkItemStatusDO review = randomStatusDO(pid, 3, 2, false, 2).setSystemCode("REVIEW");
+        PmsWorkItemStatusDO done = randomStatusDO(pid, 3, 3, false, 3);
+        workItemStatusMapper.insert(pending);
+        workItemStatusMapper.insert(review);
+        workItemStatusMapper.insert(done);
+        PmsWorkItemDO item = randomWorkItemDO(pid, 3, pending, 1).setAssigneeUserId(11L).setReviewerId(12L).setRevision(0L);
+        workItemMapper.insert(item);
+        when(projectMemberService.validateProjectWritable(pid, 11L)).thenReturn(randomProjectDO(pid, 1));
+        when(projectMemberService.validateProjectWritable(pid, 12L)).thenReturn(randomProjectDO(pid, 1));
+        PmsWorkItemStatusUpdateReqVO req = new PmsWorkItemStatusUpdateReqVO().setId(item.getId())
+                .setStatusId(done.getId()).setRevision(0L);
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> workItemService.updateWorkItemStatus(req, 11L));
+        workItemService.updateWorkItemStatus(req.setStatusId(review.getId()), 11L);
+        assertEquals(11L, workItemMapper.selectById(item.getId()).getSubmittedBy());
+        req.setStatusId(done.getId());
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> workItemService.updateWorkItemStatus(req, 12L));
+        req.setRevision(1L);
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> workItemService.updateWorkItemStatus(req, 11L));
+        workItemService.updateWorkItemStatus(req, 12L);
+        assertEquals(100, workItemMapper.selectById(item.getId()).getProgress());
+        req.setRevision(2L).setStatusId(pending.getId());
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> workItemService.updateWorkItemStatus(req, 11L));
+        workItemService.updateWorkItemStatus(req.setReason("重新交付"), 11L);
+        assertNull(workItemMapper.selectById(item.getId()).getCompletedAt());
+    }
 }

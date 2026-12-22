@@ -85,4 +85,11 @@ public class PmsProjectDO extends BaseDO {
      */
     private LocalDateTime accessTime;
 
+    private Boolean worklogEnabled;
+    private Boolean restrictedTasks;
+    private String noticePolicy;
+    private String projectState;
+    private java.time.LocalDateTime actualStart;
+    private java.time.LocalDateTime actualEnd;
+    private String planSnapshot;
 }

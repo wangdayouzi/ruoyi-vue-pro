@@ -305,7 +305,7 @@ public class PmsProjectServiceImplTest extends BaseDbUnitTest {
         PmsWorkItemDO completedWorkItem = randomWorkItemDO(randomLongId(),
                 PmsWorkItemTypeEnum.REQUIREMENT.getType(), PmsWorkItemStatusTypeEnum.COMPLETED.getType(), 3);
         // mock 方法
-        when(workItemService.getActiveWorkItemListByProjectId(projectId))
+        when(workItemService.getWorkItemList(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(userId)))
                 .thenReturn(Arrays.asList(pendingWorkItem, processingWorkItem, completedWorkItem));
 
         // 调用
@@ -400,14 +400,14 @@ public class PmsProjectServiceImplTest extends BaseDbUnitTest {
     private static PmsProjectSaveReqVO randomProjectSaveReqVO() {
         LocalDateTime startTime = LocalDateTime.now().plusDays(1);
         return randomPojo(PmsProjectSaveReqVO.class,
-                reqVO -> reqVO.setId(null).setType(1).setMemberUserIds(emptyList())
+                reqVO -> reqVO.setTemplateId(null).setRestrictedTasks(false).setId(null).setType(1).setMemberUserIds(emptyList())
                 .setName("官网重构").setLevel(3).setDescription("测试项目").setOpenStatus(false)
                 .setIcon("ep:folder").setStartTime(startTime).setEndTime(startTime.plusMonths(1)));
     }
 
     private static PmsProjectSaveReqVO randomProjectSaveReqVO(Long id) {
         LocalDateTime startTime = LocalDateTime.now().plusDays(1);
-        return randomPojo(PmsProjectSaveReqVO.class, reqVO -> reqVO.setId(id).setType(1)
+        return randomPojo(PmsProjectSaveReqVO.class, reqVO -> reqVO.setTemplateId(null).setRestrictedTasks(false).setId(id).setType(1)
                 .setMemberUserIds(emptyList()).setName("新项目名称").setLevel(3)
                 .setDescription("更新描述").setOpenStatus(true).setIcon("ep:folder")
                 .setStartTime(startTime).setEndTime(startTime.plusMonths(1)));

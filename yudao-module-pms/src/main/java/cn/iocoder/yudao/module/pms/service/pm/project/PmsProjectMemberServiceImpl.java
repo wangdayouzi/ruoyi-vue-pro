@@ -62,6 +62,8 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
     private AdminUserApi adminUserApi;
     @Resource
     private PermissionApi permissionApi;
+    @Resource
+    private cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemMapper items;
 
     @Override
     public List<Long> getActiveProjectIdListByUserId(Long userId) {
@@ -109,6 +111,9 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
     public PmsProjectDO validateProjectWritable(Long projectId, Long userId) {
         // 1.1 校验项目存在
         PmsProjectDO project = validateProjectExists(projectId);
+        if (project.getProjectState() != null && !"ACTIVE".equals(project.getProjectState())) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("项目未处于进行中，暂不可编辑");
+        }
         // 1.2 超级管理员直接通过
         if (isSuperAdmin(userId)) {
             return project;
@@ -156,7 +161,10 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
         // 1.4 校验成员权限级别
         Long creatorId = NumberUtils.parseLong(project.getCreator());
         for (PmsProjectMemberSaveReqVO.Member member : saveReqVO.getMembers()) {
-            if (ObjUtil.equals(creatorId, member.getUserId())) {
+            var existing = projectMemberMapper.selectByProjectIdAndUserId(project.getId(), member.getUserId());
+            if (!PmsProjectMemberLevelEnum.isWritable(member.getLevel())) requireHandover(project.getId(), member.getUserId());
+            if (existing != null && PmsProjectMemberLevelEnum.isOwner(existing.getLevel())
+                    || existing == null && ObjUtil.equals(creatorId, member.getUserId())) {
                 throw exception(PROJECT_MEMBER_CREATOR_CANNOT_REMOVE);
             }
             if (PmsProjectMemberLevelEnum.isOwner(member.getLevel())) {
@@ -180,12 +188,12 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
         if (member == null) {
             throw exception(PROJECT_MEMBER_NOT_EXISTS);
         }
-        if (ObjUtil.equals(NumberUtils.parseLong(project.getCreator()), userId)
-                || PmsProjectMemberLevelEnum.isOwner(member.getLevel())) {
+        if (PmsProjectMemberLevelEnum.isOwner(member.getLevel())) {
             throw exception(PROJECT_MEMBER_CREATOR_CANNOT_REMOVE);
         }
 
         // 2. 移除项目成员
+        requireHandover(projectId, userId);
         projectMemberMapper.deleteByProjectIdAndUserId(projectId, userId);
     }
 
@@ -205,6 +213,7 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
         }
 
         // 2. 退出项目
+        requireHandover(projectId, userId);
         projectMemberMapper.deleteByProjectIdAndUserId(projectId, userId);
     }
 
@@ -349,4 +358,27 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
         return project;
     }
 
+
+    @Override
+    public void lockActiveProject(Long projectId) {
+        var current = projectService.getProjectForUpdate(projectId);
+        if (current == null || current.getStatus() != 1 || !"ACTIVE".equals(current.getProjectState()))
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("项目不在进行中");
+    }
+
+    @Override
+    public void requireWritableMember(Long projectId, Long uid) {
+        var member = projectMemberMapper.selectByProjectIdAndUserId(projectId, uid);
+        if (member == null || !PmsProjectMemberLevelEnum.isWritable(member.getLevel()))
+            throw exception(PROJECT_WRITE_ACCESS_DENIED);
+        adminUserApi.validateUserList(List.of(uid));
+    }
+
+    private void requireHandover(Long projectId, Long uid) {
+        projectService.getProjectForUpdate(projectId);
+        if (items.selectCount(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemDO>()
+                .eq("project_id",projectId).eq("lifecycle_status",1).ne("status",3)
+                .and(q -> q.eq("assignee_user_id",uid).or().eq("reviewer_id",uid))) > 0)
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请先交接未完成的任务和验收事项");
+    }
 }

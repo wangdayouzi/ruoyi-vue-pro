@@ -34,4 +34,5 @@ public class PmsWorkItemStatusRespVO {
     @Schema(description = "显示顺序", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
     private Integer sort;
 
+    private String systemCode;
 }
