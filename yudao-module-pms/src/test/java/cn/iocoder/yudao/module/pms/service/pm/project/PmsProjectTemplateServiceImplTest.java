@@ -46,6 +46,8 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
         PmsProjectTemplateDO template = projectTemplateMapper.selectById(templateId);
         assertNotNull(template);
         assertEquals("通用项目模板-创建", template.getName());
+        assertEquals(reqVO.getTaskPlan(), template.getTaskPlan());
+        assertEquals(Boolean.TRUE, template.getWorklogEnabled());
         assertEquals(singletonList(PmsWorkItemTypeEnum.TASK.getType()), template.getItemTypes());
         assertEquals("task_todo", template.getStatuses().get(0).getCode());
         assertEquals("todo", template.getBoards().get(0).getCode());
@@ -126,10 +128,19 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
         PmsProjectTemplateSaveReqVO.BoardTemplate doneBoard = new PmsProjectTemplateSaveReqVO.BoardTemplate()
                 .setCode("done").setName("已完成").setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
                 .setSort(20).setStatusCodes(singletonList("task_done"));
-        return new PmsProjectTemplateSaveReqVO().setName(name).setDescription("通用协作")
+        return new PmsProjectTemplateSaveReqVO().setTaskPlan("[{\"name\":\"报告交付\",\"days\":3}]").setWorklogEnabled(true).setName(name).setDescription("通用协作")
                 .setProjectType(PmsProjectTypeEnum.GENERAL.getType()).setStatus(ENABLE.getStatus()).setSort(10)
                 .setItemTypes(singletonList(PmsWorkItemTypeEnum.TASK.getType()))
                 .setStatuses(asList(todoStatus, doneStatus)).setBoards(asList(todoBoard, doneBoard));
     }
 
+    @Test
+    public void rejectInvalidPlanRows() {
+        for (String plan : java.util.List.of("[]", "invalid", "[{\"name\":\"A\",\"milestone\":true}]",
+                "[{\"name\":\"A\",\"assignee\":1}]", "[{\"name\":\"A\",\"parentNo\":1}]",
+                "[{\"name\":\"A\"},{\"name\":\"B\",\"parentNo\":1},{\"name\":\"C\",\"parentNo\":2}]")) {
+            org.junit.jupiter.api.Assertions.assertThrows(cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+                    () -> PmsProjectTemplateServiceImpl.validatePlan(plan, true));
+        }
+    }
 }

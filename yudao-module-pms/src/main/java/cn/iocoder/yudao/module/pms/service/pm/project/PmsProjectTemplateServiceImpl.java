@@ -135,6 +135,7 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
      * @param saveReqVO 保存信息
      */
     private void validateProjectTemplateConfig(PmsProjectTemplateSaveReqVO saveReqVO) {
+        validatePlan(saveReqVO.getTaskPlan(), true);
         Set<Integer> itemTypes = new HashSet<>(saveReqVO.getItemTypes());
         if (itemTypes.size() != saveReqVO.getItemTypes().size()
                 || itemTypes.stream().anyMatch(type -> PmsWorkItemTypeEnum.valueOf(type) == null)) {
@@ -183,4 +184,36 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
         }
     }
 
+
+    static List<PmsProjectServiceImpl.PlanRow> validatePlan(String plan, boolean template) {
+        if (plan == null || plan.isBlank() || plan.length() > 200000) {
+            throw exception(PROJECT_TEMPLATE_CONFIG_INVALID, "请填写任务计划，最多 20 万字符");
+        }
+        List<PmsProjectServiceImpl.PlanRow> rows;
+        try {
+            rows = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseArray(plan, PmsProjectServiceImpl.PlanRow.class);
+        } catch (RuntimeException e) {
+            throw exception(PROJECT_TEMPLATE_CONFIG_INVALID, "任务计划格式错误");
+        }
+        if (rows == null || rows.isEmpty() || rows.size() > 500) {
+            throw exception(PROJECT_TEMPLATE_CONFIG_INVALID, "任务计划需包含 1 至 500 条任务");
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            if (row == null || row.name() == null || row.name().isBlank() || row.name().length() > 100
+                    || row.phase() != null && row.phase().length() > 100
+                    || row.role() != null && row.role().length() > 50
+                    || row.reviewRole() != null && row.reviewRole().length() > 50
+                    || row.days() != null && (row.days() < 0 || row.days() > 36500)
+                    || Boolean.TRUE.equals(row.milestone()) && row.days() == null
+                    || row.parentNo() != null && (row.parentNo() < 1 || row.parentNo() > i
+                        || rows.get(row.parentNo() - 1).parentNo() != null)) {
+                throw exception(PROJECT_TEMPLATE_CONFIG_INVALID, "第 " + (i + 1) + " 行的名称、角色、层级或截止日期无效");
+            }
+            if (template && (row.assignee() != null || row.reviewer() != null)) {
+                throw exception(PROJECT_TEMPLATE_CONFIG_INVALID, "模板只能记录角色，不能保存具体人员");
+            }
+        }
+        return rows;
+    }
 }

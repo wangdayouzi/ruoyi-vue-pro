@@ -41,4 +41,5 @@ public class PmsProjectTemplateRespVO {
     private LocalDateTime createTime;
 
     private String taskPlan;
+    private Boolean worklogEnabled;
 }

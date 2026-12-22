@@ -436,25 +436,21 @@ public class PmsProjectServiceImpl implements PmsProjectService {
                     .setDefaultStatus(status.getDefaultStatus()).setBoardName(names.get(status.getBoardCode())));
         }
         String plan = req.getTaskPlan() == null ? template.getTaskPlan() : req.getTaskPlan();
-        if (plan == null || plan.isBlank()) plan = "[]";
-        if (plan.length() > 200000) throw invalidParamException("模板内容过长");
-        List<PlanRow> rows = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseArray(plan, PlanRow.class);
-        if (rows == null || rows.size() > 500) throw invalidParamException("请检查模板任务数量");
-        projectMapper.updateById(new PmsProjectDO().setId(pid).setPlanSnapshot(plan));
+        List<PlanRow> rows = PmsProjectTemplateServiceImpl.validatePlan(plan, false);
+        LocalDate start = project.getStartTime() == null ? LocalDate.now() : project.getStartTime().toLocalDate();
+        var snapshot = new PmsProjectDO().setId(pid).setPlanSnapshot(plan);
+        if (project.getStartTime() == null) snapshot.setStartTime(start.atStartOfDay());
+        if (req.getWorklogEnabled() == null) snapshot.setWorklogEnabled(template.getWorklogEnabled());
+        projectMapper.updateById(snapshot);
         Map<String,Long> phases = new LinkedHashMap<>();
         List<Long> ids = new ArrayList<>();
         for (PlanRow row : rows) {
-            if (row == null || row.name() == null || row.name().isBlank() || row.name().length() > 100
-                    || row.parentNo() != null && (row.parentNo() < 1 || row.parentNo() > ids.size())
-                    || row.days() != null && (row.days() < 0 || row.days() > 36500)
-                    || row.phase() != null && row.phase().length() > 100)
-                throw invalidParamException("模板任务标题、父任务序号或日期不合法");
             if (row.reviewRole() != null && !row.reviewRole().isBlank() && row.reviewer() == null)
                 throw invalidParamException("请为验收角色选择成员");
             Long phaseId = row.phase() == null || row.phase().isBlank() ? null :
                     phases.computeIfAbsent(row.phase().trim(), phase -> iterationService.createIteration(
                             new PmsIterationSaveReqVO().setProjectId(pid).setName(phase).setOwnerUserId(uid), uid));
-            LocalDate start = project.getStartTime() != null ? project.getStartTime().toLocalDate() : LocalDate.now();
+
             ids.add(workItemService.createWorkItem(new PmsWorkItemSaveReqVO().setProjectId(pid).setType(3)
                     .setPriority(2).setProgress(0).setName(row.name()).setIterationId(phaseId)
                     .setParentId(row.parentNo() == null ? null : ids.get(row.parentNo() - 1))

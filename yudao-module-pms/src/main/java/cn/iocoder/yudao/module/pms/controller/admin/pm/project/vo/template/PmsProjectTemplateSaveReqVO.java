@@ -124,4 +124,5 @@ public class PmsProjectTemplateSaveReqVO {
     }
 
     private String taskPlan;
+    private Boolean worklogEnabled;
 }

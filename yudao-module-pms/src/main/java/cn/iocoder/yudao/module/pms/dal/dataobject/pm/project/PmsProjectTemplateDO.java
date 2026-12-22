@@ -144,4 +144,5 @@ public class PmsProjectTemplateDO extends BaseDO {
     }
 
     private String taskPlan;
+    private Boolean worklogEnabled;
 }

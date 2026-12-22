@@ -81,6 +81,9 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                 .select("project_id", "status", "COUNT(*) AS count")
                 .in("project_id", projectIds)
                 .eq("lifecycle_status", PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus())
+                .notExists("select 1 from pms_work_item child where child.parent_id=pms_work_item.id "
+                        + "and child.project_id=pms_work_item.project_id and child.tenant_id=pms_work_item.tenant_id "
+                        + "and child.lifecycle_status=1 and child.deleted=0")
                 .groupBy("project_id", "status"));
         Map<Long, Map<Integer, Long>> projectStatusCountMap = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {

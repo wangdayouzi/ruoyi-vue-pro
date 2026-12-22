@@ -906,7 +906,9 @@ public class PmsWorkItemServiceImplTest extends BaseDbUnitTest {
         PmsWorkItemStatusDO completedStatus = randomStatusDO(firstProjectId, PmsWorkItemTypeEnum.TASK.getType(),
                 PmsWorkItemStatusTypeEnum.COMPLETED.getType(), false, 2);
         workItemStatusMapper.insert(completedStatus);
-        workItemMapper.insert(randomWorkItemDO(firstProjectId, PmsWorkItemTypeEnum.TASK.getType(), pendingStatus, 1));
+        PmsWorkItemDO parent = randomWorkItemDO(firstProjectId, 3, completedStatus, 5);
+        workItemMapper.insert(parent);
+        workItemMapper.insert(randomWorkItemDO(firstProjectId, 3, pendingStatus, 1).setParentId(parent.getId()));
         workItemMapper.insert(randomWorkItemDO(firstProjectId, PmsWorkItemTypeEnum.TASK.getType(), pendingStatus, 2));
         workItemMapper.insert(randomWorkItemDO(firstProjectId, PmsWorkItemTypeEnum.TASK.getType(), completedStatus, 3));
         PmsWorkItemDO archived = randomWorkItemDO(firstProjectId, PmsWorkItemTypeEnum.TASK.getType(),

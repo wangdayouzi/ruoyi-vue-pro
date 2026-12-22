@@ -380,6 +380,7 @@ ALTER TABLE pms_project
  ADD COLUMN IF NOT EXISTS actual_start timestamp,
  ADD COLUMN IF NOT EXISTS actual_end timestamp;
 ALTER TABLE pms_project_template ADD COLUMN IF NOT EXISTS task_plan text;
+ALTER TABLE pms_project_template ADD COLUMN IF NOT EXISTS worklog_enabled boolean NOT NULL DEFAULT false;
 UPDATE system_menu SET name='我的任务' WHERE component='pms/pm/workbench/index' AND name='工作台' AND deleted=0;
 CREATE INDEX IF NOT EXISTS pms_review_idx ON pms_work_item(tenant_id,reviewer_id,project_id) WHERE submitted_by IS NOT NULL AND deleted=0;
 CREATE INDEX IF NOT EXISTS pms_due_idx ON pms_work_item(tenant_id,end_time) WHERE status<>3 AND lifecycle_status=1 AND deleted=0;
