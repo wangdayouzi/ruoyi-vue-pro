@@ -35,4 +35,9 @@ public class PmsWorkItemStatusRespVO {
     private Integer sort;
 
     private String systemCode;
+    private String color;
+    private String allowedNext;
+    private String flowKey;
+    private String handlerMode;
+    private Long handlerUserId;
 }

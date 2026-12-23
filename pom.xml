@@ -28,6 +28,7 @@
 
         <module>yudao-module-amf</module>
         <module>yudao-module-reagent</module>
+        <module>yudao-module-quality</module>
 <!--        <module>yudao-module-im</module>-->
 <!--        <module>yudao-module-hrm</module>-->
 <!--        <module>yudao-module-fms</module>-->

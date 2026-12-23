@@ -75,10 +75,6 @@ public class PmsWorkItemSaveReqVO {
     @Min(value = 0, message = "预估工时不能小于 0")
     private Integer estimatedHours;
 
-    @Schema(description = "完成进度", example = "50")
-    @NotNull(message = "完成进度不能为空")
-    @Min(value = 0, message = "完成进度不能小于 0")
-    @Max(value = 100, message = "完成进度不能大于 100")
     private Integer progress;
 
     @Schema(description = "附件地址列表")
@@ -111,9 +107,9 @@ public class PmsWorkItemSaveReqVO {
 
 
     private Long revision;
-    private Boolean milestone;
-    private Long reviewerId;
-    private Boolean requireFile;
+    private String taskHandlers;
     @Size(max = 500) private String reason;
     private Long initialStatusId;
+    private String fieldValues;
+    private String fieldKeys;
 }

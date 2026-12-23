@@ -159,9 +159,15 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
         // 1.3 校验成员账号
         adminUserApi.validateUserList(userIds);
         // 1.4 校验成员权限级别
+        Set<Long> transferUsers = new LinkedHashSet<>();
         Long creatorId = NumberUtils.parseLong(project.getCreator());
         for (PmsProjectMemberSaveReqVO.Member member : saveReqVO.getMembers()) {
             var existing = projectMemberMapper.selectByProjectIdAndUserId(project.getId(), member.getUserId());
+            if (existing != null && Boolean.TRUE.equals(existing.getCanTransferFile())
+                    && PmsProjectMemberLevelEnum.WRITE.getLevel().equals(existing.getLevel())
+                    && existing.getLevel().equals(member.getLevel())) {
+                transferUsers.add(member.getUserId());
+            }
             if (!PmsProjectMemberLevelEnum.isWritable(member.getLevel())) requireHandover(project.getId(), member.getUserId());
             if (existing != null && PmsProjectMemberLevelEnum.isOwner(existing.getLevel())
                     || existing == null && ObjUtil.equals(creatorId, member.getUserId())) {
@@ -175,7 +181,8 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
         // 2. 删除后按请求保存每名成员的权限级别
         projectMemberMapper.deleteListByProjectIdAndUserIds(saveReqVO.getProjectId(), userIds);
         projectMemberMapper.insertBatch(convertList(saveReqVO.getMembers(), member ->
-                BeanUtils.toBean(member, PmsProjectMemberDO.class).setProjectId(saveReqVO.getProjectId())));
+                BeanUtils.toBean(member, PmsProjectMemberDO.class).setProjectId(saveReqVO.getProjectId())
+                        .setCanTransferFile(transferUsers.contains(member.getUserId()))));
     }
 
     @Override
@@ -374,11 +381,19 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
         adminUserApi.validateUserList(List.of(uid));
     }
 
+    @Resource
+    private cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemStatusMapper handlerStatuses;
+
     private void requireHandover(Long projectId, Long uid) {
         projectService.getProjectForUpdate(projectId);
-        if (items.selectCount(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemDO>()
-                .eq("project_id",projectId).eq("lifecycle_status",1).ne("status",3)
-                .and(q -> q.eq("assignee_user_id",uid).or().eq("reviewer_id",uid))) > 0)
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请先交接未完成的任务和验收事项");
+        var states=handlerStatuses.selectListByProjectIdAndWorkItemType(projectId,3);
+        boolean configured=states.stream().anyMatch(s -> uid.equals(s.getHandlerUserId()));
+        var keys=states.stream().filter(s -> "TASK".equals(s.getHandlerMode())).map(s -> s.getFlowKey()).toList();
+        var pending=items.selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemDO>()
+                .select("assignee_user_id","reviewer_id","task_handlers")
+                .eq("project_id",projectId).eq("lifecycle_status",1).ne("status",3));
+        if (configured || pending.stream().anyMatch(i -> uid.equals(i.getAssigneeUserId()) || uid.equals(i.getReviewerId())
+                || PmHandlers.parse(i.getTaskHandlers()).entrySet().stream().anyMatch(e -> keys.contains(e.getKey()) && uid.equals(e.getValue()))))
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请先交接未完成任务和状态处理职责");
     }
 }

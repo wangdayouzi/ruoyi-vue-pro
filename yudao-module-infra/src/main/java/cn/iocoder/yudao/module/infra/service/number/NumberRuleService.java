@@ -145,7 +145,53 @@ public class NumberRuleService implements NumberRuleApi {
                 () -> issueLockedRule(ruleMapper.selectByCodeForUpdate(tenantId, code), code, bizId));
     }
 
+    @Resource private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private static final String QC_RULE = "QC_REVIEW_REPORT";
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public String issueScopedByCode(String code, String scopeKey, String prefix, Long bizId) {
+        long tenant = TenantContextHolder.getRequiredTenantId();
+        if (!QC_RULE.equals(code) || scopeKey == null || scopeKey.isBlank() || bizId == null
+                || prefix == null || prefix.isBlank() || prefix.length() > 97) {
+            throw invalidParamException("项目流水号参数无效");
+        }
+        var ids = jdbc.queryForList("""
+                SELECT id FROM infra_number_rule WHERE tenant_id=? AND code=? AND status=0 AND deleted=0
+                 AND built_in AND digits=3 AND start_no=1 AND NOT yearly_reset AND reset_cycle='NONE' FOR SHARE
+                """, Long.class, tenant, code);
+        if (ids.size() != 1) throw invalidParamException("请检查当前租户的 QC 项目发号规则");
+        long rule = ids.get(0);
+        jdbc.update("""
+                INSERT INTO infra_number_scope(tenant_id,rule_id,scope_key,prefix,last_no)
+                VALUES (?,?,?,?,0) ON CONFLICT (tenant_id,rule_id,scope_key) DO NOTHING
+                """, tenant, rule, scopeKey, prefix);
+        var numbers = jdbc.queryForList("""
+                SELECT last_no FROM infra_number_scope
+                 WHERE tenant_id=? AND rule_id=? AND scope_key=? AND prefix=? FOR UPDATE
+                """, Integer.class, tenant, rule, scopeKey, prefix);
+        if (numbers.isEmpty()) throw invalidParamException("项目编号已变更，请核对");
+        var issued = jdbc.queryForList("""
+                SELECT number_value FROM infra_number_issue
+                 WHERE tenant_id=? AND rule_id=? AND biz_type=? AND biz_id=? AND deleted=0
+                """, String.class, tenant, rule, code, bizId);
+        if (!issued.isEmpty()) {
+            if (!issued.get(0).startsWith(prefix)) throw invalidParamException("已发编号与项目不一致");
+            return issued.get(0);
+        }
+        int next = numbers.get(0) + 1;
+        if (next > 999) throw invalidParamException("该项目已发至 P999，请联系管理员");
+        String value = prefix + NumberRuleFormat.padded(next, 3);
+        jdbc.update("UPDATE infra_number_scope SET last_no=? WHERE tenant_id=? AND rule_id=? AND scope_key=?",
+                next, tenant, rule, scopeKey);
+        jdbc.update("""
+                INSERT INTO infra_number_issue(tenant_id,rule_id,number_value,biz_type,biz_id) VALUES (?,?,?,?,?)
+                """, tenant, rule, value, code, bizId);
+        return value;
+    }
+
     private String issueLockedRule(NumberRuleDO rule, String bizType, Long bizId) {
+        if (rule != null && QC_RULE.equals(rule.getCode())) throw invalidParamException("QC 报告须按项目取号");
         if (rule == null || !Integer.valueOf(0).equals(rule.getStatus()))
             throw invalidParamException("编号规则不存在或已停用");
         Long ruleId = rule.getId();

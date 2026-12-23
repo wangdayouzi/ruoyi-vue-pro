@@ -66,8 +66,6 @@ public class PmsWorkItemImportExcelVO {
     @Schema(description = "标签名称列表，多个标签可用逗号、顿号或斜杠分隔", example = "前端/登录")
     private List<String> labels;
 
-    @ExcelProperty("进度")
-    @Schema(description = "完成进度，范围 0-100", example = "50")
     private Integer progress;
 
     @ExcelProperty("预估工时")
@@ -118,4 +116,6 @@ public class PmsWorkItemImportExcelVO {
         return defectType == null || PmsWorkItemTypeEnum.DEFECT.getType().equals(workItemType);
     }
 
+    @ExcelProperty("业务字段") private String businessFields;
+    private boolean preview;
 }

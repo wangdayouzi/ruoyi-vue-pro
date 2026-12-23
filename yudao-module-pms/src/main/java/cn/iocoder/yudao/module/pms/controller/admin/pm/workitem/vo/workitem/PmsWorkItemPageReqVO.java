@@ -82,5 +82,12 @@ public class PmsWorkItemPageReqVO extends PageParam {
     private List<Long> assigneeUserIds;
 
     private Boolean overdue;
+    private Boolean reviewOnly;
+    private Boolean boardChildren;
     @com.fasterxml.jackson.annotation.JsonIgnore private Long viewerId;
+    private Boolean leavesOnly;
+    @jakarta.validation.constraints.Size(max=64) private String fieldId;
+    @jakarta.validation.constraints.Size(max=255) private String fieldValue;
+    @jakarta.validation.constraints.Size(max=64) private String fieldEnd;
+    @com.fasterxml.jackson.annotation.JsonIgnore private String fieldType;
 }

@@ -20,4 +20,5 @@ public class PmsWorkItemStatusUpdateReqVO {
     @jakarta.validation.constraints.Size(max = 500) private String reason;
     @jakarta.validation.constraints.Size(max = 5000)
     private java.util.List<@jakarta.validation.constraints.NotNull Long> orderedIds;
+    @jakarta.validation.constraints.Size(max=100000) private String fieldValues;
 }

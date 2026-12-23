@@ -52,6 +52,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.Collections;
+import cn.iocoder.yudao.module.pms.service.pm.project.PmFields;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -142,8 +143,8 @@ public class PmsWorkItemController {
     @Operation(summary = "归档工作项")
     @Parameter(name = "id", description = "工作项编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('pms:pm:work-item:update')")
-    public CommonResult<Boolean> archiveWorkItem(@RequestParam("id") Long id) {
-        workItemService.archiveWorkItem(id, getLoginUserId());
+    public CommonResult<Boolean> archiveWorkItem(@RequestParam("id") Long id, @RequestParam(required=false) String reason) {
+        workItemService.archiveWorkItem(id, getLoginUserId(), reason);
         return success(true);
     }
 
@@ -200,6 +201,9 @@ public class PmsWorkItemController {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<PmsWorkItemDO> list = workItemService.getWorkItemList(pageReqVO, getLoginUserId());
         List<PmsWorkItemRespVO> workItemVOList = buildWorkItemRespVOList(list);
+        fieldMembers.requireWritableMember(pageReqVO.getProjectId(),getLoginUserId());
+        var fields=PmFields.schema(fieldProjects.getProject(pageReqVO.getProjectId()).getFieldSchema(),null);
+        for (var row:workItemVOList) row.setExportedFields(PmFields.export(fields,row.getFieldValues()));
         ExcelUtils.write(response, "工作项.xlsx", "工作项", PmsWorkItemRespVO.class, workItemVOList);
     }
 
@@ -213,7 +217,7 @@ public class PmsWorkItemController {
                 .name("登录页面开发").description("实现账号密码登录").statusName("")
                 .priority(PmsWorkItemPriorityEnum.MEDIUM.getPriority())
                 .startTime(now).endTime(deadline)
-                .labels(Collections.emptyList()).progress(0).estimatedHours(16)
+                .labels(Collections.emptyList()).estimatedHours(16)
                 .build();
         ExcelUtils.write(response, "工作项导入模板.xlsx", "工作项", PmsWorkItemImportExcelVO.class,
                 Collections.singletonList(example));
@@ -230,9 +234,11 @@ public class PmsWorkItemController {
     public CommonResult<PmsWorkItemImportRespVO> importWorkItemList(
             @RequestParam("projectId") Long projectId,
             @RequestParam("type") Integer workItemType,
+            @RequestParam(defaultValue="false") boolean preview,
             @RequestParam("file") MultipartFile file) throws Exception {
-        return success(workItemService.importWorkItemList(projectId, workItemType,
-                ExcelUtils.read(file, PmsWorkItemImportExcelVO.class), getLoginUserId()));
+        List<PmsWorkItemImportExcelVO> rows=ExcelUtils.read(file,PmsWorkItemImportExcelVO.class);
+        rows.forEach(row->row.setPreview(preview));
+        return success(workItemService.importWorkItemList(projectId, workItemType,rows,getLoginUserId()));
     }
 
     @GetMapping("/board")
@@ -257,6 +263,9 @@ public class PmsWorkItemController {
         return fillWorkItemRespVOList(BeanUtils.toBean(workItems, PmsWorkItemRespVO.class));
     }
 
+    @jakarta.annotation.Resource private cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectService fieldProjects;
+    @jakarta.annotation.Resource private cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService fieldMembers;
+
     private List<PmsWorkItemRespVO> fillWorkItemRespVOList(List<PmsWorkItemRespVO> workItems) {
         if (CollUtil.isEmpty(workItems)) {
             return Collections.emptyList();
@@ -275,16 +284,25 @@ public class PmsWorkItemController {
                 convertSetByFlatMap(workItems, PmsWorkItemRespVO::getLabelIds, List::stream));
         // 1.2 批量查询负责人和参与人用户
         Set<Long> userIds = convertSetByFlatMap(workItems, workItem -> Stream.concat(
-                Stream.of(workItem.getAssigneeUserId()),
+                Stream.of(workItem.getAssigneeUserId(), workItem.getReviewerId()).filter(java.util.Objects::nonNull),
                 memberUserIdListMap.getOrDefault(workItem.getId(), Collections.emptyList()).stream()));
         Map<Long, AdminUserRespDTO> userMap = adminUserApi.getUserMap(userIds);
+        Map<Long,String> restrictedSchemas=new java.util.HashMap<>();
+        for (Long pid:convertSet(workItems,PmsWorkItemRespVO::getProjectId)) {
+            var project=fieldProjects.getProject(pid);
+            if (project!=null && project.getFieldSchema()!=null && !fieldMembers.hasProjectManagerPermission(pid,getLoginUserId()))
+                restrictedSchemas.put(pid,project.getFieldSchema());
+        }
         // 2. 拼接工作项展示字段
         for (PmsWorkItemRespVO workItemVO : workItems) {
-            findAndThen(statusMap, workItemVO.getStatusId(), status -> workItemVO.setStatusName(status.getName()));
+            workItemVO.setFieldValues(cn.iocoder.yudao.module.pms.service.pm.project.PmFields.visibleValues(
+                    restrictedSchemas.get(workItemVO.getProjectId()),workItemVO.getFieldValues()));
+            findAndThen(statusMap, workItemVO.getStatusId(), status -> workItemVO.setStatusName(status.getName()).setStatusColor(status.getColor()));
             findAndThen(iterationMap, workItemVO.getIterationId(),
                     iteration -> workItemVO.setIterationName(iteration.getName()));
             findAndThen(requirementMap, workItemVO.getRelatedRequirementId(),
                     requirement -> workItemVO.setRelatedRequirementName(requirement.getName()));
+            findAndThen(userMap, workItemVO.getReviewerId(), user -> workItemVO.setHandlerName(user.getNickname()));
             findAndThen(userMap, workItemVO.getAssigneeUserId(),
                     assignee -> workItemVO.setAssigneeUserName(assignee.getNickname()));
             List<Long> memberUserIds = memberUserIdListMap.getOrDefault(workItemVO.getId(), Collections.emptyList());

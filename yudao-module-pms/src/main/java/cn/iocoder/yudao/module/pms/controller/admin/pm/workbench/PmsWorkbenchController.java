@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.pms.controller.admin.pm.workbench;
 
+import cn.iocoder.yudao.module.pms.service.pm.project.PmFields;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.NumberUtils;
@@ -49,6 +50,8 @@ public class PmsWorkbenchController {
     @Resource
     private PmsWorkbenchService workbenchService;
     @Resource
+    private cn.iocoder.yudao.module.pms.service.pm.iteration.PmsIterationService iterationService;
+    @Resource
     private PmsProjectService projectService;
     @Resource
     private PmsProjectMemberService projectMemberService;
@@ -73,24 +76,48 @@ public class PmsWorkbenchController {
         Map<Long, PmsWorkItemStatusDO> statusMap = workItemStatusService.getWorkItemStatusMap(
                 convertSet(pageResult.getList(), PmsWorkItemDO::getStatusId));
         Set<Long> writableProjectIds = convertSet(projectMemberService.getWritableProjectIdListByUserId(userId));
+        var managed=projectMemberService.getManagedProjectIdListByUserId(userId);
         boolean superAdmin = permissionApi.hasAnyRoles(userId, RoleCodeEnum.SUPER_ADMIN.getCode());
         // 2.2 批量查询负责人和创建人
         Set<Long> userIds = convertSet(pageResult.getList(), PmsWorkItemDO::getAssigneeUserId);
+        userIds.addAll(convertSet(pageResult.getList(), PmsWorkItemDO::getReviewerId));
+        userIds.remove(null);
         userIds.addAll(convertSet(pageResult.getList(), workItem -> NumberUtils.parseLong(workItem.getCreator())));
         Map<Long, AdminUserRespDTO> userMap = adminUserApi.getUserMap(userIds);
         Map<Long, Long> creatorUserIdMap = convertMap(pageResult.getList(), PmsWorkItemDO::getId,
                 workItem -> NumberUtils.parseLong(workItem.getCreator()));
+        var categories = iterationService.getIterationMap(pageResult.getList().stream()
+                .map(PmsWorkItemDO::getIterationId).filter(java.util.Objects::nonNull).distinct().toList());
+        var sourceById = convertMap(pageResult.getList(), PmsWorkItemDO::getId, row -> row);
+        // 跨项目列表只显示普通成员可见的业务字段。
+        var publicSchemas = new java.util.HashMap<Long, String>();
+        projectMap.forEach((id, project) -> publicSchemas.put(id, PmFields.visibleSchema(project.getFieldSchema())));
         // 3. 转换响应 VO，并拼接项目、状态、用户及写权限
         List<PmsWorkbenchWorkItemRespVO> workItemVOList = BeanUtils.toBean(pageResult.getList(),
                 PmsWorkbenchWorkItemRespVO.class, itemVO -> {
                     findAndThen(projectMap, itemVO.getProjectId(), project -> itemVO
                             .setProjectName(project.getName()).setProjectType(project.getType()));
-                    findAndThen(statusMap, itemVO.getStatusId(), status -> itemVO.setStatusName(status.getName()));
-                    findAndThen(userMap, itemVO.getAssigneeUserId(),
+                    var project = projectMap.get(itemVO.getProjectId());
+                    if (project != null && project.getFieldSchema() != null) {
+                        var source = sourceById.get(itemVO.getId());
+                        itemVO.setBusinessSchema(publicSchemas.get(project.getId()));
+                        itemVO.setBusinessValues(PmFields.visibleValues(project.getFieldSchema(), source.getFieldValues()));
+                        itemVO.setBusinessKeys(PmFields.visibleKeys(project.getFieldSchema(), source.getFieldKeys()));
+                    }
+                    findAndThen(categories, itemVO.getIterationId(), category -> {
+                        if (java.util.Objects.equals(category.getProjectId(), itemVO.getProjectId())) {
+                            itemVO.setIterationName(category.getName());
+                        }
+                    });
+                    findAndThen(statusMap, itemVO.getStatusId(), status -> itemVO.setStatusName(status.getName()).setStatusColor(status.getColor()));
+                    findAndThen(userMap, itemVO.getReviewerId(), user -> itemVO.setHandlerName(user.getNickname()));
+            findAndThen(userMap, itemVO.getAssigneeUserId(),
                             user -> itemVO.setAssigneeUserName(user.getNickname()));
                     itemVO.setCreatorUserId(creatorUserIdMap.get(itemVO.getId()));
                     findAndThen(userMap, itemVO.getCreatorUserId(),
                             user -> itemVO.setCreatorUserName(user.getNickname()));
+                    itemVO.setCanHandle(superAdmin || managed.contains(itemVO.getProjectId()) ||
+                            userId.equals(itemVO.getReviewerId()!=null?itemVO.getReviewerId():itemVO.getAssigneeUserId()));
                     itemVO.setWriteStatus(superAdmin || writableProjectIds.contains(itemVO.getProjectId()));
                 });
         return success(new PageResult<>(workItemVOList, pageResult.getTotal()));

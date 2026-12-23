@@ -108,6 +108,8 @@ public class PmsWorkItemDO extends BaseDO {
      * 关联 {@link #getId()}
      */
     private Long parentId;
+    private Boolean summaryTask;
+    private String cancelReason;
     /**
      * 关联需求编号
      *
@@ -155,10 +157,11 @@ public class PmsWorkItemDO extends BaseDO {
 
 
     private Long revision;
-    private Boolean milestone;
     private Long reviewerId;
-    private Boolean requireFile;
+    private String taskHandlers;
     private Long submittedBy;
     private java.time.LocalDateTime completedAt;
     private java.time.LocalDateTime originalEndTime;
+    private String fieldValues;
+    private String fieldKeys;
 }

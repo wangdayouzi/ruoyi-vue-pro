@@ -77,6 +77,10 @@ public class PmsProjectServiceImplTest extends BaseDbUnitTest {
     private PmsWorkItemWorkLogService workItemWorkLogService;
     @MockitoBean
     private PermissionApi permissionApi;
+    @MockitoBean private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
+    @MockitoBean private cn.iocoder.yudao.module.system.api.user.AdminUserApi fieldUsers;
+
+    @MockitoBean private PmsProjectTemplateService projectTemplates;
 
     @Test
     public void testCreateProject_success() {
@@ -400,21 +404,21 @@ public class PmsProjectServiceImplTest extends BaseDbUnitTest {
     private static PmsProjectSaveReqVO randomProjectSaveReqVO() {
         LocalDateTime startTime = LocalDateTime.now().plusDays(1);
         return randomPojo(PmsProjectSaveReqVO.class,
-                reqVO -> reqVO.setTemplateId(null).setRestrictedTasks(false).setId(null).setType(1).setMemberUserIds(emptyList())
+                reqVO -> reqVO.setFieldSchema(null).setFieldValues(null).setRequestKey(null).setTemplateId(null).setRestrictedTasks(false).setId(null).setType(1).setMemberUserIds(emptyList())
                 .setName("官网重构").setLevel(3).setDescription("测试项目").setOpenStatus(false)
                 .setIcon("ep:folder").setStartTime(startTime).setEndTime(startTime.plusMonths(1)));
     }
 
     private static PmsProjectSaveReqVO randomProjectSaveReqVO(Long id) {
         LocalDateTime startTime = LocalDateTime.now().plusDays(1);
-        return randomPojo(PmsProjectSaveReqVO.class, reqVO -> reqVO.setTemplateId(null).setRestrictedTasks(false).setId(id).setType(1)
+        return randomPojo(PmsProjectSaveReqVO.class, reqVO -> reqVO.setFieldSchema(null).setFieldValues(null).setRequestKey(null).setTemplateId(null).setRestrictedTasks(false).setId(id).setType(1)
                 .setMemberUserIds(emptyList()).setName("新项目名称").setLevel(3)
                 .setDescription("更新描述").setOpenStatus(true).setIcon("ep:folder")
                 .setStartTime(startTime).setEndTime(startTime.plusMonths(1)));
     }
 
     private static PmsProjectDO randomProjectDO(Integer status) {
-        return randomPojo(PmsProjectDO.class, project -> project.setName("测试项目").setStatus(status)
+        return randomPojo(PmsProjectDO.class, project -> project.setFieldSchema(null).setFieldValues(null).setRequestKey(null).setName("测试项目").setStatus(status)
                 .setType(1).setLevel(3).setOpenStatus(false).setCreator(String.valueOf(randomLongId())));
     }
 

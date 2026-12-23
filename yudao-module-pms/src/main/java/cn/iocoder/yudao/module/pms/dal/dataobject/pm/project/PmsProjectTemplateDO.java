@@ -111,6 +111,10 @@ public class PmsProjectTemplateDO extends BaseDO {
          * 所属看板列编码
          */
         private String boardCode;
+        private String color;
+        private String allowedNext;
+        private Boolean review;
+        private String handlerRole;
     }
 
     /**
@@ -145,4 +149,9 @@ public class PmsProjectTemplateDO extends BaseDO {
 
     private String taskPlan;
     private Boolean worklogEnabled;
+    private String fieldSchema;
+    private String noticeSuggestions;
+    @TableField(updateStrategy=com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private Long departmentId;
+    private Integer versionNo;
 }

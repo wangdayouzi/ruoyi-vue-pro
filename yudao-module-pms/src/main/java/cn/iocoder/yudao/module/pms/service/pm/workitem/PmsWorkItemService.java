@@ -116,7 +116,7 @@ public interface PmsWorkItemService {
      * @param id 工作项编号
      * @param userId 用户编号
      */
-    void archiveWorkItem(Long id, Long userId);
+    void archiveWorkItem(Long id, Long userId, String reason);
 
     /**
      * 将工作项移入回收站
@@ -293,4 +293,6 @@ public interface PmsWorkItemService {
         return convertMap(getWorkItemList(ids), PmsWorkItemDO::getId);
     }
 
+    record Summary(long pending, long processing, long completed, long overdue) {}
+    Map<Long,Summary> getVisibleSummaries(Collection<Long> ids, Collection<Long> restricted, Long uid);
 }

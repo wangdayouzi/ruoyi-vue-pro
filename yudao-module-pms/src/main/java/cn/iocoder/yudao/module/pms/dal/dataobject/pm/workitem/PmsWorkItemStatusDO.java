@@ -67,4 +67,9 @@ public class PmsWorkItemStatusDO extends BaseDO {
      */
     private Integer sort;
 
+    private String color;
+    private String allowedNext;
+    private String flowKey;
+    private String handlerMode;
+    private Long handlerUserId;
 }

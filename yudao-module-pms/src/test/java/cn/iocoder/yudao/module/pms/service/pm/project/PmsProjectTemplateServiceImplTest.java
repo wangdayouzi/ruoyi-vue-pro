@@ -34,6 +34,8 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
 
     @Resource
     private PmsProjectTemplateMapper projectTemplateMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean private cn.iocoder.yudao.module.system.api.permission.PermissionApi permissions;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean private cn.iocoder.yudao.module.system.api.user.AdminUserApi users;
 
     @Test
     public void testCreateProjectTemplate_success() {
@@ -136,7 +138,7 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
 
     @Test
     public void rejectInvalidPlanRows() {
-        for (String plan : java.util.List.of("[]", "invalid", "[{\"name\":\"A\",\"milestone\":true}]",
+        for (String plan : java.util.List.of("invalid", "[{\"name\":\"A\",\"days\":-1}]",
                 "[{\"name\":\"A\",\"assignee\":1}]", "[{\"name\":\"A\",\"parentNo\":1}]",
                 "[{\"name\":\"A\"},{\"name\":\"B\",\"parentNo\":1},{\"name\":\"C\",\"parentNo\":2}]")) {
             org.junit.jupiter.api.Assertions.assertThrows(cn.iocoder.yudao.framework.common.exception.ServiceException.class,

@@ -92,4 +92,8 @@ public class PmsProjectDO extends BaseDO {
     private java.time.LocalDateTime actualStart;
     private java.time.LocalDateTime actualEnd;
     private String planSnapshot;
+    private String fieldSchema;
+    private String fieldValues;
+    private String templateSnapshot;
+    private String requestKey;
 }

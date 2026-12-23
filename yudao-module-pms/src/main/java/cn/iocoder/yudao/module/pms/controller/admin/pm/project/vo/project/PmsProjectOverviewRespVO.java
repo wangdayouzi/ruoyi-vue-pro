@@ -71,6 +71,6 @@ public class PmsProjectOverviewRespVO {
 
     }
 
-    private String nextMilestone;
     private Long overdueCount;
+    private Long reviewCount;
 }

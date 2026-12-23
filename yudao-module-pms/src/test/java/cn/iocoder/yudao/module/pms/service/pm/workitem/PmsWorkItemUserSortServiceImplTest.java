@@ -87,6 +87,10 @@ public class PmsWorkItemUserSortServiceImplTest extends BaseDbUnitTest {
     private PmsWorkItemWorkLogService workItemWorkLogService;
     @MockitoBean
     private PermissionApi permissionApi;
+    @MockitoBean private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
+    @MockitoBean private cn.iocoder.yudao.module.system.api.user.AdminUserApi fieldUsers;
+
+    @MockitoBean private cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectTemplateService projectTemplates;
 
     @BeforeEach
     public void before() {

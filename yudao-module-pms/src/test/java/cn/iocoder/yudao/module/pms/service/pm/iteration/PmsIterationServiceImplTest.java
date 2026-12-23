@@ -327,4 +327,16 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
         return workItem;
     }
 
+
+    @Test
+    public void categoryNamesAreUniqueWithinProject() {
+        Long user = randomLongId(), project = randomLongId(), other = randomLongId();
+        for (Long id : java.util.List.of(project, other)) {
+            when(projectMemberService.validateProjectWritable(id, user)).thenReturn(randomProjectDO(id));
+            Long key = iterationService.createIteration(new PmsIterationSaveReqVO().setProjectId(id).setName("  QA "), user);
+            assertEquals("QA", iterationMapper.selectById(key).getName());
+            org.junit.jupiter.api.Assertions.assertThrows(cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+                    () -> iterationService.createIteration(new PmsIterationSaveReqVO().setProjectId(id).setName("qa"), user));
+        }
+    }
 }

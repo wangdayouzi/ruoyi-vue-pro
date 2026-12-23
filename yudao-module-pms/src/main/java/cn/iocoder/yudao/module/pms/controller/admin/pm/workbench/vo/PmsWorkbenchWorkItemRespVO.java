@@ -15,6 +15,15 @@ public class PmsWorkbenchWorkItemRespVO {
     @Schema(description = "项目编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "2048")
     private Long projectId;
 
+    @Schema(description = "父任务编号")
+    private Long parentId;
+    private Boolean summaryTask;
+    private String cancelReason;
+
+    @Schema(description = "项目阶段编号")
+    private Long iterationId;
+    private String iterationName;
+
     @Schema(description = "项目名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "商城项目")
     private String projectName;
 
@@ -71,10 +80,16 @@ public class PmsWorkbenchWorkItemRespVO {
 
 
     private Long revision;
-    private Boolean milestone;
     private Long reviewerId;
-    private Boolean requireFile;
+    private String taskHandlers;
+    private String handlerName;
+    private Boolean canHandle;
     private Long submittedBy;
     private java.time.LocalDateTime completedAt;
     private java.time.LocalDateTime originalEndTime;
+    private String statusColor;
+
+    private String businessSchema;
+    private String businessValues;
+    private String businessKeys;
 }

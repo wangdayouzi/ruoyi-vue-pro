@@ -29,6 +29,9 @@ public class PmsWorkbenchPageReqVO extends PageParam {
     @Schema(description = "状态，工作项为语义状态（参见 PmsWorkItemStatusTypeEnum 枚举），迭代为迭代状态（参见 PmsIterationStatusEnum 枚举）", example = "2")
     private Integer status;
 
+    @Schema(description = "未指定状态时包含已完成任务，默认只查未完成")
+    private Boolean includeCompleted;
+
     @Schema(description = "优先级，参见 PmsWorkItemPriorityEnum 枚举", example = "2")
     @InEnum(PmsWorkItemPriorityEnum.class)
     private Integer priority;
@@ -40,6 +43,6 @@ public class PmsWorkbenchPageReqVO extends PageParam {
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     private LocalDateTime[] endTime;
 
-    @jakarta.validation.constraints.Pattern(regexp = "assigned|joined|created|review")
+    @jakarta.validation.constraints.Pattern(regexp = "assigned|joined|created|review|today|overdue")
     private String scope;
 }

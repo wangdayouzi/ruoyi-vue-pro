@@ -168,8 +168,6 @@ public class PmsProjectController {
         Set<Long> projectIds = convertSet(projects, PmsProjectDO::getId);
         Map<Long, List<Long>> managerUserIdListMap = projectMemberService.getProjectManagerUserIdListMap(projectIds);
         Map<Long, Integer> memberCountMap = projectMemberService.getProjectMemberCountMap(projectIds);
-        Map<Long, Map<Integer, Long>> projectStatusCountMap = workItemService
-                .getProjectWorkItemStatusCountMap(projectIds);
         Set<Long> userIds = convertSet(projects, project ->
                 NumberUtils.parseLong(project.getCreator()));
         managerUserIdListMap.values().forEach(userIds::addAll);
@@ -181,6 +179,9 @@ public class PmsProjectController {
         Set<Long> favoriteProjectIds = convertSet(projectFavoriteService.getFavoriteProjectIdListByUserId(userId));
         favoriteProjectIds.retainAll(projectIds);
         boolean superAdmin = permissionApi.hasAnyRoles(userId, RoleCodeEnum.SUPER_ADMIN.getCode());
+        var restricted=projects.stream().filter(p->Boolean.TRUE.equals(p.getRestrictedTasks()) && !superAdmin
+                && !managedProjectIds.contains(p.getId())).map(PmsProjectDO::getId).toList();
+        var summaries=workItemService.getVisibleSummaries(projectIds,restricted,userId);
         // 2. 转换项目响应，并拼接展示字段
         return BeanUtils.toBean(projects, PmsProjectRespVO.class, projectVO -> {
             findAndThen(userMap, NumberUtils.parseLong(projectVO.getCreator()),
@@ -189,14 +190,15 @@ public class PmsProjectController {
             for (Long adminUserId : managerUserIdListMap.getOrDefault(projectVO.getId(), Collections.emptyList())) {
                 findAndThen(userMap, adminUserId, admin -> adminNames.add(admin.getNickname()));
             }
-            Map<Integer, Long> statusCountMap = projectStatusCountMap.getOrDefault(
-                    projectVO.getId(), Collections.emptyMap());
-            if (Boolean.TRUE.equals(projectVO.getRestrictedTasks()) && !superAdmin
-                    && !managedProjectIds.contains(projectVO.getId())) statusCountMap = Collections.emptyMap();
-            projectVO.setAdminNames(adminNames).setMemberCount(memberCountMap.getOrDefault(projectVO.getId(), 0))
-                    .setPendingWorkItemCount(statusCountMap.getOrDefault(PmsWorkItemStatusTypeEnum.PENDING.getType(), 0L))
-                    .setProcessingWorkItemCount(statusCountMap.getOrDefault(PmsWorkItemStatusTypeEnum.PROCESSING.getType(), 0L))
-                    .setCompletedWorkItemCount(statusCountMap.getOrDefault(PmsWorkItemStatusTypeEnum.COMPLETED.getType(), 0L))
+            if (!superAdmin && !managedProjectIds.contains(projectVO.getId())) {
+                projectVO.setFieldValues(cn.iocoder.yudao.module.pms.service.pm.project.PmFields.visibleValues(projectVO.getFieldSchema(),projectVO.getFieldValues()));
+                projectVO.setFieldSchema(cn.iocoder.yudao.module.pms.service.pm.project.PmFields.visibleSchema(projectVO.getFieldSchema()));
+            }
+            var counts=summaries.getOrDefault(projectVO.getId(),new PmsWorkItemService.Summary(0,0,0,0));
+            projectVO.setOverdueWorkItemCount(counts.overdue()).setAdminNames(adminNames).setMemberCount(memberCountMap.getOrDefault(projectVO.getId(), 0))
+                    .setPendingWorkItemCount(counts.pending())
+                    .setProcessingWorkItemCount(counts.processing())
+                    .setCompletedWorkItemCount(counts.completed())
                     .setOwnerStatus(superAdmin || ownerProjectIds.contains(projectVO.getId()))
                     .setAdminStatus(superAdmin || managedProjectIds.contains(projectVO.getId()))
                     .setMemberStatus(memberProjectIds.contains(projectVO.getId()))

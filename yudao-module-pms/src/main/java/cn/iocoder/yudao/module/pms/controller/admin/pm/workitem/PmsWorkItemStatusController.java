@@ -49,59 +49,6 @@ public class PmsWorkItemStatusController {
     @Resource
     private PmsWorkItemStatusService workItemStatusService;
 
-    @PostMapping("/create")
-    @Operation(summary = "新增工作项状态")
-    @PreAuthorize("@ss.hasPermission('pms:pm:work-item:update')")
-    public CommonResult<Long> createWorkItemStatus(
-            @Valid @RequestBody PmsWorkItemStatusCreateReqVO createReqVO) {
-        return success(workItemStatusService.createWorkItemStatus(createReqVO, getLoginUserId()));
-    }
-
-    @PutMapping("/update")
-    @Operation(summary = "更新工作项状态")
-    @PreAuthorize("@ss.hasPermission('pms:pm:work-item:update')")
-    public CommonResult<Boolean> updateWorkItemStatusConfig(
-            @Valid @RequestBody PmsWorkItemStatusConfigUpdateReqVO updateReqVO) {
-        workItemStatusService.updateWorkItemStatusConfig(updateReqVO, getLoginUserId());
-        return success(true);
-    }
-
-    @PutMapping("/update-default")
-    @Operation(summary = "更新工作项初始状态")
-    @Parameter(name = "id", description = "状态编号", required = true, example = "1024")
-    @PreAuthorize("@ss.hasPermission('pms:pm:work-item:update')")
-    public CommonResult<Boolean> updateDefaultWorkItemStatus(@RequestParam("id") Long id) {
-        workItemStatusService.updateDefaultWorkItemStatus(id, getLoginUserId());
-        return success(true);
-    }
-
-    @PutMapping("/update-sort")
-    @Operation(summary = "更新工作项状态顺序")
-    @PreAuthorize("@ss.hasPermission('pms:pm:work-item:update')")
-    public CommonResult<Boolean> updateWorkItemStatusSort(
-            @Valid @RequestBody PmsWorkItemStatusSortReqVO sortReqVO) {
-        workItemStatusService.updateWorkItemStatusListSort(sortReqVO, getLoginUserId());
-        return success(true);
-    }
-
-    @PutMapping("/update-board-config")
-    @Operation(summary = "更新工作项看板列和状态映射")
-    @PreAuthorize("@ss.hasPermission('pms:pm:work-item:update')")
-    public CommonResult<Boolean> updateWorkItemBoardConfig(
-            @Valid @RequestBody PmsWorkItemBoardConfigSaveReqVO saveReqVO) {
-        workItemStatusService.updateWorkItemBoardConfig(saveReqVO, getLoginUserId());
-        return success(true);
-    }
-
-    @DeleteMapping("/delete")
-    @Operation(summary = "删除工作项状态并迁移工作项")
-    @PreAuthorize("@ss.hasPermission('pms:pm:work-item:update')")
-    public CommonResult<Boolean> deleteWorkItemStatus(
-            @Valid @RequestBody PmsWorkItemStatusDeleteReqVO deleteReqVO) {
-        workItemStatusService.deleteWorkItemStatus(deleteReqVO, getLoginUserId());
-        return success(true);
-    }
-
     @GetMapping("/get")
     @Operation(summary = "查询工作项状态")
     @Parameter(name = "id", description = "状态编号", required = true, example = "1024")

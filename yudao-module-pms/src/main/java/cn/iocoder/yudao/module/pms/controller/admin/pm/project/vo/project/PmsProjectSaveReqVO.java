@@ -64,15 +64,19 @@ public class PmsProjectSaveReqVO {
 
     @JsonIgnore
     @Schema(hidden = true)
-    @AssertTrue(message = "项目截止时间必须晚于开始时间，且开始、截止时间需要同时填写")
+    @AssertTrue(message = "项目截止时间必须晚于开始时间")
     public boolean isTimeValid() {
-        return startTime == null && endTime == null
-                || startTime != null && endTime != null && startTime.isBefore(endTime);
+        return startTime == null || endTime == null || startTime.isBefore(endTime);
     }
 
     private Boolean worklogEnabled;
     private Boolean restrictedTasks;
     private String noticePolicy;
     private Long templateId;
+    private Integer templateVersion;
     private String taskPlan;
+    private java.util.Map<String,Long> statusHandlers;
+    private String fieldSchema;
+    private String fieldValues;
+    private String requestKey;
 }

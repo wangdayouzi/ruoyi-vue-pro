@@ -15,8 +15,10 @@ import org.apache.ibatis.annotations.Mapper;
 @Mapper
 public interface PmsProjectTemplateMapper extends BaseMapperX<PmsProjectTemplateDO> {
 
-    default PageResult<PmsProjectTemplateDO> selectPage(PmsProjectTemplatePageReqVO pageReqVO) {
+    default PageResult<PmsProjectTemplateDO> selectPage(PmsProjectTemplatePageReqVO pageReqVO,Long scope,boolean maintenance) {
         return selectPage(pageReqVO, new LambdaQueryWrapperX<PmsProjectTemplateDO>()
+                .and(scope!=null, q -> q.isNull(PmsProjectTemplateDO::getDepartmentId).or().eq(PmsProjectTemplateDO::getDepartmentId,scope))
+                .eq(!maintenance,PmsProjectTemplateDO::getStatus,0)
                 .likeIfPresent(PmsProjectTemplateDO::getName, pageReqVO.getName())
                 .eqIfPresent(PmsProjectTemplateDO::getProjectType, pageReqVO.getProjectType())
                 .eqIfPresent(PmsProjectTemplateDO::getStatus, pageReqVO.getStatus())

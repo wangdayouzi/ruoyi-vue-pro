@@ -70,7 +70,10 @@ public class PmsProjectServiceImpl implements PmsProjectService {
 
     @Resource
     private PmsProjectMapper projectMapper;
-    @Resource private PmsProjectTemplateMapper templates;
+    @Resource private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
+    @Resource private cn.iocoder.yudao.module.system.api.user.AdminUserApi fieldUsers;
+    @Resource private PmsProjectTemplateService projectTemplates;
+    @Resource private org.springframework.context.ApplicationEventPublisher events;
     @Resource private PmsWorkItemStatusMapper statuses;
     @Resource private PmsWorkItemBoardMapper boards;
 
@@ -102,6 +105,21 @@ public class PmsProjectServiceImpl implements PmsProjectService {
                 .setStatus(PmsProjectStatusEnum.ACTIVE.getStatus()).setSort(0).setAccessTime(LocalDateTime.now());
         if (Boolean.TRUE.equals(project.getRestrictedTasks())) project.setOpenStatus(false);
         project.setActualStart(LocalDateTime.now());
+        if (project.getRequestKey()!=null) {
+            if (!project.getRequestKey().matches("[a-zA-Z0-9_-]{12,64}")) throw invalidParamException("请求编号无效");
+            var existing=projectMapper.selectOne(PmsProjectDO::getCreator,userId.toString(),PmsProjectDO::getRequestKey,project.getRequestKey());
+            if (existing!=null) return existing.getId();
+        }
+        if (saveReqVO.getTemplateId()!=null) {
+            var template=projectTemplates.getProjectTemplate(saveReqVO.getTemplateId());
+            if (saveReqVO.getTaskPlan()!=null && !java.util.Objects.equals(saveReqVO.getTemplateVersion(),template.getVersionNo()))
+                throw invalidParamException("项目模板已更新，请重新选择模板并核对任务");
+            project.setFieldSchema(template.getFieldSchema()).setTemplateSnapshot(
+                    cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(template));
+        }
+        PmFields.schema(project.getFieldSchema(),null);
+        project.setFieldValues(PmFields.values(project.getFieldSchema(),"project",null,null,project.getFieldValues(),"create",project.getName()));
+        PmFields.validateReferences(project.getFieldSchema(),project.getFieldValues(),fieldUsers,fieldDepartments);
         projectMapper.insert(project);
 
         // 2.1 创建人作为项目拥有者，并初始化其他项目成员
@@ -116,6 +134,7 @@ public class PmsProjectServiceImpl implements PmsProjectService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateProject(PmsProjectSaveReqVO saveReqVO, Long userId) {
         // 1.1 校验项目存在
         PmsProjectDO project = validateProjectExists(saveReqVO.getId());
@@ -126,9 +145,20 @@ public class PmsProjectServiceImpl implements PmsProjectService {
 
         // 2. 更新项目基本信息
         PmsProjectDO updateObj = BeanUtils.toBean(saveReqVO, PmsProjectDO.class)
-                .setType(null);
+                .setType(null).setRequestKey(null);
+        projectMemberService.lockActiveProject(project.getId());
+        if (updateObj.getFieldSchema()!=null) PmFields.schema(updateObj.getFieldSchema(),project.getFieldSchema());
+        String schema=updateObj.getFieldSchema()==null ? project.getFieldSchema() : updateObj.getFieldSchema();
+        updateObj.setFieldValues(PmFields.values(schema,"project",null,project.getFieldValues(),updateObj.getFieldValues(),"edit",project.getName()));
         if (Boolean.TRUE.equals(updateObj.getRestrictedTasks()) || (updateObj.getRestrictedTasks() == null
                 && Boolean.TRUE.equals(project.getRestrictedTasks()))) updateObj.setOpenStatus(false);
+        if (!java.util.Objects.equals(schema,project.getFieldSchema()) ||
+                !java.util.Objects.equals(project.getFieldValues(),updateObj.getFieldValues())) {
+            events.publishEvent(new cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemServiceImpl.Change(
+                    project.getId(),null,userId,"fields",null,project.getFieldSchema()+" "+project.getFieldValues()
+                    +" → "+schema+" "+updateObj.getFieldValues()));
+        }
+        PmFields.validateReferences(schema,updateObj.getFieldValues(),fieldUsers,fieldDepartments);
         projectMapper.updateById(updateObj);
     }
 
@@ -207,7 +237,7 @@ public class PmsProjectServiceImpl implements PmsProjectService {
         // 1.1 校验项目可访问
         projectMemberService.validateProjectReadable(id, userId);
         // 1.2 查询项目内生命周期正常的工作项
-        List<PmsWorkItemDO> workItems = workItemService.getWorkItemList(new PmsWorkItemPageReqVO().setProjectId(id), userId);
+        List<PmsWorkItemDO> workItems = workItemService.getWorkItemList(new PmsWorkItemPageReqVO().setProjectId(id).setLeavesOnly(true), userId);
         var parents = workItems.stream().map(PmsWorkItemDO::getParentId).collect(java.util.stream.Collectors.toSet());
         var leaves = workItems.stream().filter(it -> !parents.contains(it.getId())).toList();
 
@@ -233,7 +263,7 @@ public class PmsProjectServiceImpl implements PmsProjectService {
         for (int index = 0; index < TREND_DAYS; index++) {
             completedCountMap.put(beginDate.plusDays(index), 0L);
         }
-        for (PmsWorkItemDO workItem : workItems) {
+        for (PmsWorkItemDO workItem : leaves) {
             if (PmsWorkItemStatusTypeEnum.COMPLETED.getType().equals(workItem.getStatus())
                     && workItem.getCompletedAt() != null
                     && !workItem.getCompletedAt().toLocalDate().isBefore(beginDate)) {
@@ -247,7 +277,7 @@ public class PmsProjectServiceImpl implements PmsProjectService {
 
         // 4. 查询分配给当前用户的未完成工作项
         List<PmsWorkItemDO> assignedWorkItems = new ArrayList<>();
-        for (PmsWorkItemDO workItem : workItems) {
+        for (PmsWorkItemDO workItem : leaves) {
             if (userId.equals(workItem.getAssigneeUserId())
                     && ObjUtil.notEqual(PmsWorkItemStatusTypeEnum.COMPLETED.getType(), workItem.getStatus())) {
                 assignedWorkItems.add(workItem);
@@ -268,12 +298,9 @@ public class PmsProjectServiceImpl implements PmsProjectService {
 
         // 5. 组装项目概况
         return new PmsProjectOverviewRespVO().setTotalCount((long) leaves.size())
-                .setOverdueCount(workItems.stream().filter(i -> i.getStatus() != 3 && i.getEndTime() != null
+                .setReviewCount(leaves.stream().filter(i -> i.getSubmittedBy()!=null).count())
+                .setOverdueCount(leaves.stream().filter(i -> i.getStatus() != 3 && i.getEndTime() != null
                         && i.getEndTime().isBefore(LocalDateTime.now())).count())
-                .setNextMilestone(workItems.stream().filter(i -> Boolean.TRUE.equals(i.getMilestone())
-                        && i.getStatus() != 3 && i.getEndTime() != null)
-                        .min(Comparator.comparing(PmsWorkItemDO::getEndTime))
-                        .map(i -> i.getName() + " " + i.getEndTime().toLocalDate()).orElse(null))
                 .setPendingCount(pendingCount).setProcessingCount(processingCount)
                 .setCompletedCount(completedCount).setTypeCountMap(typeCountMap)
                 .setCompletedTrends(completedTrends).setAssignedWorkItems(assignedWorkItemVOs);
@@ -414,11 +441,11 @@ public class PmsProjectServiceImpl implements PmsProjectService {
 
 
     // 计划行按父任务在前的顺序保存，parentNo 从 1 开始。角色在项目创建时解析。
-    public record PlanRow(String name, String phase, String role, String reviewRole, Integer days,
-                          Integer parentNo, Boolean milestone, Boolean requireFile, Long assignee, Long reviewer) {}
+    public record PlanRow(String name, String phase, String role, String reviewRole, Integer days, String fixedDate,
+                          Integer parentNo, Long assignee, Long reviewer, String fieldKeys, String fieldValues, Integer priority, String description, Map<String,Long> handlers, Map<String,String> handlerRoles) {}
 
     private void applyTemplate(PmsProjectDO project, PmsProjectSaveReqVO req, Long uid) {
-        var template = templates.selectById(req.getTemplateId());
+        var template = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(project.getTemplateSnapshot(),cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectTemplateDO.class);
         if (template == null || template.getStatus() != 0 || !template.getItemTypes().contains(3))
             throw invalidParamException("请选择已启用的任务模板");
         Long pid = project.getId();
@@ -429,34 +456,57 @@ public class PmsProjectServiceImpl implements PmsProjectService {
             boards.insert(new PmsWorkItemBoardDO().setProjectId(pid).setName(board.getName())
                     .setSort(board.getSort()).setWorkItemType(3));
         }
+        List<String> perTask=new ArrayList<>();
         for (var status : template.getStatuses()) {
             if (status.getWorkItemType() != 3) continue;
+            String mode=null;
+            Long handler=null;
+            if(Boolean.TRUE.equals(status.getReview())) {
+                if(status.getHandlerRole()!=null && !status.getHandlerRole().isBlank()) {
+                    mode="PROJECT";
+                    handler=req.getStatusHandlers()==null?null:req.getStatusHandlers().get(status.getCode());
+                    if(handler==null) throw invalidParamException("请指定「"+status.getName()+"」的处理人");
+                    projectMemberService.requireWritableMember(pid,handler);
+                } else {
+                    mode="TASK";
+                    perTask.add(status.getCode());
+                }
+            }
             statuses.insert(new PmsWorkItemStatusDO().setProjectId(pid).setName(status.getName())
                     .setWorkItemType(3).setStatusType(status.getStatusType()).setSort(status.getSort())
+                    .setHandlerMode(mode).setHandlerUserId(handler)
+                    .setColor(status.getColor()).setFlowKey(status.getCode()).setAllowedNext(status.getAllowedNext())
                     .setDefaultStatus(status.getDefaultStatus()).setBoardName(names.get(status.getBoardCode())));
         }
         String plan = req.getTaskPlan() == null ? template.getTaskPlan() : req.getTaskPlan();
         List<PlanRow> rows = PmsProjectTemplateServiceImpl.validatePlan(plan, false);
+        if (project.getStartTime() == null && rows.stream().anyMatch(row -> row.days() != null && row.fixedDate()==null)) throw invalidParamException("相对日期需要项目起算日");
         LocalDate start = project.getStartTime() == null ? LocalDate.now() : project.getStartTime().toLocalDate();
         var snapshot = new PmsProjectDO().setId(pid).setPlanSnapshot(plan);
-        if (project.getStartTime() == null) snapshot.setStartTime(start.atStartOfDay());
+
         if (req.getWorklogEnabled() == null) snapshot.setWorklogEnabled(template.getWorklogEnabled());
         projectMapper.updateById(snapshot);
-        Map<String,Long> phases = new LinkedHashMap<>();
+        Map<String,Long> phases = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         List<Long> ids = new ArrayList<>();
         for (PlanRow row : rows) {
             if (row.reviewRole() != null && !row.reviewRole().isBlank() && row.reviewer() == null)
-                throw invalidParamException("请为验收角色选择成员");
+                throw invalidParamException("请为处理角色选择成员");
+            Map<String,Long> handlers=new LinkedHashMap<>();
+            if(row.handlers()!=null) handlers.putAll(row.handlers());
+            if(row.reviewer()!=null && !perTask.isEmpty()) handlers.putIfAbsent(perTask.get(0),row.reviewer());
+            if(row.handlerRoles()!=null && !handlers.keySet().containsAll(row.handlerRoles().keySet()))
+                throw invalidParamException("请补充「"+row.name()+"」的状态处理人");
             Long phaseId = row.phase() == null || row.phase().isBlank() ? null :
                     phases.computeIfAbsent(row.phase().trim(), phase -> iterationService.createIteration(
-                            new PmsIterationSaveReqVO().setProjectId(pid).setName(phase).setOwnerUserId(uid), uid));
+                            new PmsIterationSaveReqVO().setProjectId(pid).setName(phase), uid));
 
             ids.add(workItemService.createWorkItem(new PmsWorkItemSaveReqVO().setProjectId(pid).setType(3)
-                    .setPriority(2).setProgress(0).setName(row.name()).setIterationId(phaseId)
+                    .setPriority(row.priority()==null ? 2 : row.priority()).setDescription(row.description())
+                    .setFieldKeys(row.fieldKeys()).setFieldValues(row.fieldValues()).setProgress(0).setName(row.name()).setIterationId(phaseId)
                     .setParentId(row.parentNo() == null ? null : ids.get(row.parentNo() - 1))
-                    .setAssigneeUserId(row.assignee() == null ? uid : row.assignee()).setReviewerId(row.reviewer())
-                    .setRequireFile(row.requireFile()).setMilestone(row.milestone())
-                    .setEndTime(row.days() == null ? null : start.plusDays(row.days()).atTime(17, 0)), uid));
+                    .setAssigneeUserId(row.assignee()).setTaskHandlers(PmHandlers.encode(handlers))
+                    .setEndTime(row.fixedDate()!=null ? LocalDate.parse(row.fixedDate()).atTime(17,0) :
+                            row.days() == null ? null : start.plusDays(row.days()).atTime(17, 0)), uid));
         }
     }
 }

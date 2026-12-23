@@ -29,7 +29,7 @@ public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard
     @Value("${pms.pm.notifications.enabled:false}") private boolean enabled;
     @Value("${pms.pm.notifications.web-url:}") private String web;
     @Value("${pms.pm.notifications.mobile-url:}") private String mobile;
-    private static final Map<String,String> LABELS=Map.of("assign","任务分派","review","待验收","returned","验收退回",
+    private static final Map<String,String> LABELS=Map.of("assign","任务分派","review","待你处理","returned","转回负责人",
             "deadline","截止日期变更","due","即将到期","late","任务逾期","state","项目状态变更","mention","有人提到你",
             "transfer","任务转交","handover","任务交接");
 
@@ -39,15 +39,6 @@ public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard
     @EventListener
     public void record(Change e) {
         String reason=e.reason();
-        if (Set.of("review","complete","approved").contains(e.kind())) {
-            List<Long> files=db.queryForList("select id from pms_project_file where tenant_id=? and item_id=? and removed_at is null order by id",
-                    Long.class,tenant(),e.itemId());
-            if (files.isEmpty() && Boolean.TRUE.equals(db.queryForObject(
-                    "select require_file from pms_work_item where tenant_id=? and id=?",Boolean.class,tenant(),e.itemId())))
-                throw invalidParamException("请先在任务文件中上传交付成果");
-            db.update("update pms_project_file set locked=true where tenant_id=? and item_id=? and removed_at is null",tenant(),e.itemId());
-            reason="文件版本 ID "+files;
-        }
         Long event=db.queryForObject("""
                 insert into pms_project_event(tenant_id,project_id,item_id,actor,action,details)
                 values(?,?,?,?,?,?) returning id
@@ -57,10 +48,6 @@ public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard
         if (e.recipient()!=null) recipients.add(e.recipient());
         if ("state".equals(e.kind())) recipients.addAll(db.queryForList(
                 "select user_id from pms_project_member where tenant_id=? and project_id=? and deleted=0",Long.class,tenant(),e.projectId()));
-        if ("deadline".equals(e.kind())) recipients.addAll(db.queryForList("""
-                select m.user_id from pms_project_member m join pms_work_item w on w.project_id=m.project_id and w.tenant_id=m.tenant_id
-                where m.deleted=0 and m.level=1 and w.milestone and m.tenant_id=? and w.id=?
-                """,Long.class,tenant(),e.itemId()));
         recipients.remove(e.actor());
         for (Long user : recipients) enqueue(e.projectId(),e.itemId(),user,e.kind(),"event."+event,null);
     }
@@ -87,11 +74,10 @@ public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard
     private void reminders() {
         if (LocalTime.now().getHour()<9) return;
         var rows=db.queryForList("""
-                select w.project_id,w.id,w.assignee_user_id,w.end_time,w.milestone,m.user_id owner_id
+                select w.project_id,w.id,case when w.submitted_by is null then w.assignee_user_id else w.reviewer_id end as assignee_user_id,w.end_time
                 from pms_work_item w join pms_project p on w.project_id=p.id and w.tenant_id=p.tenant_id
-                left join pms_project_member m on m.project_id=p.id and m.tenant_id=p.tenant_id and m.level=1 and m.deleted=0
                 where p.tenant_id=? and p.deleted=0 and p.status=1 and p.project_state='ACTIVE' and p.notice_policy is not null
-                and w.lifecycle_status=1 and w.deleted=0 and w.status<>3 and w.assignee_user_id is not null
+                and w.lifecycle_status=1 and w.deleted=0 and w.status<>3 and not w.summary_task and w.assignee_user_id is not null
                 and (w.end_time<now() or w.end_time::date=current_date+1)
                 """,tenant());
         for (var row:rows) {
@@ -100,8 +86,6 @@ public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard
             String key=kind+"."+row.get("id")+"."+LocalDate.now();
             Set<Long> users=new HashSet<>();
             users.add((Long)row.get("assignee_user_id"));
-            if (Boolean.TRUE.equals(row.get("milestone")) || due.plusDays(2).isBefore(LocalDateTime.now()))
-                users.add((Long)row.get("owner_id"));
             for (Long user:users) if(user!=null) enqueue((Long)row.get("project_id"),(Long)row.get("id"),user,kind,key,due);
         }
     }
@@ -127,8 +111,8 @@ public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard
                   or w.creator=d.recipient::text or exists(select 1 from pms_work_item_member a where a.work_item_id=w.id
                     and a.tenant_id=w.tenant_id and a.user_id=d.recipient and a.deleted=0))
                 and case when d.kind='review' then w.submitted_by is not null and d.recipient=w.reviewer_id
-                         when d.kind in ('late','due') then w.status<>3 and w.end_time=d.due_at and
-                              (d.recipient=w.assignee_user_id or m.level=1) and d.created_at::date=current_date
+                         when d.kind in ('late','due') then w.status<>3 and not w.summary_task and w.end_time=d.due_at and
+                              (d.recipient=case when w.submitted_by is null then w.assignee_user_id else w.reviewer_id end or m.level=1) and d.created_at::date=current_date
                          when d.kind in ('assign','returned','deadline') then w.status<>3 and
                               (d.recipient=w.assignee_user_id or (d.kind='deadline' and m.level=1))
                          else true end)))

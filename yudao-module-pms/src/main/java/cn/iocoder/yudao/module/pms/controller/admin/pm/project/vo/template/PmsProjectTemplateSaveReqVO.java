@@ -92,6 +92,10 @@ public class PmsProjectTemplateSaveReqVO {
         @Schema(description = "所属看板列编码", requiredMode = Schema.RequiredMode.REQUIRED, example = "todo")
         @NotBlank(message = "状态所属看板列不能为空")
         private String boardCode;
+        private String color;
+        private String allowedNext;
+        private Boolean review;
+        private String handlerRole;
     }
 
     @Schema(description = "看板列模板")
@@ -125,4 +129,7 @@ public class PmsProjectTemplateSaveReqVO {
 
     private String taskPlan;
     private Boolean worklogEnabled;
+    private String fieldSchema;
+    private String noticeSuggestions;
+    private Long departmentId;
 }

@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.reagent.service.bas;
 
+import cn.iocoder.yudao.framework.document.OfficeConverter;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.bas.*;
@@ -39,6 +40,7 @@ public class BasApplicationService {
     private static final ZoneId TIME_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Pattern NUMBER = Pattern.compile("^(?:MS)?(\\d{2})(?:BAS|BIL)(\\d{4})$");
 
+    private final OfficeConverter converter;
     private final BasApplicationMapper applications;
     private final BasApplicationChangeMapper changes;
     private final BasCounterMapper counters;
@@ -201,7 +203,7 @@ public class BasApplicationService {
                 String filename = row.getBasNo() + "-专题负责人的任命-" + manager;
                 byte[] word = BasDesignationTemplate.render(
                         row.getBasNo(), sponsorNo, details.studyDirector().strip(), manager);
-                byte[] pdf = BasDesignationTemplate.toPdf(word);
+                byte[] pdf = converter.toPdf(word, "docx");
                 zip.putNextEntry(new ZipEntry(filename + ".docx"));
                 zip.write(word);
                 zip.closeEntry();
