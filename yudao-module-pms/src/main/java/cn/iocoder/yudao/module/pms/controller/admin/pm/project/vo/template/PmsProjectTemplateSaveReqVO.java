@@ -128,8 +128,6 @@ public class PmsProjectTemplateSaveReqVO {
     }
 
     private String taskPlan;
-    private Boolean worklogEnabled;
     private String fieldSchema;
-    private String noticeSuggestions;
     private Long departmentId;
 }

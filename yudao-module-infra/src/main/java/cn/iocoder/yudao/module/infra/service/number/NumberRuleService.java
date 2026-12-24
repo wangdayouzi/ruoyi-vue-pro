@@ -164,13 +164,13 @@ public class NumberRuleService implements NumberRuleApi {
         long rule = ids.get(0);
         jdbc.update("""
                 INSERT INTO infra_number_scope(tenant_id,rule_id,scope_key,prefix,last_no)
-                VALUES (?,?,?,?,0) ON CONFLICT (tenant_id,rule_id,scope_key) DO NOTHING
+                VALUES (?,?,?,?,0) ON CONFLICT DO NOTHING
                 """, tenant, rule, scopeKey, prefix);
         var numbers = jdbc.queryForList("""
                 SELECT last_no FROM infra_number_scope
                  WHERE tenant_id=? AND rule_id=? AND scope_key=? AND prefix=? FOR UPDATE
                 """, Integer.class, tenant, rule, scopeKey, prefix);
-        if (numbers.isEmpty()) throw invalidParamException("项目编号已变更，请核对");
+        if (numbers.isEmpty()) throw invalidParamException("项目编号已变更或已被其他项目占用，请核对基础数据");
         var issued = jdbc.queryForList("""
                 SELECT number_value FROM infra_number_issue
                  WHERE tenant_id=? AND rule_id=? AND biz_type=? AND biz_id=? AND deleted=0

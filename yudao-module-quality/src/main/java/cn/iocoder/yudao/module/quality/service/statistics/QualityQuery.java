@@ -23,19 +23,26 @@ public class QualityQuery {
     @Data
     public static class Filter {
         public LocalDate startDate,endDate;
-        public Long projectId,sdUserId,qcUserId;
+        public Long projectId,sdUserId,qcUserId,replyUserId;
+        public String replyStatus,baseId,dueDate;
+        public Boolean overdue;
         public String platformCode,status,reportNo,keyword,findingType,sheets;
         public String groupBy="PLATFORM_PROJECT",kind="FINDING",mode="FULL";
         public List<String> selectedFindings;
         public Boolean hasFinding;
         public boolean mineDraft;
+        public boolean includeTrend = true;
         public int pageNo=1,pageSize=20;
     }
     private record Sql(String text,List<Object> args) {}
 
     // One row per review. Draft fields never participate in the statistical dataset.
     private Sql base(Filter f,boolean stats) {
-        String area=stats?"statistics":"review";
+        return base(f,stats,false);
+    }
+
+    private Sql base(Filter f,boolean stats,boolean inbox) {
+        String area=inbox?"reply":stats?"statistics":"review";
         access.require(area+":query");
         List<Object> args=new ArrayList<>();
         StringBuilder sql=new StringBuilder("""
@@ -45,19 +52,40 @@ public class QualityQuery {
                  v.sent_date::text AS "sentDate",v.review_date::text AS "reviewDate",
                  v.sd_user_id AS "sdUserId",v.qc_user_id AS "qcUserId",v.data->>'sdName' AS "sdName",
                  v.data->>'qcName' AS "qcName",v.data->>'baseId' AS "baseId",
-                 coalesce(p.platform_code,v.data#>>'{form,platformCode}') AS "platformCode",
-                 coalesce(p.platform_name,v.data->>'platformName','未分类') AS "platformName",
+                 v.data#>>'{form,platformCode}' AS "platformCode",
+                 coalesce(v.data->>'platformName','未分类') AS "platformName",
                  jsonb_array_length(v.data#>'{form,findings}') AS "findingCount",
                  (SELECT string_agg(DISTINCT x->>'itemType',',') FROM jsonb_array_elements(v.data#>'{form,items}') x) AS "itemTypes",
+                 a.state AS "replyStatus",a.due AS "dueDate",
+                 coalesce(a.state='待回复' AND a.due<current_date::text,false) AS overdue,
+                 v.data#>>'{form,response,names}' AS "replyNames",
+                 v.data#>>'{form,response,author}' AS "replyAuthor",
+                 v.data#>>'{form,response,answeredAt}' AS "answeredAt",
+                 v.data#>>'{form,response,text}' AS "legacyReply",
                  d.id AS "draftId",d.editor_user_id AS "editorId",r.tenant_id
                 FROM quality_review r
                 LEFT JOIN quality_review_version d ON d.tenant_id=r.tenant_id AND d.review_id=r.id AND d.status='EDITING'
                 JOIN quality_review_version v ON v.tenant_id=r.tenant_id AND v.review_id=r.id AND v.id=coalesce(r.current_version_id,d.id)
-                LEFT JOIN quality_project_platform p ON p.project_id=r.project_id AND p.tenant_id=r.tenant_id
+                CROSS JOIN LATERAL (
+                  SELECT v.data#>>'{form,dueDate}' AS due,
+                    CASE WHEN r.status<>'CONFIRMED' THEN NULL
+                      WHEN v.data#>>'{form,hasFinding}' IS DISTINCT FROM 'true' OR v.data#>>'{form,response,required}'='false' THEN '无需回复'
+                      WHEN v.data#>>'{form,response,required}' IS NULL THEN '历史未派发'
+                      WHEN v.data#>>'{form,response,submitted}'='true' THEN '已回复'
+                      ELSE '待回复' END AS state
+                ) a
                 WHERE r.tenant_id=? AND r.deleted=0
                 """);
         args.add(access.tenant());
-        if(!access.all(area)) {sql.append(" AND r.owner_user_id=?");args.add(access.actor());}
+        if(inbox) {
+            sql.append(" AND r.status='CONFIRMED' AND v.status='EFFECTIVE' AND a.state IN ('待回复','已回复') AND (v.data#>'{form,response,userIds}') @> jsonb_build_array(?::bigint)");
+            args.add(access.actor());
+        } else if(!access.all(area)) {sql.append(" AND r.owner_user_id=?");args.add(access.actor());}
+        if(filled(f.baseId)) {sql.append(" AND v.data->>'baseId' ILIKE ?");args.add("%"+f.baseId.trim()+"%");}
+        if(filled(f.dueDate)) {sql.append(" AND a.due=?");args.add(f.dueDate);}
+        if(filled(f.replyStatus)) {sql.append(" AND a.state=?");args.add(f.replyStatus);}
+        if(f.replyUserId!=null) {sql.append(" AND (v.data#>'{form,response,userIds}') @> jsonb_build_array(?::bigint)");args.add(f.replyUserId);}
+        if(f.overdue!=null) {sql.append(" AND coalesce(a.state='待回复' AND a.due<current_date::text,false)=?");args.add(f.overdue);}
         if(stats) {
             check(f.startDate!=null && f.endDate!=null && !f.endDate.isBefore(f.startDate),"请选择统计起止日期");
             sql.append(" AND r.status='CONFIRMED' AND v.status='EFFECTIVE'");
@@ -75,7 +103,7 @@ public class QualityQuery {
         if(f.sdUserId!=null) {sql.append(" AND v.sd_user_id=?");args.add(f.sdUserId);}
         if(f.qcUserId!=null) {sql.append(" AND v.qc_user_id=?");args.add(f.qcUserId);}
         if(filled(f.platformCode)) {
-            sql.append(" AND coalesce(p.platform_code,v.data#>>'{form,platformCode}')=?");args.add(f.platformCode);
+            sql.append(" AND v.data#>>'{form,platformCode}'=?");args.add(f.platformCode);
         }
         return new Sql(sql.append(") ").toString(),args);
     }
@@ -88,11 +116,22 @@ public class QualityQuery {
         return new PageResult<>(list,total);
     }
 
+    public PageResult<Map<String,Object>> replies(Filter f) {
+        return page(base(f,false,true),"""
+                SELECT "reviewId","reportNo","baseId","platformName","sdName","qcName","sentDate","dueDate",
+                       "replyStatus","replyNames","replyAuthor","answeredAt",overdue,"findingCount" FROM selected
+                ""","""
+                ORDER BY ("replyStatus"='待回复') DESC, overdue DESC,
+                         CASE WHEN "replyStatus"='待回复' THEN "dueDate" END ASC NULLS LAST,
+                         "answeredAt" DESC NULLS LAST, "reviewId" DESC
+                """,f);
+    }
+
     public PageResult<Map<String,Object>> reviews(Filter f) {
         var result=page(base(f,false),"SELECT * FROM selected",ORDER,f);
         long actor=access.actor();
         Set<String> permissions=new HashSet<>();
-        for(String key:List.of("update","delete","confirm","revise","history","void","correct-platform","download"))
+        for(String key:List.of("update","delete","confirm","revise","history","void","download"))
             if(access.can("review:"+key)) permissions.add(key);
         boolean manager=access.all("review");
         for(var row:result.getList()) {
@@ -107,7 +146,6 @@ public class QualityQuery {
                 if(manager && !draft && permissions.contains("revise")) actions.add("discard");
             }
             if(own && editing && !draft && permissions.contains("revise")) actions.add("discard");
-            if(!manager) actions.remove("correct-platform");
             if(editing) actions.remove("void");
             if("VOID".equals(row.get("status"))) actions.retainAll(Set.of("history"));
             row.remove("tenant_id");
@@ -134,6 +172,10 @@ public class QualityQuery {
             )
             """;
     private static final String METRICS="""
+            count(*) FILTER(WHERE "replyStatus"='待回复') AS "pendingCount",
+            count(*) FILTER(WHERE "replyStatus"='已回复') AS "answeredCount",
+            count(*) FILTER(WHERE "replyStatus"='无需回复') AS "exemptCount",
+            count(*) FILTER(WHERE overdue) AS "overdueCount",
             count(*) AS "reportCount",count(*) FILTER(WHERE "findingCount">0) AS "withFindingCount",
             count(DISTINCT "projectId") AS "projectCount",coalesce(sum("findingCount"),0) AS "findingCount",
             coalesce(sum("dtsCount"),0) AS "dtsCount",coalesce(sum("reportFindingCount"),0) AS "reportFindingCount",
@@ -154,10 +196,9 @@ public class QualityQuery {
     public Map<String,Object> summary(Filter f) {
         Sql sql=base(f,true);
         var totals=aggregate(sql,"","").get(0);
-        String projectLabel="\"baseId\" || ' · ' || \"platformName\"";
         var groups=switch(f.groupBy) {
             case "PLATFORM_PROJECT" -> aggregate(sql,"\"platformCode\"","\"platformName\"");
-            case "PROJECT" -> aggregate(sql,"\"projectId\"",projectLabel);
+            case "PROJECT" -> aggregate(sql,"\"projectId\"","\"baseId\"");
             case "SD" -> aggregate(sql,"\"sdUserId\"","\"sdName\"");
             case "QC" -> aggregate(sql,"\"qcUserId\"","\"qcName\"");
             case "MONTH" -> aggregate(sql,"left(\"sentDate\",7)","left(\"sentDate\",7)");
@@ -169,6 +210,7 @@ public class QualityQuery {
                     """+METRICS+" FROM facts GROUP BY 1,2 ORDER BY \"findingCount\" DESC,1",sql.args.toArray());
             for(var g:groups) g.put("children",children.stream().filter(x->Objects.equals(x.get("platformCode"),g.get("groupKey"))).toList());
         }
+        if (!f.includeTrend) return Map.of("totals",totals,"groups",groups,"itemTotals",totals);
         boolean days=YearMonth.from(f.startDate).equals(YearMonth.from(f.endDate));
         String time=days?"\"sentDate\"":"left(\"sentDate\",7)";
         Map<Object,Map<String,Object>> byTime=new HashMap<>();
@@ -208,7 +250,7 @@ public class QualityQuery {
         var sql=base(f,true);
         PageResult<Map<String,Object>> result = switch(f.kind) {
             case "FINDING" -> page(sql,findings(sql,f),ORDER+",f.finding_no",f);
-            case "PROJECT" -> page(sql,"SELECT \"projectId\",max(\"baseId\") AS \"baseId\",max(\"platformName\") AS \"platformName\",count(*) AS \"reportCount\",sum(\"findingCount\") AS \"findingCount\" FROM selected GROUP BY 1"," ORDER BY 1",f);
+            case "PROJECT" -> page(sql,"SELECT \"projectId\",max(\"baseId\") AS \"baseId\",string_agg(DISTINCT \"platformName\",'、' ORDER BY \"platformName\") AS \"platformName\",count(*) AS \"reportCount\",sum(\"findingCount\") AS \"findingCount\" FROM selected GROUP BY 1"," ORDER BY 1",f);
             case "REPORT","WITH_FINDING" -> page(sql,"SELECT * FROM selected"+("REPORT".equals(f.kind)?"":" WHERE \"findingCount\">0"),ORDER,f);
             default -> throw new IllegalArgumentException("无效明细类型");
         };

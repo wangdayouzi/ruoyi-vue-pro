@@ -44,6 +44,8 @@ public final class ReviewDiff {
             return result;
         }
         return switch(field) {
+            case "统计平台" -> snapshot.platformName();
+            case "指定回复人" -> snapshot.form().response().names();
             case "专题负责人" -> snapshot.sdName()+" (#"+value+")";
             case "QC" -> snapshot.qcName()+" (#"+value+")";
             case "关联对象" -> snapshot.form().items().stream().filter(x->x.itemKey().equals(value))
@@ -56,12 +58,19 @@ public final class ReviewDiff {
         Map<String,Map<String,Object>> rows = new LinkedHashMap<>();
         if (f == null) return rows;
         Map<String,Object> fields = new LinkedHashMap<>();
+        fields.put("统计平台", f.platformCode());
         fields.put("专题负责人", f.sdUserId()); fields.put("QC", f.qcUserId());
         fields.put("审核日期", f.reviewDate()); fields.put("发送日期", f.sentDate()); fields.put("回复截止日期", f.dueDate());
         fields.put("按时提交", f.submittedOnTime()); fields.put("提交理由", f.submitReason());
         fields.put("按时审核", f.reviewedOnTime()); fields.put("审核理由", f.reviewReason());
         fields.put("页数匹配", f.pagesMatch()); fields.put("页数理由", f.pagesReason());
         fields.put("有发现项", f.hasFinding());
+        var response=f.response();
+        fields.put("需要回复",response==null?null:response.required());
+        fields.put("指定回复人",response==null?null:response.userIds());
+        fields.put("报告回复",response==null?null:response.text());
+        fields.put("已正式回复",response==null?null:response.submitted());
+        fields.put("实际回复人",response==null?null:response.author());
         rows.put("报告:基本信息", fields);
         int i = 0;
         for (var row : f.items()) {

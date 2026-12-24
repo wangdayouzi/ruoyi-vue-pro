@@ -14,6 +14,8 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+
 @Service
 @RequiredArgsConstructor
 public class QualityStatisticsExcelExporter {
@@ -25,16 +27,20 @@ public class QualityStatisticsExcelExporter {
         Filter f=new Filter();
         org.springframework.beans.BeanUtils.copyProperties(request,f);
         access.require("statistics:export");
+        f.includeTrend=false;
         boolean full="FULL".equals(f.mode);
+        if(!full && !"FINDINGS".equals(f.mode))
+            throw invalidParamException("无效的导出范围");
         if(f.selectedFindings!=null && !"FINDINGS".equals(f.mode))
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("仅发现项明细支持勾选导出");
+            throw invalidParamException("仅发现项明细支持勾选导出");
         var available=full ? List.of("monthly","summary","findings","reports") : List.of("monthly","findings");
         var selected=f.sheets==null ? available : Arrays.asList(f.sheets.split(",",-1));
-        if(selected.isEmpty() || !available.containsAll(selected)) throw new IllegalArgumentException("请选择有效的导出工作表");
+        if(selected.isEmpty() || !available.containsAll(selected))
+            throw invalidParamException("请选择有效的导出工作表");
         if(full) { f.keyword=null; f.findingType=null; }
         var findings=selected.contains("monthly") || selected.contains("findings") ? query.allFindings(f) : List.<Map<String,Object>>of();
         if(f.selectedFindings!=null && findings.size()!=new HashSet<>(f.selectedFindings).size())
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("所选记录已变化，请重新查询后勾选");
+            throw invalidParamException("所选记录已变化，请重新查询后勾选");
         var reports=full && (selected.contains("monthly") || selected.contains("reports")) ?query.allReports(f):List.<Map<String,Object>>of();
         var summary=selected.contains("summary") ?query.summary(f):Map.<String,Object>of();
         String scope=f.startDate+" 至 "+f.endDate+" · QC审核发现 · "+f.groupBy+
@@ -58,7 +64,7 @@ public class QualityStatisticsExcelExporter {
                 var sheet=book.createSheet("质量指标汇总");
                 row(sheet,header,"分组","审核报告数（份）","有发现（份）","无发现（份）","发现项（条）","项目数",
                         "DTS 涉及份数","DTS 有发现份数","DTS 条数","报告类涉及份数","报告类有发现份数","报告类条数",
-                        "其他涉及份数","其他有发现份数","其他条数");
+                        "其他涉及份数","其他有发现份数","其他条数","待回复（份）","已回复（份）","无需回复（份）","逾期（份）");
                 metrics(sheet,subtotal,"全部",(Map<String,Object>)summary.get("totals"));
                 sheet.setRowSumsBelow(false);
                 for(var g:(List<Map<String,Object>>)summary.get("groups")) {
@@ -68,7 +74,7 @@ public class QualityStatisticsExcelExporter {
                         metrics(sheet,normal,"    "+child.get("label"),child);
                     if(sheet.getLastRowNum()>=first) sheet.groupRow(first,sheet.getLastRowNum());
                 }
-                layout(sheet,0,15,false);
+                layout(sheet,0,19,false);
                 sheet.setColumnWidth(0,30*256);
                 row(sheet,null,title);
             }
@@ -76,22 +82,28 @@ public class QualityStatisticsExcelExporter {
                 Sheet detail=book.createSheet("发现项明细");
                 long hit=findings.stream().map(r->r.get("reviewId")).distinct().count();
                 row(detail,null,"命中发现项 "+findings.size()+" 条，涉及报告 "+hit+" 份  · "+title);
-                row(detail,header,"错误类型","来源","报告人","专题负责人","项目号","错误描述","回复","平台","报告编号","发现序号","审核对象","审核日期","发送日期","版本");
+                row(detail,header,"错误类型","来源","报告人","专题负责人","项目号","错误描述","回复","平台","报告编号","发现序号","审核对象","审核日期","发送日期","版本","报告回复状态","实际回复人","回复时间");
                 for(var r:findings) row(detail,normal,category(r.get("findingType")),"QC审核发现",r.get("qcName"),r.get("sdName"),
                         r.get("baseId"),r.get("description"),r.get("reply"),r.get("platformName"),r.get("reportNo"),r.get("findingNo"),
-                        r.get("content"),r.get("reviewDate"),r.get("sentDate"),r.get("versionNo"));
-                layout(detail,1,14,true);
+                        r.get("content"),r.get("reviewDate"),r.get("sentDate"),r.get("versionNo"),r.get("replyStatus"),r.get("replyAuthor"),r.get("answeredAt"));
+                layout(detail,1,17,true);
                 detail.setColumnWidth(5,60*256);detail.setColumnWidth(6,48*256);detail.setColumnWidth(8,30*256);detail.setColumnWidth(10,40*256);
             }
             if(selected.contains("reports")) {
                 Sheet list=book.createSheet("审核清单");
                 row(list,null,title);
-                row(list,header,"平台","项目号","报告编号","版本","SD","QC","审核日期","发送日期","涉及DTS","涉及报告","涉及记录本","涉及其他","有发现","DTS条数","报告类条数","其他条数","发现项总数");
+                row(list,header,"平台","项目号","报告编号","版本","SD","QC","审核日期","发送日期","涉及DTS","涉及报告","涉及记录本","涉及其他","有发现","DTS条数","报告类条数","其他条数","发现项总数","指定回复人","回复截止日期","回复状态","实际回复人","回复时间");
                 for(var r:reports) row(list,normal,r.get("platformName"),r.get("baseId"),r.get("reportNo"),r.get("versionNo"),
                         r.get("sdName"),r.get("qcName"),r.get("reviewDate"),r.get("sentDate"),r.get("dts"),r.get("rep"),
                         r.get("folder"),r.get("other"),num(r,"findingCount")>0,r.get("dtsCount"),r.get("reportFindingCount"),
-                        r.get("otherCount"),r.get("findingCount"));
-                layout(list,1,17,true);list.setColumnWidth(2,30*256);
+                        r.get("otherCount"),r.get("findingCount"),r.get("replyNames"),r.get("dueDate"),
+                        r.get("replyStatus"),r.get("replyAuthor"),r.get("answeredAt"));
+                if(reports.stream().anyMatch(r->!Objects.toString(r.get("legacyReply"),"").isBlank())) {
+                    list.getRow(1).createCell(22).setCellValue("历史整份回复");
+                    for(int i=0;i<reports.size();i++) list.getRow(i+2).createCell(22).setCellValue(Objects.toString(reports.get(i).get("legacyReply"),""));
+                    list.setColumnWidth(22,50*256);
+                }
+                layout(list,1,list.getRow(1).getLastCellNum(),true);list.setColumnWidth(2,30*256);
             }
             book.write(output);
             return output.toByteArray();
@@ -106,7 +118,7 @@ public class QualityStatisticsExcelExporter {
         row(sheet,style,name,r.get("reportCount"),r.get("withFindingCount"),num(r,"reportCount")-num(r,"withFindingCount"),
                 r.get("findingCount"),r.get("projectCount"),r.get("dtsReports"),r.get("dtsWith"),r.get("dtsCount"),
                 r.get("reportReports"),r.get("reportWith"),r.get("reportFindingCount"),
-                r.get("otherReports"),r.get("otherWith"),r.get("otherCount"));
+                r.get("otherReports"),r.get("otherWith"),r.get("otherCount"),r.get("pendingCount"),r.get("answeredCount"),r.get("exemptCount"),r.get("overdueCount"));
     }
     private static CellStyle style(Workbook b,IndexedColors color,boolean dark) {
         var s=b.createCellStyle();

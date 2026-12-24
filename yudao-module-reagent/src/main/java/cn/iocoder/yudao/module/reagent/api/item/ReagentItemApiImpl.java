@@ -33,6 +33,14 @@ public class ReagentItemApiImpl implements ReagentItemApi {
         return id == null ? null : item(mapper.selectById(id));
     }
 
+    @Override
+    public boolean hasOtherActiveProject(Long id, String baseId) {
+        return mapper.selectCount(new LambdaQueryWrapperX<ReagentItemDO>()
+                .eq(ReagentItemDO::getStatus, 0)
+                .eq(ReagentItemDO::getBaseId, baseId)
+                .ne(ReagentItemDO::getId, id)) > 0;
+    }
+
     private Item item(ReagentItemDO row) {
         return row == null ? null : new Item(row.getId(), row.getBaseId(), row.getCityId(),
                 row.getClinicalNumber(), row.getClinicalName(), row.getStatus());

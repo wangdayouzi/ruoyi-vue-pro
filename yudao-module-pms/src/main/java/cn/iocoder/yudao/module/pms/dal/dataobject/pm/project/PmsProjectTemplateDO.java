@@ -148,9 +148,7 @@ public class PmsProjectTemplateDO extends BaseDO {
     }
 
     private String taskPlan;
-    private Boolean worklogEnabled;
     private String fieldSchema;
-    private String noticeSuggestions;
     @TableField(updateStrategy=com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private Long departmentId;
     private Integer versionNo;

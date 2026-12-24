@@ -160,15 +160,6 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
      */
     private void validateProjectTemplateConfig(PmsProjectTemplateSaveReqVO saveReqVO) {
         writable(saveReqVO.getDepartmentId());
-        String suggestions = saveReqVO.getNoticeSuggestions();
-        if (suggestions != null && !suggestions.isEmpty()) {
-            var allowed = java.util.Set.of("assign", "transfer", "handover", "review", "returned",
-                    "deadline", "due", "late", "mention", "state");
-            var keys = java.util.Arrays.asList(suggestions.split(",", -1));
-            if (!allowed.containsAll(keys) || keys.stream().distinct().count() != keys.size()) {
-                throw exception(PROJECT_TEMPLATE_CONFIG_INVALID, "通知建议含未知或重复事件");
-            }
-        }
         var fields=PmFields.schema(saveReqVO.getFieldSchema(),null);
         var plan=validatePlan(saveReqVO.getTaskPlan(), true);
         for (var row:plan) {

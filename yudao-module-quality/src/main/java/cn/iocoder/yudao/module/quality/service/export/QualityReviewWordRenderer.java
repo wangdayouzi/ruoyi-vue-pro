@@ -26,7 +26,8 @@ public class QualityReviewWordRenderer {
     private static final String W14="http://schemas.microsoft.com/office/word/2010/wordml";
     private static final String HASH="5b7f75326a068f9cca4331e534c12c825316ced729a0a97aa5ded43f77188e35";
 
-    public byte[] render(Snapshot s, String no) throws Exception {
+    public byte[] render(String templateVersion, Snapshot s, String no) throws Exception {
+        check("v6".equals(templateVersion), "该报告版本对应的模板不可用，请联系管理员");
         var bytes=new ClassPathResource("templates/quality/review/v6/report.docx").getContentAsByteArray();
         check(HASH.equals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))),"V6 模板校验失败");
         ByteArrayOutputStream out=new ByteArrayOutputStream();
@@ -89,19 +90,22 @@ public class QualityReviewWordRenderer {
             }
             var sample=blocks.get(21);
             int seq=0;
+            boolean legacyReportReply=f.response()!=null && ReviewForm.filled(f.response().text());
             for(var finding:f.findings()) {
                 var p=(Element)sample.cloneNode(true);
                 p.removeAttributeNS(W14,"paraId");
                 p.removeAttributeNS(W14,"textId");
                 clear(p);
                 append(p,(++seq)+"．"+finding.description());
-                keepNext(p);
+                if(!legacyReportReply || seq==f.findings().size()) keepNext(p);
                 body.insertBefore(p,sample);
-                // Repeat the template's Response line for each finding, not the sign-off block.
+                // Keep historical downloads faithful to the format used when saved.
+                if(legacyReportReply && seq<f.findings().size()) continue;
+                String answer=legacyReportReply ? f.response().text() : finding.reply();
                 Element reply=copyParagraph(blocks.get(22));
-                boolean empty=!ReviewForm.filled(finding.reply());
+                boolean empty=!ReviewForm.filled(answer);
                 if(empty) keepNext(reply);
-                else append(reply," "+finding.reply());
+                else append(reply," "+answer);
                 body.insertBefore(reply,sample);
                 if(empty) body.insertBefore(copyParagraph(blocks.get(23)),sample);
             }

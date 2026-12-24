@@ -39,9 +39,10 @@ class QualityFlowTest {
         for(String type:types) findings.add(new Finding(UUID.randomUUID(),
                 items.stream().filter(x->x.itemType().equals(type) || folder).findFirst().orElseThrow().itemKey(),
                 type,"发现 "+(findings.size()+1)+"：时间记录有误 & <检查>",findings.isEmpty()?"已核对原始记录，完成更正。":null));
-        return new ReviewForm(project,folder?"FLOW":"IMMUNE",1L,2L,day,day,findings.isEmpty()?null:"2026-12-31",
+        return new ReviewForm(project,folder?"FLOW":"IMMUNE",1L,2L,day,day,"2026-12-31",
                 folder?false:null,folder?"补交记录":null,folder?true:null,null,folder?false:null,folder?"缺第 6 页":null,
-                !findings.isEmpty(),items,findings);
+                !findings.isEmpty(),items,findings,
+                findings.isEmpty()?null:new Response(false,List.of(),null,false,null,null,null,null));
     }
 
     private static void sample(String file,byte[] bytes) throws IOException {
@@ -50,14 +51,15 @@ class QualityFlowTest {
     @Test void wordBranches() throws Exception {
         for(boolean yes:List.of(true,false)) {
             var f=yes?form(2L,"2026-11-05","OTHER","OTHER"):form(1L,"2026-11-05");
-            f.validate(true);
-            var bytes=new QualityReviewWordRenderer().render(new Snapshot(f,"24BAS0001",1,"流式","测试负责人","测试审查员"),"24BAS0001/QC/P001");
+            f.validate();
+            var bytes=new QualityReviewWordRenderer().render("v6",new Snapshot(f,"24BAS0001",1,"流式","测试负责人","测试审查员"),"24BAS0001/QC/P001");
             sample(yes?"findings.docx":"none.docx",bytes);
             try(var z=new ZipInputStream(new ByteArrayInputStream(bytes))) {
                 String xml="";
                 for(ZipEntry e;(e=z.getNextEntry())!=null;) if(e.getName().equals("word/document.xml"))
                     xml=new String(z.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
                 assertTrue(xml.contains("☑"));
+                assertTrue(xml.contains(f.dueDate()));
                 assertTrue(xml.contains("24BAS0001/QC/P001") && xml.contains("Signature"));
                 assertEquals(yes,xml.contains("缺第 6 页"));
                 assertEquals(yes,xml.contains("2．发现 2"));
@@ -68,20 +70,34 @@ class QualityFlowTest {
             }
         }
     }
+    @Test void rejectUnknownTemplateAndDetectChangedFindings() {
+        var original=form(1L,"2026-11-05","DTS","DTS");
+        var snap=new Snapshot(original,"24BAS0001",1,"免疫","负责人","检查员");
+        assertThrows(RuntimeException.class,()->new QualityReviewWordRenderer().render("v7",snap,"24BAS0001/QC/P001"));
+        var reordered=new ArrayList<>(original.findings());
+        Collections.reverse(reordered);
+        assertTrue(original.sameReplyContent(original.withFindings(reordered)));
+        var first=reordered.get(0);
+        reordered.set(0,new Finding(first.findingKey(),first.itemKey(),first.findingType(),"更正发现项",first.reply()));
+        assertFalse(original.sameReplyContent(original.withFindings(reordered)));
+        assertFalse(original.sameReplyContent(original.withFindings(List.of(original.findings().get(0)))));
+    }
+
     @Test void optionalChecksForDts() {
         var f=form(1L,"2026-11-05");
-        f.validate(true);
+        f.validate();
         var checked=form(2L,"2026-11-05");
         checked.items().clear();
         checked.items().addAll(f.items());
-        checked.validate(true);
+        checked.validate();
         f.items().clear();
         f.items().add(new Item(UUID.randomUUID(),"FOLDER","研究记录本"));
-        assertThrows(RuntimeException.class,()->f.validate(true));
+        assertThrows(RuntimeException.class,()->f.validate());
     }
 
     @Test void stableKeysAndChecks() {
         var f=form(1L,"2026-11-05","DTS","DTS");
+        assertThrows(RuntimeException.class,()->f.withResponse(null).validate());
         var b=form(1L,"2026-11-05");
         b.items().clear(); b.items().addAll(f.items());
         var old=f.findings().get(1);
@@ -89,9 +105,9 @@ class QualityFlowTest {
         b.findings().add(new Finding(UUID.randomUUID(),old.itemKey(),"DTS","新增"));
         var changes=ReviewDiff.compare(f,b);
         assertTrue(changes.stream().map(ReviewDiff.Change::action).toList().containsAll(List.of("新增","删除","修改","排序")));
-        assertThrows(RuntimeException.class,()->b.validate(true));
+        assertThrows(RuntimeException.class,()->b.validate());
         f.items().clear();
-        assertThrows(RuntimeException.class,()->f.validate(true));
+        assertThrows(RuntimeException.class,()->f.validate());
     }
 
     JdbcTemplate db;
@@ -103,7 +119,7 @@ class QualityFlowTest {
     }
     private Command cmd(Result r,ReviewForm f) {
         return new Command(UUID.randomUUID(),r==null?null:r.reviewId(),r==null?null:r.draftId(),
-                r==null?null:r.lockVersion(),r==null?null:r.versionId(),"测试修改",f,null,null);
+                r==null?null:r.lockVersion(),r==null?null:r.versionId(),"测试修改",f);
     }
     private Result create(ReviewForm f) {
         var saved=write("save-draft",cmd(null,f));
@@ -142,6 +158,12 @@ class QualityFlowTest {
         var filter=new QualityQuery.Filter();
         filter.startDate=LocalDate.parse("2026-11-01");filter.endDate=LocalDate.parse("2026-11-30");
         try {
+            when(projects.hasOtherActiveProject(1L,"24BAS0001")).thenReturn(true);
+            var duplicate=write("save-draft",cmd(null,form(1L,"2026-11-05")));
+            var duplicateError=assertThrows(RuntimeException.class,()->write("confirm",cmd(duplicate,null)));
+            assertTrue(duplicateError.getMessage().contains("多个启用项目"));
+            write("discard-draft",cmd(duplicate,null));
+            when(projects.hasOtherActiveProject(1L,"24BAS0001")).thenReturn(false);
             var a=create(form(1L,"2026-11-05","DTS","DTS","DTS","REPORT"));
             assertEquals("24BAS0001/QC/P001",a.reportNo());
             assertEquals("24BAS0001/QC/P002",create(form(1L,"2026-11-06")).reportNo());
@@ -196,6 +218,8 @@ class QualityFlowTest {
                 assertNotNull(wb.getSheet("质量指标汇总"));
             }
             filter.sheets=null;
+            filter.mode="UNKNOWN";
+            assertThrows(RuntimeException.class,()->new QualityStatisticsExcelExporter(query,access).export(filter));
             filter.mode="FINDINGS";
             try(var wb=new XSSFWorkbook(new ByteArrayInputStream(new QualityStatisticsExcelExporter(query,access).export(filter)))) {
                 assertEquals(2,wb.getNumberOfSheets());
@@ -216,7 +240,7 @@ class QualityFlowTest {
             var replyForm=service.detail(a.reviewId(),null,null).version().snapshot().form();
             var line=replyForm.findings().get(1);
             replyForm.findings().set(1,new Finding(line.findingKey(),line.itemKey(),line.findingType(),line.description(),"已确认第二项"));
-            var revised=write("update-confirmed",new Command(UUID.randomUUID(),a.reviewId(),null,a.lockVersion(),a.versionId(),null,replyForm,null,null));
+            var revised=write("update-confirmed",new Command(UUID.randomUUID(),a.reviewId(),null,a.lockVersion(),a.versionId(),null,replyForm));
             assertThrows(RuntimeException.class,()->write("update-confirmed",cmd(a,replyForm)));
             assertNull(revised.draftId());
             var word=api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/quality/review/download")
@@ -255,8 +279,6 @@ class QualityFlowTest {
             assertThrows(org.springframework.security.access.AccessDeniedException.class,()->service.detail(a.reviewId(),a.versionId(),null));
             doReturn(1L).when(access).tenant();
             doReturn(true).when(access).all("review");
-            assertNotNull(service.impact(1L));
-            write("correct-platform",new Command(UUID.randomUUID(),null,null,0,null,"更正项目平台",null,1L,"FLOW"));
             assertEquals(1L,query.details(filter).getTotal());
             assertEquals("免疫",service.detail(a.reviewId(),a.versionId(),null).version().snapshot().platformName());
             write("void",cmd(v2,null));
@@ -273,11 +295,162 @@ class QualityFlowTest {
             }
             var other=form(2L,"2026-11-14","OTHER");
             var wrong=new ReviewForm(other.projectId(),"IMMUNE",1L,2L,other.reviewDate(),other.sentDate(),other.dueDate(),
-                    false,"迟交",true,null,false,"页数不同",true,other.items(),other.findings());
-            assertThrows(RuntimeException.class,()->create(wrong));
-            assertEquals("24BAS0002/QC/P002",create(other).reportNo());
+                    false,"迟交",true,null,false,"页数不同",true,other.items(),other.findings(),other.response());
+            var second=create(wrong);
+            assertEquals("24BAS0002/QC/P002",second.reportNo());
+            when(projects.search("0002",1,30)).thenReturn(new cn.iocoder.yudao.framework.common.pojo.PageResult<>(
+                    List.of(new ReagentItemApi.Item(2L,"24BAS0002",1,"","",0)),1L));
+            assertEquals(List.of(Map.of("projectId",2L,"platformCode","IMMUNE")),service.options("0002",1,30).get("defaults"));
+            var byProject=new QualityQuery.Filter();
+            byProject.projectId=2L;
+            byProject.startDate=filter.startDate;
+            byProject.endDate=filter.endDate;
+            assertEquals(2,((List<?>)query.summary(byProject).get("groups")).size());
+            byProject.kind="PROJECT";
+            assertEquals(1L,query.details(byProject).getTotal());
+            assertTrue(query.details(byProject).getList().get(0).get("platformName").toString().contains("、"));
+            byProject.platformCode="FLOW";
+            assertEquals(1L,query.reviews(byProject).getTotal());
+            var current=service.detail(second.reviewId(),null,null).version().snapshot().form();
+            var changed=new ReviewForm(current.projectId(),"FLOW",current.sdUserId(),current.qcUserId(),current.reviewDate(),
+                    current.sentDate(),current.dueDate(),current.submittedOnTime(),current.submitReason(),current.reviewedOnTime(),
+                    current.reviewReason(),current.pagesMatch(),current.pagesReason(),true,current.items(),current.findings(),current.response());
+            var editedPlatform=write("update-confirmed",cmd(second,changed));
+            assertEquals(second.reportNo(),editedPlatform.reportNo());
+            assertEquals("统计平台",service.diff(second.reviewId(),editedPlatform.versionId(),null).get(0).field());
+            assertEquals("免疫",service.detail(second.reviewId(),second.versionId(),null).version().snapshot().platformName());
+            assertEquals(2L,query.reviews(byProject).getTotal());
+            assertEquals(List.of(Map.of("projectId",2L,"platformCode","FLOW")),service.options("0002",1,30).get("defaults"));
+            var third=create(wrong);
+            write("void",cmd(third,null));
+            assertEquals(List.of(Map.of("projectId",2L,"platformCode","FLOW")),service.options("0002",1,30).get("defaults"));
+            var pending=form(9L,"2026-11-03","DTS","DTS")
+                    .withResponse(new Response(true,List.of(5L,6L),null,false,null,null,null,null));
+            var firstKey=pending.findings().get(0).findingKey();
+            var secondKey=pending.findings().get(1).findingKey();
+            var noPeople=pending.withResponse(new Response(true,List.of(),"",false,null,null,null,null));
+            assertThrows(RuntimeException.class,()->write("save-draft",cmd(null,noPeople)));
+            var noDate=new ReviewForm(9L,"IMMUNE",1L,2L,"2026-11-03","2026-11-03",null,null,null,
+                    null,null,null,null,true,pending.items(),pending.findings(),pending.response());
+            assertThrows(RuntimeException.class,()->write("save-draft",cmd(null,noDate)));
+            var assigned=create(pending);
+            var inbox=new QualityQuery.Filter();
+            inbox.replyStatus="待回复";
+            assertEquals(0,query.replies(inbox).getTotal());
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,()->service.replyDetail(assigned.reviewId()));
+            doReturn(5L).when(access).actor();
+            assertEquals(1,query.replies(inbox).getTotal());
+            var prefilled=service.replyDetail(assigned.reviewId()).version().snapshot().form();
+            assertFalse(prefilled.response().submitted());
+            assertEquals("已核对原始记录，完成更正。",prefilled.findings().get(0).reply());
+            assertNull(prefilled.findings().get(1).reply());
+            for(var invalid:List.of(
+                    List.of(new FindingReply(firstKey,"重复"),new FindingReply(firstKey,"重复")),
+                    List.of(new FindingReply(UUID.randomUUID(),"其他发现"),new FindingReply(secondKey,"回复")),
+                    List.of(new FindingReply(firstKey," "),new FindingReply(secondKey,null)))) {
+                assertThrows(RuntimeException.class,()->tx.execute(st->service.answer(new Answer(assigned.reviewId(),assigned.lockVersion(),invalid))));
+            }
+            var answer=new Answer(assigned.reviewId(),assigned.lockVersion(),List.of(
+                    new FindingReply(secondKey,"补齐日期"),new FindingReply(firstKey,"已核对签字")));
+
+            var done=tx.execute(st->service.answer(answer));
+            assertEquals(assigned.reportNo(),done.reportNo());
+            assertEquals(0,query.replies(inbox).getTotal());
+            doReturn(6L).when(access).actor();
+            assertThrows(RuntimeException.class,()->tx.execute(st->service.answer(answer)));
+            var answered=service.replyDetail(assigned.reviewId()).version().snapshot();
+            assertEquals(5L,answered.form().response().authorId());
+            assertEquals("已核对签字",answered.form().findings().get(0).reply());
+            assertEquals("补齐日期",answered.form().findings().get(1).reply());
+            var doc=new QualityReviewWordRenderer().render("v6",answered,assigned.reportNo());
+            sample("answered.docx",doc);
+            try(var zip=new ZipInputStream(new ByteArrayInputStream(doc))) {
+                for(ZipEntry e;(e=zip.getNextEntry())!=null;) if("word/document.xml".equals(e.getName())) {
+                    String xml=new String(zip.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                    assertEquals(2,xml.split("Response",-1).length-1);
+                    assertTrue(xml.indexOf("已核对签字")>xml.indexOf("1．发现") && xml.indexOf("已核对签字")<xml.indexOf("2．发现"));
+                    assertTrue(xml.indexOf("补齐日期")>xml.indexOf("2．发现"));
+                }
+            }
+            doReturn(1L).when(access).actor();
+            filter.projectId=9L;
+            filter.mode="FULL";
+            filter.groupBy="PLATFORM_PROJECT";
+            var bytes=new QualityStatisticsExcelExporter(query,access).export(filter);
+            try(var wb=new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+                assertEquals("已核对签字",wb.getSheet("统计").getRow(3).getCell(8).getStringCellValue());
+                assertEquals("补齐日期",wb.getSheet("统计").getRow(4).getCell(8).getStringCellValue());
+                assertEquals("补齐日期",wb.getSheet("发现项明细").getRow(3).getCell(6).getStringCellValue());
+                assertFalse(wb.getSheet("统计").getMergedRegions().stream().anyMatch(r->"I4:I5".equals(r.formatAsString())));
+                assertEquals("已回复",wb.getSheet("审核清单").getRow(2).getCell(19).getStringCellValue());
+            }
+            // Old clients cannot mark a report answered on behalf of the assignee.
+            var forged=pending.withResponse(new Response(true,List.of(5L),null,true,null,9L,"假姓名","假时间"));
+            var created=create(forged);
+            var actual=service.detail(created.reviewId(),null,null).version().snapshot().form().response();
+            assertFalse(actual.submitted());
+            assertNull(actual.authorId());
+            assertNull(actual.answeredAt());
+            doReturn(5L).when(access).actor();
+            var allReplies=new QualityQuery.Filter();
+            assertEquals(List.of("待回复","已回复"),query.replies(allReplies).getList().stream()
+                    .map(row->row.get("replyStatus")).toList());
+            assertEquals(1,query.replies(inbox).getTotal());
+            allReplies.pageSize=1;
+            allReplies.pageNo=2;
+            assertEquals(done.reviewId(),query.replies(allReplies).getList().get(0).get("reviewId"));
+            allReplies.pageNo=1;
+            allReplies.replyStatus="已回复";
+            assertEquals(1,query.replies(allReplies).getTotal());
+            doReturn(1L).when(access).actor();
+            var reassigned=answered.form().withResponse(new Response(true,List.of(5L),null,false,null,null,null,null));
+            var retained=write("update-confirmed",cmd(done,reassigned));
+            var preserved=service.detail(done.reviewId(),null,null).version().snapshot().form().response();
+            assertTrue(preserved.submitted());
+            assertEquals(5L,preserved.authorId());
+            assertEquals(answered.form().response().answeredAt(),preserved.answeredAt());
+            write("update-confirmed",cmd(retained,reassigned.withFindings(pending.findings())));
+            var reopened=service.detail(done.reviewId(),null,null).version().snapshot().form().response();
+            assertFalse(reopened.submitted());
+            assertNull(reopened.authorId());
+            var noReply=new ReviewForm(9L,"IMMUNE",1L,2L,"2026-11-11","2026-11-11","2026-11-18",null,null,
+                    null,null,null,null,true,pending.items(),pending.findings(),new Response(false,List.of(),null,false,null,null,null,null));
+            assertThrows(RuntimeException.class,()->write("save-draft",cmd(null,noDate.withResponse(noReply.response()))));
+            var cleanWithoutDate=new ReviewForm(9L,"IMMUNE",1L,2L,"2026-11-03","2026-11-03",null,null,null,
+                    null,null,null,null,false,pending.items(),List.of(),null);
+            assertThrows(RuntimeException.class,()->write("save-draft",cmd(null,cleanWithoutDate)));
+            var exempt=create(noReply);
+            var exemptForm=service.detail(exempt.reviewId(),null,null).version().snapshot().form();
+            assertFalse(exemptForm.response().required());
+            assertFalse(exemptForm.response().submitted());
+            assertTrue(exemptForm.response().userIds().isEmpty());
+            assertEquals("2026-11-18",exemptForm.dueDate());
+            assertEquals(pending.repliesByKey(),exemptForm.repliesByKey());
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,()->service.replyDetail(exempt.reviewId()));
+            assertThrows(RuntimeException.class,()->create(noReply.withResponse(new Response(true,List.of(),"",false,null,null,null,null))));
+            assertEquals(1L,((Map<?,?>)query.summary(filter).get("totals")).get("exemptCount"));
             var pool=Executors.newFixedThreadPool(2);
             try {
+                var race=create(pending);
+                var actor=new ThreadLocal<Long>();
+                doAnswer(call->actor.get()==null?1L:actor.get()).when(access).actor();
+                var barrier=new CyclicBarrier(2);
+                List<Callable<Boolean>> attempts=new ArrayList<>();
+                for(long id:List.of(5L,6L)) attempts.add(()->{
+                    TenantContextHolder.setTenantId(1L);
+                    actor.set(id);
+                    try {
+                        barrier.await(10,TimeUnit.SECONDS);
+                        tx.execute(st->service.answer(new Answer(race.reviewId(),race.lockVersion(),List.of(new FindingReply(firstKey,"回复人 "+id),new FindingReply(secondKey,"")))));
+                        return true;
+                    } catch (RuntimeException ex) {
+                        assertTrue(ex.getMessage().contains("已更新"),ex.toString());
+                        return false;
+                    } finally {actor.remove();TenantContextHolder.clear();}
+                });
+                var replies=pool.invokeAll(attempts);
+                assertNotEquals(replies.get(0).get(),replies.get(1).get());
+                assertEquals(2,service.detail(race.reviewId(),null,null).version().number());
                 Callable<String> task=()->{
                     TenantContextHolder.setTenantId(1L);
                     try {return create(form(3L,"2026-11-01")).reportNo();}

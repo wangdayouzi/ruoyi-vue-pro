@@ -484,7 +484,6 @@ public class PmsProjectServiceImpl implements PmsProjectService {
         LocalDate start = project.getStartTime() == null ? LocalDate.now() : project.getStartTime().toLocalDate();
         var snapshot = new PmsProjectDO().setId(pid).setPlanSnapshot(plan);
 
-        if (req.getWorklogEnabled() == null) snapshot.setWorklogEnabled(template.getWorklogEnabled());
         projectMapper.updateById(snapshot);
         Map<String,Long> phases = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         List<Long> ids = new ArrayList<>();
