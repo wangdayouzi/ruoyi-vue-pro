@@ -39,7 +39,7 @@ public class KbStore {
     public static final String COVER_PATTERN = "^(?:BLUE|GREEN|AMBER|SLATE|#[0-9a-fA-F]{6})$";
 
     public record Space(long id, long orgId, String name, String description, Visibility visibility, long revision,
-                        String cover, Instant createdAt) {
+                        String cover, String coverImage, Instant createdAt) {
     }
 
     public record SpaceGrant(long spaceId, Grant grant) {
@@ -119,8 +119,8 @@ public class KbStore {
     }
 
     public Long createSpace(long actor, long orgId, String name, String description,
-                            Visibility visibility, UUID requestId, String cover) {
-        return mapper.createSpace(orgId, name, description, visibility.name(), actor, requestId, cover);
+                            Visibility visibility, UUID requestId, String cover, String coverImage) {
+        return mapper.createSpace(orgId, name, description, visibility.name(), actor, requestId, cover, coverImage);
     }
 
     public Space existingRequest(long actor, UUID requestId) {
@@ -131,8 +131,8 @@ public class KbStore {
         mapper.lockOrganization(orgId);
     }
 
-    public void updateSpace(long id, String name, String description, Visibility visibility, String cover) {
-        mapper.updateSpace(name, description, visibility.name(), cover, id);
+    public void updateSpace(long id, String name, String description, Visibility visibility, String cover, String coverImage) {
+        mapper.updateSpace(name, description, visibility.name(), cover, coverImage, id);
     }
 
     public void bumpSpace(long id) {

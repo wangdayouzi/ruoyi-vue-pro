@@ -295,6 +295,9 @@ wx:
 
 # 芋道配置项，设置当前项目所有自定义的配置
 yudao:
+  kb:
+    # 正文搜索开关：true 启用，false 关闭。关闭时保留标题、编号和文件名搜索。
+    full-text-enabled: ${KB_FULL_TEXT_ENABLED:true}
   tenant:
     enable: true
   captcha:
@@ -367,5 +370,5 @@ dingtalk:
 pms:
   knowledge:
     search:
-      # 本地 Docker Compose 默认仅监听 127.0.0.1:19200。关键词搜索需要 OpenSearch。
+      # 本地 Docker Compose 默认仅监听 127.0.0.1:19200。是否启用正文搜索由 yudao.kb.full-text-enabled 控制。
       url: ${PMS_KNOWLEDGE_SEARCH_URL:http://127.0.0.1:19200}

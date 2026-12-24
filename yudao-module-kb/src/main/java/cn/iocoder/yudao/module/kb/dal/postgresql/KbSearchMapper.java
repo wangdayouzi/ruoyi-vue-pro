@@ -28,11 +28,14 @@ public interface KbSearchMapper {
 
     List<Event> pendingEvents();
 
-    Long indexedEvent(@Param("generation") long generation, @Param("nodeId") long nodeId);
+    Entry indexedEntry(@Param("generation") long generation, @Param("nodeId") long nodeId,
+                       @Param("eventId") long eventId);
 
     int finishEvent(@Param("eventId") long eventId);
 
-    int retrySearchEvent(@Param("retryIndex") boolean retryIndex, @Param("eventId") long eventId);
+    int retryProjection(@Param("eventId") long eventId);
+
+    int retryIndex(@Param("eventId") long eventId, @Param("seconds") int seconds);
 
     List<Entry> indexPage(@Param("generation") long generation, @Param("afterId") long afterId);
 

@@ -23,24 +23,38 @@
     </select>
 
     <select id="pendingEvents" resultType="cn.iocoder.yudao.module.kb.search.KbSearchService$Event" flushCache="true" useCache="false">
-        SELECT id,node_id FROM kb_search_event
-        WHERE delivered_at IS NULL AND dead_at IS NULL AND available_at&lt;=CURRENT_TIMESTAMP
-        ORDER BY id LIMIT 40 FOR UPDATE SKIP LOCKED
+        WITH ready AS (
+            SELECT id,node_id FROM kb_search_event
+            WHERE delivered_at IS NULL AND dead_at IS NULL AND available_at&lt;=CURRENT_TIMESTAMP
+            ORDER BY available_at,id LIMIT 40 FOR UPDATE SKIP LOCKED
+        ), recovery AS (
+            SELECT id,node_id FROM kb_search_event
+            WHERE delivered_at IS NULL AND dead_at&lt;=CURRENT_TIMESTAMP - INTERVAL '1 hour'
+            ORDER BY dead_at,id LIMIT 2 FOR UPDATE SKIP LOCKED
+        )
+        SELECT * FROM ready UNION ALL SELECT * FROM recovery
     </select>
 
-    <select id="indexedEvent" resultType="java.lang.Long">
-        SELECT MAX(event_id) FROM kb_search_entry WHERE generation_id=#{generation} AND node_id=#{nodeId}
+    <select id="indexedEntry" resultType="cn.iocoder.yudao.module.kb.search.KbSearchIndex$Entry">
+        SELECT node_id,space_id,version_no,event_id,
+               CASE WHEN event_id=#{eventId} THEN searchable_text END AS searchable_text
+        FROM kb_search_entry WHERE generation_id=#{generation} AND node_id=#{nodeId}
     </select>
 
     <update id="finishEvent">
-        UPDATE kb_search_event SET delivered_at=CURRENT_TIMESTAMP WHERE id=#{eventId}
+        UPDATE kb_search_event SET delivered_at=CURRENT_TIMESTAMP,dead_at=NULL WHERE id=#{eventId}
     </update>
 
-    <update id="retrySearchEvent">
+    <!-- attempts 只记录连续的数据库投影失败。连续 8 次后每小时少量重试。 -->
+    <update id="retryProjection">
         UPDATE kb_search_event SET attempts=LEAST(attempts+1, 1000),
-          available_at=CURRENT_TIMESTAMP+
-            (LEAST(CASE WHEN #{retryIndex} THEN 60 ELSE 3600 END,5*(1 &lt;&lt; LEAST(attempts,10)))*INTERVAL '1 second'),
-          dead_at=CASE WHEN NOT #{retryIndex} AND attempts>=7 THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=#{eventId}
+          available_at=clock_timestamp()+LEAST(3600,5*(1 &lt;&lt; LEAST(attempts,10)))*INTERVAL '1 second',
+          dead_at=CASE WHEN attempts>=7 THEN clock_timestamp() ELSE NULL END WHERE id=#{eventId}
+    </update>
+
+    <update id="retryIndex">
+        UPDATE kb_search_event SET attempts=0,dead_at=NULL,
+            available_at=clock_timestamp()+#{seconds}*INTERVAL '1 second' WHERE id=#{eventId}
     </update>
 
     <select id="indexPage" resultType="cn.iocoder.yudao.module.kb.search.KbSearchIndex$Entry">

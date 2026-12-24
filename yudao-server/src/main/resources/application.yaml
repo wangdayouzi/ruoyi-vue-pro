@@ -333,6 +333,8 @@ yudao:
   document:
     converter: ${YUDAO_DOCUMENT_CONVERTER:aspose} # aspose / onlyoffice
   kb:
+    # 新版知识库正文搜索（含附件）。关闭时仅按标题、编号和文件名匹配，保留待处理索引事件。
+    full-text-enabled: ${KB_FULL_TEXT_ENABLED:true}
     search-cron: "${KB_SEARCH_CRON:*/15 * * * * *}"
     video-max-bytes: ${KB_VIDEO_MAX_BYTES:2147483648}
   opensearch:

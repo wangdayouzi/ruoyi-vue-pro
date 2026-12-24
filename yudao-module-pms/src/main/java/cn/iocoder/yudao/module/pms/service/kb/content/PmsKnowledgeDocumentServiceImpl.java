@@ -29,6 +29,7 @@ import org.apache.tika.Tika;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -74,7 +75,7 @@ public class PmsKnowledgeDocumentServiceImpl implements PmsKnowledgeDocumentServ
 
     @Resource
     private PmsKnowledgeDocumentMapper documentMapper;
-    @Resource
+    @Autowired(required = false)
     private PmsKnowledgeSearchIndex searchIndex;
     @Resource
     private PmsKnowledgeDocumentDraftMapper draftMapper;
@@ -552,7 +553,7 @@ public class PmsKnowledgeDocumentServiceImpl implements PmsKnowledgeDocumentServ
             return PageResult.empty();
         }
 
-        if (pageReqVO.getKeyword() != null && !pageReqVO.getKeyword().isBlank()) {
+        if (searchIndex != null && pageReqVO.getKeyword() != null && !pageReqVO.getKeyword().isBlank()) {
             PageResult<PmsKnowledgeDocumentDO> indexedPage = searchIndex.search(
                     pageReqVO, readableLibraryIds, readablePermissionIds);
             if (indexedPage != null) {

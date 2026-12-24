@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Visibility;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.framework.KbStore.Space;
+import cn.iocoder.yudao.module.kb.search.KbSearchSettings;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -43,9 +44,12 @@ public class KbSpaceService {
 
     private final KbStore store;
     private final KbIdentityService identity;
+    private final KbCoverImages covers;
+    private final KbSearchSettings searchSettings;
 
     public record SpaceView(long id, long orgId, String name, String description, Visibility visibility,
-                            long revision, Set<Action> actions, boolean canManage, String cover, Instant createdAt) {
+                            long revision, Set<Action> actions, boolean canManage, String cover, String coverImage,
+                            boolean fullTextEnabled, Instant createdAt) {
     }
 
     public record GrantInput(@NotNull SubjectType subjectType, @Positive long subjectId,
@@ -56,18 +60,20 @@ public class KbSpaceService {
                          @Size(max = 500) String description, @NotNull Visibility visibility,
                          @NotNull UUID requestId, @NotEmpty @Size(max = 100) List<@NotNull @Positive Long> admins,
                          @NotNull @Size(max = 500) List<@NotNull @Valid GrantInput> grants,
-                         @Pattern(regexp = KbStore.COVER_PATTERN) String cover) {
+                         @Pattern(regexp = KbStore.COVER_PATTERN) String cover,
+                         @Size(max = 1024) String coverImage) {
         public Create(long orgId, String name, String description, Visibility visibility,
                       UUID requestId, List<Long> admins, List<GrantInput> grants) {
-            this(orgId, name, description, visibility, requestId, admins, grants, null);
+            this(orgId, name, description, visibility, requestId, admins, grants, null, null);
         }
     }
 
     public record Update(@Positive long revision, @NotBlank @Size(max = 120) String name,
                          @Size(max = 500) String description, @NotNull Visibility visibility,
-                         boolean revokePublicLinks, @Pattern(regexp = KbStore.COVER_PATTERN) String cover) {
+                         boolean revokePublicLinks, @Pattern(regexp = KbStore.COVER_PATTERN) String cover,
+                         @Size(max = 1024) String coverImage) {
         public Update(long revision, String name, String description, Visibility visibility) {
-            this(revision, name, description, visibility, false, null);
+            this(revision, name, description, visibility, false, null, null);
         }
     }
 
@@ -141,7 +147,8 @@ public class KbSpaceService {
         }
         return new SpaceView(space.id(), space.orgId(), space.name(), space.description(),
                 space.visibility(), space.revision(), manager ? java.util.EnumSet.allOf(Action.class) : Action.fromMask(actions),
-                manager, space.cover(), space.createdAt());
+                manager, space.cover(), covers.displayUrl(space.coverImage()),
+                searchSettings.isFullTextEnabled(), space.createdAt());
     }
 
     /** Only enabled organizations can receive new spaces. */
@@ -169,7 +176,8 @@ public class KbSpaceService {
         List<Grant> grants = validatedGrants(input.visibility(), input.grants());
         if (input.orgId() == null) validateAdminCandidates(admins, Set.of(), organization.id(), input.visibility(), grants);
         Long id = store.createSpace(actor.userId(), organization.id(), input.name().trim(), description(input.description()),
-                input.visibility(), input.requestId(), input.cover() == null ? "BLUE" : input.cover());
+                input.visibility(), input.requestId(), input.cover() == null ? "BLUE" : input.cover(),
+                covers.resolve(input.coverImage(), null));
         if (id == null) {
             return retryCreation(store.existingRequest(actor.userId(), input.requestId()), organization.id());
         }
@@ -196,7 +204,7 @@ public class KbSpaceService {
             throw invalidParamException("指定共享至少需要一项有效的发现授权");
         }
         store.updateSpace(space.id(), input.name().trim(), description(input.description()), input.visibility(),
-                input.cover() == null ? space.cover() : input.cover());
+                input.cover() == null ? space.cover() : input.cover(), covers.resolve(input.coverImage(), space.coverImage()));
         if (input.revokePublicLinks()) revokePublicLinks(actor, id);
         audit(actor, id, "SPACE_UPDATED");
     }

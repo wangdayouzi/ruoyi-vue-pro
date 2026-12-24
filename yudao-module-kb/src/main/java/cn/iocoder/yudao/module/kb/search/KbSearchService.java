@@ -39,6 +39,7 @@ import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
 
 @Service
 @RequiredArgsConstructor
@@ -57,6 +58,7 @@ public class KbSearchService {
     private final KbAttributeService attributes;
     private final KbStore store;
     private final KbSearchIndex searchIndex;
+    private final KbSearchSettings settings;
     private final KbIdentityService identity;
     private final Tika tika = new Tika();
 
@@ -106,11 +108,14 @@ public class KbSearchService {
         if (visibleIds.isEmpty()) return new PageResult<>(List.of(), 0L);
         String visible = JsonUtils.toJsonString(visibleIds);
         Set<Long> visibleSpaces = visibleIds.keySet();
-        List<KbSearchIndex.Match> indexMatches = searchIndex.search(query.keyword(), visibleSpaces);
+        boolean fullText = settings.isFullTextEnabled();
+        List<KbSearchIndex.Match> indexMatches = fullText
+                ? searchIndex.search(query.keyword(), visibleSpaces) : List.of();
         CandidatePage candidates;
         try {
-            candidates = candidates(visibleSpaces, visible, query, true, indexMatches);
+            candidates = candidates(visibleSpaces, visible, query, fullText, indexMatches);
         } catch (org.springframework.dao.DataAccessException unavailable) {
+            if (!fullText) throw unavailable;
             log.warn("知识库搜索投影不可用，使用标题、编号和文件名查询");
             candidates = candidates(visibleSpaces, visible, query, false, List.of());
             indexMatches = List.of();
@@ -127,7 +132,9 @@ public class KbSearchService {
             var labels = attributes.labels(candidate.id());
             var values = attributes.values(candidate.id());
             String body;
-            if (DocumentType.FILE.name().equals(candidate.type())) {
+            if (!fullText) {
+                body = "";
+            } else if (DocumentType.FILE.name().equals(candidate.type())) {
                 body = indexedAttachmentBody(candidate, labels, values);
             } else {
                 var version = documents.version(candidate.id(), candidate.versionNo());
@@ -232,7 +239,7 @@ public class KbSearchService {
             var parsed = JsonUtils.parseObjectQuietly(query.attributeFilters(),
                     new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {});
             if (parsed == null) {
-                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("属性筛选格式无效");
+                throw invalidParamException("属性筛选格式无效");
             }
             filters.putAll(parsed);
         }
@@ -243,7 +250,7 @@ public class KbSearchService {
         if (filters.size() > 16 || filters.entrySet().stream().anyMatch(entry ->
                 entry.getKey().isBlank() || entry.getKey().length() > 64 || entry.getValue() == null
                         || entry.getValue().isBlank() || entry.getValue().length() > 500)) {
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("属性筛选超出限制");
+            throw invalidParamException("属性筛选超出限制");
         }
         return filters;
     }
@@ -268,48 +275,51 @@ public class KbSearchService {
 
     @Scheduled(cron = "${yudao.kb.search-cron:-}", zone = "Asia/Shanghai")
     public void consume() {
+        // 关闭时不消费事件，重新启用后继续更新索引。
+        if (!settings.isFullTextEnabled()) return;
         transactions.executeWithoutResult(status -> {
             if (!Boolean.TRUE.equals(mapper.tryLock())) return;
-            long generation = mapper.activeGeneration();
-            boolean indexEnabled = searchIndex.enabled();
-            boolean syncIndex = indexEnabled && searchIndex.initialize(afterId -> indexPage(generation, afterId));
             List<Event> events = mapper.pendingEvents();
+            if (events.isEmpty() && !searchIndex.checkDue()) return;
+            boolean indexEnabled = searchIndex.enabled();
+            if (events.isEmpty() && !indexEnabled) return;
+            long generation = mapper.activeGeneration();
             List<KbSearchIndex.Change> changes = new ArrayList<>();
+            int failed = 0;
+            String lastError = null;
+            long failedEvent = 0;
             for (Event event : events) {
                 Object savepoint = status.createSavepoint();
                 try {
-                    Long indexedEvent = mapper.indexedEvent(generation, event.nodeId());
-                    var entry = project(generation, event.nodeId(),
-                            indexedEvent == null ? event.id() : Math.max(event.id(), indexedEvent));
+                    // 同一事件补发时直接复用已提交的正文。乱序到达的旧事件仍按当前版本重新生成。
+                    var cached = mapper.indexedEntry(generation, event.nodeId(), event.id());
+                    var entry = cached != null && cached.eventId() == event.id() ? cached
+                            : project(generation, event.nodeId(),
+                                    cached == null ? event.id() : Math.max(event.id(), cached.eventId()));
                     changes.add(new KbSearchIndex.Change(event.id(), event.nodeId(), entry));
                     status.releaseSavepoint(savepoint);
                 } catch (RuntimeException failure) {
                     status.rollbackToSavepoint(savepoint);
                     status.releaseSavepoint(savepoint);
-                    retrySearchEvent(event.id(), false);
-                    log.warn("知识库搜索投影失败，事件 {}，类型 {}", event.id(), failure.getClass().getSimpleName());
+                    mapper.retryProjection(event.id());
+                    failed++;
+                    failedEvent = event.id();
+                    lastError = failure.getClass().getSimpleName();
                 }
             }
-            Set<Long> delivered = Set.of();
-            if (syncIndex) {
-                try {
-                    delivered = searchIndex.sync(changes);
-                } catch (RuntimeException failure) {
-                    log.warn("知识库 OpenSearch 批量同步失败，保留待同步事件", failure);
-                }
+            if (failed > 0) {
+                log.warn("知识库搜索投影本批失败 {} 条，最近事件 {}，类型 {}，已安排重试", failed, failedEvent, lastError);
             }
+            Set<Long> delivered = indexEnabled
+                    ? searchIndex.synchronize(changes, afterId -> indexPage(generation, afterId)) : Set.of();
             for (var change : changes) {
                 if (!indexEnabled || delivered.contains(change.eventId())) {
                     mapper.finishEvent(change.eventId());
                 } else {
-                    retrySearchEvent(change.eventId(), true);
+                    mapper.retryIndex(change.eventId(), searchIndex.retrySeconds());
                 }
             }
         });
-    }
-
-    private void retrySearchEvent(long eventId, boolean retryIndex) {
-        mapper.retrySearchEvent(retryIndex, eventId);
     }
 
     private List<KbSearchIndex.Entry> indexPage(long generation, long afterId) {
@@ -319,6 +329,7 @@ public class KbSearchService {
     @Transactional(rollbackFor = Exception.class)
     public long rebuild(Principal actor) {
         if (!actor.platformAdmin()) throw exception(FORBIDDEN);
+        requireFullText();
         mapper.lockGeneration();
         long previous = mapper.previousGeneration();
         long generation = mapper.createGeneration();
@@ -338,9 +349,16 @@ public class KbSearchService {
     @Transactional(rollbackFor = Exception.class)
     public int reindexSpace(Principal actor, long spaceId) {
         if (!spaces.get(actor, spaceId).canManage()) throw exception(FORBIDDEN);
+        requireFullText();
         int count = mapper.reindexSpace(spaceId);
         store.audit(actor.userId(), null, spaceId, "SPACE_REINDEX_REQUESTED");
         return count;
+    }
+
+    private void requireFullText() {
+        if (!settings.isFullTextEnabled()) {
+            throw invalidParamException("知识库正文搜索未启用");
+        }
     }
 
     private KbSearchIndex.Entry project(long generation, long id, long eventId) {

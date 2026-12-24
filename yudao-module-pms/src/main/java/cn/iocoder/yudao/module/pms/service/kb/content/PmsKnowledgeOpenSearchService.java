@@ -21,6 +21,7 @@ import org.opensearch.client.opensearch.core.bulk.BulkOperation;
 import org.opensearch.client.opensearch.core.search.Hit;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -45,6 +46,8 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.pms.enums.ErrorCodeConstants.KNOWLEDGE_DOCUMENT_SEARCH_TOO_MANY_MATCHES;
 
 @Service
+// 旧版知识库暂停索引读写，保留待同步任务。恢复时设置 PMS_KNOWLEDGE_SEARCH_ENABLED=true。
+@ConditionalOnProperty(prefix = "pms.knowledge.search", name = "enabled", havingValue = "true")
 @Slf4j
 @RequiredArgsConstructor
 public class PmsKnowledgeOpenSearchService implements PmsKnowledgeSearchIndex {
