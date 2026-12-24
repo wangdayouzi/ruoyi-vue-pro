@@ -57,11 +57,11 @@
     </select>
 
     <select id="spaces" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Space">
-        SELECT id,org_id,name,description,visibility,revision,cover,cover_image,created_at FROM kb_space WHERE deleted_at IS NULL ORDER BY id DESC
+        SELECT id,org_id,name,description,visibility,revision,cover,cover_image,watermark_enabled,created_at FROM kb_space WHERE deleted_at IS NULL ORDER BY id DESC
     </select>
 
     <select id="space" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Space" flushCache="true" useCache="false">
-        SELECT id,org_id,name,description,visibility,revision,cover,cover_image,created_at FROM kb_space WHERE id=#{id} AND deleted_at IS NULL<if test="lock"> FOR UPDATE</if>
+        SELECT id,org_id,name,description,visibility,revision,cover,cover_image,watermark_enabled,created_at FROM kb_space WHERE id=#{id} AND deleted_at IS NULL<if test="lock"> FOR UPDATE</if>
     </select>
 
     <select id="deletedSpaces" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$DeletedSpace">
@@ -102,14 +102,14 @@
     </select>
 
     <select id="createSpace" resultType="java.lang.Long" affectData="true" flushCache="true" useCache="false">
-        INSERT INTO kb_space(org_id,name,description,visibility,created_by,request_id,cover,cover_image)
-        VALUES (#{orgId},#{name},#{description},#{visibility},#{actor},#{requestId},#{cover},#{coverImage})
+        INSERT INTO kb_space(org_id,name,description,visibility,created_by,request_id,cover,cover_image,watermark_enabled)
+        VALUES (#{orgId},#{name},#{description},#{visibility},#{actor},#{requestId},#{cover},#{coverImage},#{watermarkEnabled})
         ON CONFLICT (created_by,request_id) DO NOTHING
         RETURNING id
     </select>
 
     <select id="existingRequest" resultType="cn.iocoder.yudao.module.kb.framework.KbStore$Space">
-        SELECT id,org_id,name,description,visibility,revision,cover,cover_image,created_at FROM kb_space WHERE created_by=#{actor} AND request_id=#{requestId}
+        SELECT id,org_id,name,description,visibility,revision,cover,cover_image,watermark_enabled,created_at FROM kb_space WHERE created_by=#{actor} AND request_id=#{requestId}
     </select>
 
     <select id="lockOrganization" resultType="java.lang.Long" flushCache="true" useCache="false">
@@ -117,7 +117,7 @@
     </select>
 
     <update id="updateSpace">
-        UPDATE kb_space SET name=#{name},description=#{description},visibility=#{visibility},cover=#{cover},cover_image=#{coverImage},revision=revision+1 WHERE id=#{id}
+        UPDATE kb_space SET name=#{name},description=#{description},visibility=#{visibility},cover=#{cover},cover_image=#{coverImage},watermark_enabled=#{watermarkEnabled},revision=revision+1 WHERE id=#{id}
     </update>
 
     <update id="bumpSpace">
@@ -236,4 +236,7 @@
     <insert id="auditNode">
         INSERT INTO kb_audit(actor_id,actor_org_id,space_id,node_id,action) VALUES (#{actorId},#{actorOrg},#{spaceId},#{nodeId},#{action})
     </insert>
+    <select id="watermarkEnabled" resultType="boolean">
+        SELECT s.watermark_enabled FROM kb_node n JOIN kb_space s ON s.id=n.space_id WHERE n.id=#{nodeId}
+    </select>
 </mapper>

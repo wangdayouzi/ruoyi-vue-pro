@@ -52,7 +52,8 @@ public class KbShareService {
     }
     public record ShareView(long id, Scope scope, Instant expiresAt, Instant revokedAt, boolean codeRequired) {
     }
-    public record SharedDocument(long versionNo, String title, String body, String filename, String contentType) {
+    public record SharedDocument(long versionNo, String title, String body, String filename, String contentType,
+                                 boolean watermarkEnabled) {
     }
     public record Share(long id, long nodeId, Scope scope, String accessCodeHash, Instant expiresAt, Instant revokedAt) {
     }
@@ -137,7 +138,8 @@ public class KbShareService {
         var data = documents.version(share.nodeId(), document.versionNo());
         var attachment = data.attachmentId() == null ? null : documents.attachment(data.attachmentId(), false);
         return new SharedDocument(document.versionNo(), data.title(), data.body(),
-                attachment == null ? null : attachment.filename(), attachment == null ? null : attachment.contentType());
+                attachment == null ? null : attachment.filename(), attachment == null ? null : attachment.contentType(),
+                store.watermarkEnabled(share.nodeId()));
     }
 
     public ReadAccess preview(String token, String code, Long userId) {

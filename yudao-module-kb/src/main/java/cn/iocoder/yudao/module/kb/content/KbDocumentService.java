@@ -101,7 +101,8 @@ public class KbDocumentService {
 
     public record DocumentView(KbNodeService.NodeView node, DocumentType type, long versionNo, String number,
                                Instant publishedAt, String body, AttachmentView attachment,
-                               boolean canManageDraftCollaborators, long creatorId, String creatorName, Instant createdAt) {
+                               boolean canManageDraftCollaborators, long creatorId, String creatorName, Instant createdAt,
+                               boolean watermarkEnabled) {
     }
 
     public record VersionView(long versionNo, String title, String body, AttachmentView attachment,
@@ -366,7 +367,7 @@ public class KbDocumentService {
                 && node.actions().contains(Action.GRANT);
         return new DocumentView(node, document.type(), document.versionNo(), document.number(), document.publishedAt(),
                 version.body(), viewAttachment(version.attachmentId()), canManageDraft, storedNode.createdBy(),
-                identity.displayName(storedNode.createdBy()), storedNode.createdAt());
+                identity.displayName(storedNode.createdBy()), storedNode.createdAt(), store.watermarkEnabled(node.id()));
     }
 
     public List<KbDocumentStore.VersionHeader> versions(Principal actor, long id) {

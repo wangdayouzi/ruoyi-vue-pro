@@ -218,6 +218,7 @@ class KbSpacePostgresTest {
         jdbc.execute(templateSql);
         jdbc.execute(templateSql);
         jdbc.execute(Files.readString(Path.of("../sql/postgresql/增量/2026-12-24-kb-cover-image.sql")));
+        jdbc.execute(Files.readString(Path.of("../sql/postgresql/增量/2026-12-24-kb-watermark.sql")));
         var coverSql = Files.readString(Path.of("../sql/postgresql/增量/2026-12-08-kb-cover-colors.sql"));
         jdbc.execute(coverSql);
         jdbc.execute(coverSql);
@@ -434,19 +435,21 @@ class KbSpacePostgresTest {
         Files.createDirectories(image.getParent());
         ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", image.toFile());
         var input = new KbSpaceService.Create(group, "图片封面", "", Visibility.GRANTED, UUID.randomUUID(),
-                List.of(10L), List.of(allActions(10)), "GREEN", url + "?old");
+                List.of(10L), List.of(allActions(10)), "GREEN", url + "?old", true);
         long id = tx.execute(status -> service.create(owner, input));
         var space = service.get(owner, id);
         assertEquals(url, space.coverImage());
         assertThrows(ServiceException.class, () -> tx.executeWithoutResult(status -> service.update(owner, id,
-                new KbSpaceService.Update(space.revision(), "图片封面", "", Visibility.GRANTED, false, "GREEN", url + ".png"))));
+                new KbSpaceService.Update(space.revision(), "图片封面", "", Visibility.GRANTED, false, "GREEN", url + ".png", null))));
         tx.executeWithoutResult(status -> service.update(owner, id,
                 new KbSpaceService.Update(space.revision(), "改名", "", Visibility.GRANTED)));
         var renamed = service.get(owner, id);
         assertEquals(space.coverImage(), renamed.coverImage());
+        assertTrue(renamed.watermarkEnabled());
         tx.executeWithoutResult(status -> service.update(owner, id,
-                new KbSpaceService.Update(renamed.revision(), "改名", "", Visibility.GRANTED, false, "GREEN", "")));
+                new KbSpaceService.Update(renamed.revision(), "改名", "", Visibility.GRANTED, false, "GREEN", "", false)));
         assertNull(service.get(owner, id).coverImage());
+        assertFalse(service.get(owner, id).watermarkEnabled());
         assertEquals("GREEN", service.get(owner, id).cover());
     }
 
@@ -470,7 +473,7 @@ class KbSpacePostgresTest {
             long model = tx.execute(status ->
                     assertDoesNotThrow(() -> template.snapshot(owner, source, "流程模板")));
             var input = new KbSpaceService.Create(group, "模板副本", "", Visibility.GRANTED, UUID.randomUUID(),
-                    List.of(10L), List.of(allActions(10)), "#8B5CF6", null);
+                    List.of(10L), List.of(allActions(10)), "#8B5CF6", null, null);
             long copy = tx.execute(status ->
                     assertDoesNotThrow(() -> template.createSpace(owner, model, input)));
             assertEquals(copy, tx.execute(status ->
@@ -748,6 +751,24 @@ class KbSpacePostgresTest {
                 documents.readAttachment(owner, restored, 1, false).id().toString())));
         assertArrayEquals(latest, Files.readAllBytes(privateFiles.resolve(
                 documents.readAttachment(owner, restored, 2, false).id().toString())));
+    }
+
+    @Test
+    void watermarkFollowsSpaceForExistingDocumentsAndLinks() {
+        Principal owner = identity.resolve(10);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10)));
+        long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, null, "水印测试",
+                UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "# 内容", null, true)));
+        var link = tx.execute(status -> shares.create(owner, id, new KbShareService.Create(
+                KbShareService.Scope.PUBLIC, Instant.now().plusSeconds(600), null, List.of())));
+        assertFalse(shares.read(link.token(), null, null).watermarkEnabled());
+        for (boolean enabled : List.of(true, false)) {
+            var current = service.get(owner, space);
+            tx.executeWithoutResult(status -> service.update(owner, space, new KbSpaceService.Update(
+                    current.revision(), current.name(), "", current.visibility(), false, null, null, enabled)));
+            assertEquals(enabled, shares.read(link.token(), null, null).watermarkEnabled());
+            assertEquals(enabled, documents.get(owner, id).watermarkEnabled());
+        }
     }
 
     @Test
@@ -1803,10 +1824,10 @@ class KbSpacePostgresTest {
         assertFalse(candidates.test(40));
         assertThrows(ServiceException.class, () -> tx.execute(status -> service.create(owner,
                 new KbSpaceService.Create(null, "管理员越界", "", Visibility.GRANTED,
-                        UUID.randomUUID(), List.of(40L), grants, null, null))));
+                        UUID.randomUUID(), List.of(40L), grants, null, null, null))));
         long id = tx.execute(status -> service.create(owner,
                 new KbSpaceService.Create(null, "跨租户共管", "", Visibility.GRANTED,
-                        UUID.randomUUID(), List.of(20L, 30L), grants, null, null)));
+                        UUID.randomUUID(), List.of(20L, 30L), grants, null, null, null)));
         Principal shanghaiAdmin = identity.resolve(20);
         Principal ningboAdmin = identity.resolve(30);
         assertTrue(service.get(shanghaiAdmin, id).canManage());

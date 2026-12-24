@@ -22,6 +22,8 @@ import java.util.UUID;
 @InterceptorIgnore(tenantLine = "true")
 public interface KbSpaceMapper {
 
+    boolean watermarkEnabled(@Param("nodeId") long nodeId);
+
     List<Organization> organizations();
 
     List<Membership> memberships(@Param("userId") long userId);
@@ -65,7 +67,8 @@ public interface KbSpaceMapper {
                            @Param("visibility") String visibility,
                            @Param("actor") long actor,
                            @Param("requestId") UUID requestId,
-                           @Param("cover") String cover, @Param("coverImage") String coverImage);
+                           @Param("cover") String cover, @Param("coverImage") String coverImage,
+                           @Param("watermarkEnabled") boolean watermarkEnabled);
 
     Space existingRequest(@Param("actor") long actor, @Param("requestId") UUID requestId);
 
@@ -75,7 +78,7 @@ public interface KbSpaceMapper {
                     @Param("description") String description,
                     @Param("visibility") String visibility,
                     @Param("cover") String cover, @Param("coverImage") String coverImage,
-                    @Param("id") long id);
+                    @Param("watermarkEnabled") boolean watermarkEnabled, @Param("id") long id);
 
     int bumpSpace(@Param("id") long id);
 

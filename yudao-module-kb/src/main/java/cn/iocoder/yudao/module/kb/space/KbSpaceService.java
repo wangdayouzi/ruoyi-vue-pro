@@ -49,7 +49,7 @@ public class KbSpaceService {
 
     public record SpaceView(long id, long orgId, String name, String description, Visibility visibility,
                             long revision, Set<Action> actions, boolean canManage, String cover, String coverImage,
-                            boolean fullTextEnabled, Instant createdAt) {
+                            boolean watermarkEnabled, boolean fullTextEnabled, Instant createdAt) {
     }
 
     public record GrantInput(@NotNull SubjectType subjectType, @Positive long subjectId,
@@ -61,19 +61,19 @@ public class KbSpaceService {
                          @NotNull UUID requestId, @NotEmpty @Size(max = 100) List<@NotNull @Positive Long> admins,
                          @NotNull @Size(max = 500) List<@NotNull @Valid GrantInput> grants,
                          @Pattern(regexp = KbStore.COVER_PATTERN) String cover,
-                         @Size(max = 1024) String coverImage) {
+                         @Size(max = 1024) String coverImage, Boolean watermarkEnabled) {
         public Create(long orgId, String name, String description, Visibility visibility,
                       UUID requestId, List<Long> admins, List<GrantInput> grants) {
-            this(orgId, name, description, visibility, requestId, admins, grants, null, null);
+            this(orgId, name, description, visibility, requestId, admins, grants, null, null, null);
         }
     }
 
     public record Update(@Positive long revision, @NotBlank @Size(max = 120) String name,
                          @Size(max = 500) String description, @NotNull Visibility visibility,
                          boolean revokePublicLinks, @Pattern(regexp = KbStore.COVER_PATTERN) String cover,
-                         @Size(max = 1024) String coverImage) {
+                         @Size(max = 1024) String coverImage, Boolean watermarkEnabled) {
         public Update(long revision, String name, String description, Visibility visibility) {
-            this(revision, name, description, visibility, false, null, null);
+            this(revision, name, description, visibility, false, null, null, null);
         }
     }
 
@@ -148,7 +148,7 @@ public class KbSpaceService {
         return new SpaceView(space.id(), space.orgId(), space.name(), space.description(),
                 space.visibility(), space.revision(), manager ? java.util.EnumSet.allOf(Action.class) : Action.fromMask(actions),
                 manager, space.cover(), covers.displayUrl(space.coverImage()),
-                searchSettings.isFullTextEnabled(), space.createdAt());
+                space.watermarkEnabled(), searchSettings.isFullTextEnabled(), space.createdAt());
     }
 
     /** Only enabled organizations can receive new spaces. */
@@ -177,7 +177,7 @@ public class KbSpaceService {
         if (input.orgId() == null) validateAdminCandidates(admins, Set.of(), organization.id(), input.visibility(), grants);
         Long id = store.createSpace(actor.userId(), organization.id(), input.name().trim(), description(input.description()),
                 input.visibility(), input.requestId(), input.cover() == null ? "BLUE" : input.cover(),
-                covers.resolve(input.coverImage(), null));
+                covers.resolve(input.coverImage(), null), Boolean.TRUE.equals(input.watermarkEnabled()));
         if (id == null) {
             return retryCreation(store.existingRequest(actor.userId(), input.requestId()), organization.id());
         }
@@ -204,7 +204,8 @@ public class KbSpaceService {
             throw invalidParamException("指定共享至少需要一项有效的发现授权");
         }
         store.updateSpace(space.id(), input.name().trim(), description(input.description()), input.visibility(),
-                input.cover() == null ? space.cover() : input.cover(), covers.resolve(input.coverImage(), space.coverImage()));
+                input.cover() == null ? space.cover() : input.cover(), covers.resolve(input.coverImage(), space.coverImage()),
+                input.watermarkEnabled() == null ? space.watermarkEnabled() : input.watermarkEnabled());
         if (input.revokePublicLinks()) revokePublicLinks(actor, id);
         audit(actor, id, "SPACE_UPDATED");
     }
