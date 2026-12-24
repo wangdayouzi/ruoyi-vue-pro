@@ -31,7 +31,7 @@
         <easy-es.version>3.0.2</easy-es.version>
         <elasticsearch-client.version>7.17.29</elasticsearch-client.version>
         <jakarta-json.version>2.1.3</jakarta-json.version>
-        <mybatis-plus-join.version>1.5.7</mybatis-plus-join.version>
+        <mybatis-plus-join.version>1.5.9</mybatis-plus-join.version>
         <dynamic-datasource.version>4.5.0</dynamic-datasource.version>
         <easy-trans.version>3.1.8</easy-trans.version>
         <redisson.version>4.8.0</redisson.version>
