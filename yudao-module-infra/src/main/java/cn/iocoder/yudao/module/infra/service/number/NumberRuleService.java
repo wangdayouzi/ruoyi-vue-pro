@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.infra.dal.dataobject.number.NumberRuleDO;
 import cn.iocoder.yudao.module.infra.dal.mysql.number.NumberIssueMapper;
 import cn.iocoder.yudao.module.infra.dal.mysql.number.NumberRuleMapper;
 import jakarta.annotation.Resource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -145,7 +146,7 @@ public class NumberRuleService implements NumberRuleApi {
                 () -> issueLockedRule(ruleMapper.selectByCodeForUpdate(tenantId, code), code, bizId));
     }
 
-    @Resource private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Resource private JdbcTemplate jdbc;
     private static final String QC_RULE = "QC_REVIEW_REPORT";
 
     @Override

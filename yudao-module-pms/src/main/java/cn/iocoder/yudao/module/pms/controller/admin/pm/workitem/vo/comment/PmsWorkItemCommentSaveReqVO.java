@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 import lombok.Data;
 
 @Schema(description = "管理后台 - PMS 工作项评论新增/修改 Request VO")
@@ -28,5 +29,5 @@ public class PmsWorkItemCommentSaveReqVO {
     @Size(max = 2000, message = "评论内容不能超过 2000 个字符")
     private String content;
 
-    @Size(max=20) private java.util.List<@jakarta.validation.constraints.NotNull Long> mentionIds;
+    @Size(max=20) private List<@NotNull Long> mentionIds;
 }

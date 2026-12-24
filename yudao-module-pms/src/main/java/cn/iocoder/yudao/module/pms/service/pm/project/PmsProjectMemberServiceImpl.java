@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.pms.service.pm.project;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
+import cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil;
 import cn.iocoder.yudao.framework.common.util.collection.CollectionUtils;
 import cn.iocoder.yudao.framework.common.util.number.NumberUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -9,12 +10,16 @@ import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.member.PmsProj
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.member.PmsProjectMemberSaveReqVO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectMemberDO;
+import cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemDO;
 import cn.iocoder.yudao.module.pms.dal.mysql.pm.project.PmsProjectMemberMapper;
+import cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemMapper;
+import cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemStatusMapper;
 import cn.iocoder.yudao.module.pms.enums.pm.project.PmsProjectMemberLevelEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.project.PmsProjectStatusEnum;
 import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.enums.permission.RoleCodeEnum;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -63,7 +68,7 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
     @Resource
     private PermissionApi permissionApi;
     @Resource
-    private cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemMapper items;
+    private PmsWorkItemMapper items;
 
     @Override
     public List<Long> getActiveProjectIdListByUserId(Long userId) {
@@ -112,7 +117,7 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
         // 1.1 校验项目存在
         PmsProjectDO project = validateProjectExists(projectId);
         if (project.getProjectState() != null && !"ACTIVE".equals(project.getProjectState())) {
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("项目未处于进行中，暂不可编辑");
+            throw ServiceExceptionUtil.invalidParamException("项目未处于进行中，暂不可编辑");
         }
         // 1.2 超级管理员直接通过
         if (isSuperAdmin(userId)) {
@@ -370,7 +375,7 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
     public void lockActiveProject(Long projectId) {
         var current = projectService.getProjectForUpdate(projectId);
         if (current == null || current.getStatus() != 1 || !"ACTIVE".equals(current.getProjectState()))
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("项目不在进行中");
+            throw ServiceExceptionUtil.invalidParamException("项目不在进行中");
     }
 
     @Override
@@ -382,18 +387,18 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
     }
 
     @Resource
-    private cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemStatusMapper handlerStatuses;
+    private PmsWorkItemStatusMapper handlerStatuses;
 
     private void requireHandover(Long projectId, Long uid) {
         projectService.getProjectForUpdate(projectId);
         var states=handlerStatuses.selectListByProjectIdAndWorkItemType(projectId,3);
         boolean configured=states.stream().anyMatch(s -> uid.equals(s.getHandlerUserId()));
         var keys=states.stream().filter(s -> "TASK".equals(s.getHandlerMode())).map(s -> s.getFlowKey()).toList();
-        var pending=items.selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemDO>()
+        var pending=items.selectList(new QueryWrapper<PmsWorkItemDO>()
                 .select("assignee_user_id","reviewer_id","task_handlers")
                 .eq("project_id",projectId).eq("lifecycle_status",1).ne("status",3));
         if (configured || pending.stream().anyMatch(i -> uid.equals(i.getAssigneeUserId()) || uid.equals(i.getReviewerId())
                 || PmHandlers.parse(i.getTaskHandlers()).entrySet().stream().anyMatch(e -> keys.contains(e.getKey()) && uid.equals(e.getValue()))))
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请先交接未完成任务和状态处理职责");
+            throw ServiceExceptionUtil.invalidParamException("请先交接未完成任务和状态处理职责");
     }
 }

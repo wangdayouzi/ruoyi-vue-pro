@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.pms.service.pm.project;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.member.PmsProjectMemberRespVO;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.member.PmsProjectMemberSaveReqVO;
@@ -13,6 +14,7 @@ import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.enums.permission.RoleCodeEnum;
 import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -311,8 +313,8 @@ public class PmsProjectMemberServiceImplTest extends BaseDbUnitTest {
         when(projectService.getProject(project.getId())).thenReturn(project);
         projectMemberMapper.insert(randomProjectMemberDO(project.getId(), uid)
                 .setLevel(PmsProjectMemberLevelEnum.WRITE.getLevel()));
-        var error = org.junit.jupiter.api.Assertions.assertThrows(
-                cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+        var error = Assertions.assertThrows(
+                ServiceException.class,
                 () -> projectMemberService.validateProjectWritable(project.getId(), uid));
         assertEquals("项目未处于进行中，暂不可编辑", error.getMessage());
     }

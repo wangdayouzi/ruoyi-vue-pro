@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.project.PmsPro
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.project.PmsProjectSaveReqVO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectDO;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemStatusTypeEnum;
+import cn.iocoder.yudao.module.pms.service.pm.project.PmFields;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectFavoriteService;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectService;
@@ -191,8 +192,8 @@ public class PmsProjectController {
                 findAndThen(userMap, adminUserId, admin -> adminNames.add(admin.getNickname()));
             }
             if (!superAdmin && !managedProjectIds.contains(projectVO.getId())) {
-                projectVO.setFieldValues(cn.iocoder.yudao.module.pms.service.pm.project.PmFields.visibleValues(projectVO.getFieldSchema(),projectVO.getFieldValues()));
-                projectVO.setFieldSchema(cn.iocoder.yudao.module.pms.service.pm.project.PmFields.visibleSchema(projectVO.getFieldSchema()));
+                projectVO.setFieldValues(PmFields.visibleValues(projectVO.getFieldSchema(),projectVO.getFieldValues()));
+                projectVO.setFieldSchema(PmFields.visibleSchema(projectVO.getFieldSchema()));
             }
             var counts=summaries.getOrDefault(projectVO.getId(),new PmsWorkItemService.Summary(0,0,0,0));
             projectVO.setOverdueWorkItemCount(counts.overdue()).setAdminNames(adminNames).setMemberCount(memberCountMap.getOrDefault(projectVO.getId(), 0))

@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.server;
 
+import java.lang.reflect.Proxy;
+import java.util.function.Function;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectDO;
@@ -18,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfEnvironmentVariable(named="PMS_DRIVE_LOCAL",matches="true")
 class PmsHandlerLocalTest {
-    private static <T> T stub(Class<T> type, java.util.function.Function<String,Object> fn) {
-        return type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(),new Class<?>[]{type},
+    private static <T> T stub(Class<T> type, Function<String,Object> fn) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(),new Class<?>[]{type},
                 (obj,m,args)->fn.apply(m.getName())));
     }
     private void login(long id) {

@@ -85,8 +85,8 @@ public class PmsWorkbenchWorkItemRespVO {
     private String handlerName;
     private Boolean canHandle;
     private Long submittedBy;
-    private java.time.LocalDateTime completedAt;
-    private java.time.LocalDateTime originalEndTime;
+    private LocalDateTime completedAt;
+    private LocalDateTime originalEndTime;
     private String statusColor;
 
     private String businessSchema;

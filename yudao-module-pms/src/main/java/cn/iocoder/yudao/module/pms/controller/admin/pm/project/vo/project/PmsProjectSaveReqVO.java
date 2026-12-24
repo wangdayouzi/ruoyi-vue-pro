@@ -14,6 +14,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.util.date.DateUtils.FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND;
 
@@ -75,7 +76,7 @@ public class PmsProjectSaveReqVO {
     private Long templateId;
     private Integer templateVersion;
     private String taskPlan;
-    private java.util.Map<String,Long> statusHandlers;
+    private Map<String,Long> statusHandlers;
     private String fieldSchema;
     private String fieldValues;
     private String requestKey;

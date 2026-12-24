@@ -16,7 +16,10 @@ import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectFavoriteService;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectGroupService;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectServiceImpl;
+import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectTemplateService;
+import cn.iocoder.yudao.module.system.api.dept.DeptApi;
 import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
+import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
 import jakarta.annotation.Resource;
@@ -87,10 +90,10 @@ public class PmsWorkItemUserSortServiceImplTest extends BaseDbUnitTest {
     private PmsWorkItemWorkLogService workItemWorkLogService;
     @MockitoBean
     private PermissionApi permissionApi;
-    @MockitoBean private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
-    @MockitoBean private cn.iocoder.yudao.module.system.api.user.AdminUserApi fieldUsers;
+    @MockitoBean private DeptApi fieldDepartments;
+    @MockitoBean private AdminUserApi fieldUsers;
 
-    @MockitoBean private cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectTemplateService projectTemplates;
+    @MockitoBean private PmsProjectTemplateService projectTemplates;
 
     @BeforeEach
     public void before() {

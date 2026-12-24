@@ -129,8 +129,8 @@ public class PmsWorkItemRespVO {
     private String taskHandlers;
     private String handlerName;
     private Long submittedBy;
-    private java.time.LocalDateTime completedAt;
-    private java.time.LocalDateTime originalEndTime;
+    private LocalDateTime completedAt;
+    private LocalDateTime originalEndTime;
     private String fieldValues;
     private String fieldKeys;
     private String statusColor;

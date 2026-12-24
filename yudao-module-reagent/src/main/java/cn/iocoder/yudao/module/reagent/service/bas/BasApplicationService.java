@@ -25,7 +25,6 @@ import java.time.OffsetDateTime;
 import java.time.Year;
 import java.time.ZoneId;
 import java.util.*;
-import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -38,7 +37,6 @@ import static cn.iocoder.yudao.module.reagent.service.bas.ProjectMethodUsers.che
 @RequiredArgsConstructor
 public class BasApplicationService {
     private static final ZoneId TIME_ZONE = ZoneId.of("Asia/Shanghai");
-    private static final Pattern NUMBER = Pattern.compile("^(?:MS)?(\\d{2})(?:BAS|BIL)(\\d{4})$");
 
     private final OfficeConverter converter;
     private final BasApplicationMapper applications;
@@ -160,8 +158,10 @@ public class BasApplicationService {
                     || !readDetails(current.getDetails()).equals(readDetails(change.getBeforeDetails()))) {
                 throw exception(PROJECT_METHOD_CONFLICT, "原单据已变化，请刷新后再处理");
             }
+            BasApplicationDetailsVO after = readDetails(change.getAfterDetails());
+            requireSamePlatform(readDetails(current.getDetails()), after);
             change.setDesignationVersion(current.getDesignationVersion() + 1);
-            applyChange(current, change.getAfterNo(), readDetails(change.getAfterDetails()), change.getDesignationVersion());
+            applyChange(current, change.getAfterNo(), after, change.getDesignationVersion());
             change.setDecision("APPLIED");
         } else if ("REJECT".equals(request.action())) {
             if (request.note() == null || request.note().isBlank()) {
@@ -221,27 +221,18 @@ public class BasApplicationService {
         }
         boolean blindChange = !before.blind().equals(details.blind());
         boolean pending = blindChange || batchDirectorChange;
-        boolean platformChange = !before.platform().equals(details.platform());
+        requireSamePlatform(before, details);
         boolean sponsorChange = !Objects.equals(before.sponsorStudyNo(), details.sponsorStudyNo());
         boolean directorChange = !before.studyDirector().equals(details.studyDirector())
                 || !Objects.equals(before.studyDirectorId(), details.studyDirectorId());
         if (directorChange && !batchDirectorChange) {
             validateDirector(tenant, details);
         }
-        boolean regenerate = blindChange || platformChange || !before.studyType().equals(details.studyType())
+        boolean regenerate = blindChange || !before.studyType().equals(details.studyType())
                 || directorChange
                 || (sponsorChange && !"SA".equals(before.studyType()));
         boolean notify = regenerate || sponsorChange;
         String number = current.getBasNo().replaceFirst("-Blind$", "");
-        if (platformChange && !series(tenant, before.platform()).equals(series(tenant, details.platform()))) {
-            number = issueNumber(tenant, details.platform());
-        } else if (platformChange) {
-            var match = NUMBER.matcher(number);
-            if (!match.matches()) {
-                throw exception(PROJECT_METHOD_INVALID_REQUEST, "原项目号格式无法自动调整平台，请联系管理员");
-            }
-            number = platformNumber(details.platform(), Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)));
-        }
         if (details.blind()) {
             number += "-Blind";
         }
@@ -378,6 +369,12 @@ public class BasApplicationService {
         String sponsor = details.sponsorStudyNo() == null ? "" : details.sponsorStudyNo().strip();
         if ("SA".equals(details.studyType()) && (sponsor.isEmpty() || "NA".equalsIgnoreCase(sponsor))) {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "样品分析必须填写有效的申办方项目号");
+        }
+    }
+
+    private static void requireSamePlatform(BasApplicationDetailsVO before, BasApplicationDetailsVO after) {
+        if (!Objects.equals(before.platform(), after.platform())) {
+            throw exception(PROJECT_METHOD_INVALID_REQUEST, "项目号已生成，所属平台不可修改");
         }
     }
 

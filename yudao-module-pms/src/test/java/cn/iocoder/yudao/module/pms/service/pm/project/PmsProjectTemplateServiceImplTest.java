@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.pms.service.pm.project;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.template.PmsProjectTemplateSaveReqVO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectTemplateDO;
@@ -7,9 +8,14 @@ import cn.iocoder.yudao.module.pms.dal.mysql.pm.project.PmsProjectTemplateMapper
 import cn.iocoder.yudao.module.pms.enums.pm.project.PmsProjectTypeEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemStatusTypeEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemTypeEnum;
+import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
+import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import java.util.List;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE;
 import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServiceException;
@@ -34,8 +40,8 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
 
     @Resource
     private PmsProjectTemplateMapper projectTemplateMapper;
-    @org.springframework.test.context.bean.override.mockito.MockitoBean private cn.iocoder.yudao.module.system.api.permission.PermissionApi permissions;
-    @org.springframework.test.context.bean.override.mockito.MockitoBean private cn.iocoder.yudao.module.system.api.user.AdminUserApi users;
+    @MockitoBean private PermissionApi permissions;
+    @MockitoBean private AdminUserApi users;
 
     @Test
     public void testCreateProjectTemplate_success() {
@@ -145,10 +151,10 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
 
     @Test
     public void rejectInvalidPlanRows() {
-        for (String plan : java.util.List.of("invalid", "[{\"name\":\"A\",\"days\":-1}]",
+        for (String plan : List.of("invalid", "[{\"name\":\"A\",\"days\":-1}]",
                 "[{\"name\":\"A\",\"assignee\":1}]", "[{\"name\":\"A\",\"parentNo\":1}]",
                 "[{\"name\":\"A\"},{\"name\":\"B\",\"parentNo\":1},{\"name\":\"C\",\"parentNo\":2}]")) {
-            org.junit.jupiter.api.Assertions.assertThrows(cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+            Assertions.assertThrows(ServiceException.class,
                     () -> PmsProjectTemplateServiceImpl.validatePlan(plan, true));
         }
     }

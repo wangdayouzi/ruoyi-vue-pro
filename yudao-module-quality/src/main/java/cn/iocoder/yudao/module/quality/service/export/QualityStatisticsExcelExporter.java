@@ -5,7 +5,9 @@ import cn.iocoder.yudao.module.quality.service.statistics.QualityQuery;
 import cn.iocoder.yudao.module.quality.service.statistics.QualityQuery.Filter;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,7 +27,7 @@ public class QualityStatisticsExcelExporter {
     @Transactional(isolation=Isolation.REPEATABLE_READ,rollbackFor=Exception.class)
     public byte[] export(Filter request) throws IOException {
         Filter f=new Filter();
-        org.springframework.beans.BeanUtils.copyProperties(request,f);
+        BeanUtils.copyProperties(request,f);
         access.require("statistics:export");
         f.includeTrend=false;
         boolean full="FULL".equals(f.mode);
@@ -146,6 +148,6 @@ public class QualityStatisticsExcelExporter {
         sheet.createFreezePane(1,header+1);
         sheet.setDefaultColumnWidth(18);
         sheet.getRow(header).setHeightInPoints(34);
-        if(filter) sheet.setAutoFilter(new org.apache.poi.ss.util.CellRangeAddress(header,sheet.getLastRowNum(),0,columns-1));
+        if(filter) sheet.setAutoFilter(new CellRangeAddress(header,sheet.getLastRowNum(),0,columns-1));
     }
 }

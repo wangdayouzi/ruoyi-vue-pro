@@ -25,6 +25,8 @@ import cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemLabelDO
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemStatusDO;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemPriorityEnum;
 import cn.iocoder.yudao.module.pms.service.pm.iteration.PmsIterationService;
+import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService;
+import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemLabelService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemStatusService;
@@ -53,8 +55,10 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmFields;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -263,8 +267,8 @@ public class PmsWorkItemController {
         return fillWorkItemRespVOList(BeanUtils.toBean(workItems, PmsWorkItemRespVO.class));
     }
 
-    @jakarta.annotation.Resource private cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectService fieldProjects;
-    @jakarta.annotation.Resource private cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService fieldMembers;
+    @Resource private PmsProjectService fieldProjects;
+    @Resource private PmsProjectMemberService fieldMembers;
 
     private List<PmsWorkItemRespVO> fillWorkItemRespVOList(List<PmsWorkItemRespVO> workItems) {
         if (CollUtil.isEmpty(workItems)) {
@@ -284,10 +288,10 @@ public class PmsWorkItemController {
                 convertSetByFlatMap(workItems, PmsWorkItemRespVO::getLabelIds, List::stream));
         // 1.2 批量查询负责人和参与人用户
         Set<Long> userIds = convertSetByFlatMap(workItems, workItem -> Stream.concat(
-                Stream.of(workItem.getAssigneeUserId(), workItem.getReviewerId()).filter(java.util.Objects::nonNull),
+                Stream.of(workItem.getAssigneeUserId(), workItem.getReviewerId()).filter(Objects::nonNull),
                 memberUserIdListMap.getOrDefault(workItem.getId(), Collections.emptyList()).stream()));
         Map<Long, AdminUserRespDTO> userMap = adminUserApi.getUserMap(userIds);
-        Map<Long,String> restrictedSchemas=new java.util.HashMap<>();
+        Map<Long,String> restrictedSchemas=new HashMap<>();
         for (Long pid:convertSet(workItems,PmsWorkItemRespVO::getProjectId)) {
             var project=fieldProjects.getProject(pid);
             if (project!=null && project.getFieldSchema()!=null && !fieldMembers.hasProjectManagerPermission(pid,getLoginUserId()))
@@ -295,7 +299,7 @@ public class PmsWorkItemController {
         }
         // 2. 拼接工作项展示字段
         for (PmsWorkItemRespVO workItemVO : workItems) {
-            workItemVO.setFieldValues(cn.iocoder.yudao.module.pms.service.pm.project.PmFields.visibleValues(
+            workItemVO.setFieldValues(PmFields.visibleValues(
                     restrictedSchemas.get(workItemVO.getProjectId()),workItemVO.getFieldValues()));
             findAndThen(statusMap, workItemVO.getStatusId(), status -> workItemVO.setStatusName(status.getName()).setStatusColor(status.getColor()));
             findAndThen(iterationMap, workItemVO.getIterationId(),

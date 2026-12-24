@@ -21,6 +21,7 @@ import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemStatusTypeEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemTypeEnum;
 import cn.iocoder.yudao.module.pms.service.pm.iteration.PmsIterationService;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService;
+import cn.iocoder.yudao.module.system.api.dept.DeptApi;
 import cn.iocoder.yudao.module.system.api.notify.NotifyMessageSendApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
@@ -33,11 +34,13 @@ import java.util.Collections;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServiceException;
+import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServiceExceptionCode;
 import static cn.iocoder.yudao.framework.test.core.util.RandomUtils.randomLongId;
 import static cn.iocoder.yudao.module.pms.enums.ErrorCodeConstants.WORK_ITEM_STATUS_DEFAULT_CANNOT_DELETE;
 import static cn.iocoder.yudao.module.pms.enums.ErrorCodeConstants.WORK_ITEM_STATUS_INVALID;
 import static cn.iocoder.yudao.module.pms.enums.ErrorCodeConstants.WORK_ITEM_STATUS_NAME_DUPLICATE;
 import static cn.iocoder.yudao.module.pms.enums.ErrorCodeConstants.WORK_ITEM_STATUS_TRANSFER_INVALID;
+import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.BAD_REQUEST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -80,7 +83,7 @@ public class PmsWorkItemStatusServiceImplTest extends BaseDbUnitTest {
     private NotifyMessageSendApi notifyMessageSendApi;
     @MockitoBean
     private AdminUserApi adminUserApi;
-    @MockitoBean private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
+    @MockitoBean private DeptApi fieldDepartments;
 
     @Test
     public void testInitProjectWorkItemStatuses_success() {
@@ -267,15 +270,20 @@ public class PmsWorkItemStatusServiceImplTest extends BaseDbUnitTest {
                 .setStatus(PmsWorkItemStatusTypeEnum.PROCESSING.getType()).setProgress(0).setSort(1);
         workItemMapper.insert(workItem);
 
-        // 调用更新
-        workItemStatusService.updateWorkItemStatusConfig(new PmsWorkItemStatusConfigUpdateReqVO().setId(statusId)
-                .setName("已验收").setStatusType(PmsWorkItemStatusTypeEnum.COMPLETED.getType())
-                .setDescription("产品验收完成"), userId);
-        // 断言
-        assertEquals("已验收", workItemStatusMapper.selectById(statusId).getName());
-        assertEquals("产品验收完成", workItemStatusMapper.selectById(statusId).getDescription());
+        // 已关联任务时可以改名，但不能通过改分类绕过正常流转。
+        var update = new PmsWorkItemStatusConfigUpdateReqVO().setId(statusId)
+                .setName("等待复核").setStatusType(PmsWorkItemStatusTypeEnum.PROCESSING.getType())
+                .setDescription("等待产品复核");
+        workItemStatusService.updateWorkItemStatusConfig(update, userId);
+        assertEquals("等待复核", workItemStatusMapper.selectById(statusId).getName());
+        assertEquals("等待产品复核", workItemStatusMapper.selectById(statusId).getDescription());
         assertNull(workItemStatusMapper.selectById(statusId).getBoardName());
-        assertEquals(PmsWorkItemStatusTypeEnum.COMPLETED.getType(),
+
+        update.setStatusType(PmsWorkItemStatusTypeEnum.COMPLETED.getType());
+        var error = assertServiceExceptionCode(
+                () -> workItemStatusService.updateWorkItemStatusConfig(update, userId), BAD_REQUEST);
+        assertEquals("已有任务的状态不能直接更换所属分类，请先迁移任务", error.getMessage());
+        assertEquals(PmsWorkItemStatusTypeEnum.PROCESSING.getType(),
                 workItemMapper.selectById(workItem.getId()).getStatus());
     }
 
@@ -373,13 +381,21 @@ public class PmsWorkItemStatusServiceImplTest extends BaseDbUnitTest {
                 .setStatus(statuses.get(1).getStatusType()).setProgress(0).setSort(1);
         workItemMapper.insert(workItem);
 
-        // 调用
-        workItemStatusService.deleteWorkItemStatus(new PmsWorkItemStatusDeleteReqVO().setId(statuses.get(1).getId())
-                .setTransferStatusId(statuses.get(2).getId()), userId);
-        // 断言
+        // 跨分类迁移不能直接把进行中的任务改成已完成。
+        var request = new PmsWorkItemStatusDeleteReqVO().setId(statuses.get(1).getId())
+                .setTransferStatusId(statuses.get(2).getId());
+        var error = assertServiceExceptionCode(
+                () -> workItemStatusService.deleteWorkItemStatus(request, userId), BAD_REQUEST);
+        assertEquals("已有任务的状态不能直接更换所属分类，请先迁移任务", error.getMessage());
+        assertEquals(statuses.get(1).getId(), workItemMapper.selectById(workItem.getId()).getStatusId());
+
+        Long targetId = workItemStatusService.createWorkItemStatus(new PmsWorkItemStatusCreateReqVO()
+                .setProjectId(projectId).setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
+                .setName("等待复核").setStatusType(PmsWorkItemStatusTypeEnum.PROCESSING.getType()), userId);
+        workItemStatusService.deleteWorkItemStatus(request.setTransferStatusId(targetId), userId);
         assertNull(workItemStatusMapper.selectById(statuses.get(1).getId()));
-        assertEquals(statuses.get(2).getId(), workItemMapper.selectById(workItem.getId()).getStatusId());
-        assertEquals(statuses.get(2).getStatusType(), workItemMapper.selectById(workItem.getId()).getStatus());
+        assertEquals(targetId, workItemMapper.selectById(workItem.getId()).getStatusId());
+        assertEquals(statuses.get(1).getStatusType(), workItemMapper.selectById(workItem.getId()).getStatus());
     }
 
     @Test

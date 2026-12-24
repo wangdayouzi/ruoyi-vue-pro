@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.pms.controller.admin.pm.workitem.vo.status;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.util.List;
 import lombok.Data;
 
 @Schema(description = "管理后台 - PMS 更新工作项看板状态 Request VO")
@@ -17,8 +19,8 @@ public class PmsWorkItemStatusUpdateReqVO {
     private Long statusId;
 
     private Long revision;
-    @jakarta.validation.constraints.Size(max = 500) private String reason;
-    @jakarta.validation.constraints.Size(max = 5000)
-    private java.util.List<@jakarta.validation.constraints.NotNull Long> orderedIds;
-    @jakarta.validation.constraints.Size(max=100000) private String fieldValues;
+    @Size(max = 500) private String reason;
+    @Size(max = 5000)
+    private List<@NotNull Long> orderedIds;
+    @Size(max=100000) private String fieldValues;
 }

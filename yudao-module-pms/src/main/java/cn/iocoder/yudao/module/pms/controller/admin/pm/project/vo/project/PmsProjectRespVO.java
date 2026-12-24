@@ -95,8 +95,8 @@ public class PmsProjectRespVO {
     private Boolean restrictedTasks;
     private String noticePolicy;
     private String projectState;
-    private java.time.LocalDateTime actualStart;
-    private java.time.LocalDateTime actualEnd;
+    private LocalDateTime actualStart;
+    private LocalDateTime actualEnd;
     private String fieldSchema;
     private String fieldValues;
     private Long overdueWorkItemCount;

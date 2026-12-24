@@ -2,16 +2,22 @@ package cn.iocoder.yudao.module.pms.service.pm.project;
 
 import cn.hutool.core.util.ObjUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.template.PmsProjectTemplatePageReqVO;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.template.PmsProjectTemplateSaveReqVO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectTemplateDO;
 import cn.iocoder.yudao.module.pms.dal.mysql.pm.project.PmsProjectTemplateMapper;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemTypeEnum;
+import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
+import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -35,17 +41,17 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
 
     @Resource
     private PmsProjectTemplateMapper projectTemplateMapper;
-    @Resource private cn.iocoder.yudao.module.system.api.permission.PermissionApi permissions;
-    @Resource private cn.iocoder.yudao.module.system.api.user.AdminUserApi users;
+    @Resource private PermissionApi permissions;
+    @Resource private AdminUserApi users;
 
     private Long scope() {
-        Long uid = cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId();
+        Long uid = SecurityFrameworkUtils.getLoginUserId();
         if (uid==null || permissions.hasAnyRoles(uid,"super_admin","tenant_admin")) return null;
         var user=users.getUser(uid);
         return user==null || user.getDeptId()==null ? -1L : user.getDeptId();
     }
     private boolean maintenance() {
-        Long uid = cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId();
+        Long uid = SecurityFrameworkUtils.getLoginUserId();
         return uid==null || permissions.hasAnyPermissions(uid,"pms:pm:project-template:update","pms:pm:project-template:create");
     }
     private void writable(Long department) {
@@ -67,7 +73,7 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
     }
 
     @Override
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void updateProjectTemplate(PmsProjectTemplateSaveReqVO updateReqVO) {
         // 1. 校验模板存在、名称和协作配置
         writable(validateProjectTemplateExists(updateReqVO.getId()).getDepartmentId());
@@ -169,7 +175,7 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
                     throw exception(PROJECT_TEMPLATE_CONFIG_INVALID,"请检查任务「"+row.name()+"」的处理角色");
             }
             if (row.fieldKeys()==null) continue;
-            var keys=cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseArray(row.fieldKeys(),String.class);
+            var keys=JsonUtils.parseArray(row.fieldKeys(),String.class);
             if (keys==null || keys.stream().anyMatch(k->!fields.containsKey(k) || !fields.get(k).selectedOnly()))
                 throw exception(PROJECT_TEMPLATE_CONFIG_INVALID,row.name()+" 包含不可用的指定字段");
         }
@@ -233,7 +239,7 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
         }
         List<PmsProjectServiceImpl.PlanRow> rows;
         try {
-            rows = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseArray(plan, PmsProjectServiceImpl.PlanRow.class);
+            rows = JsonUtils.parseArray(plan, PmsProjectServiceImpl.PlanRow.class);
         } catch (RuntimeException e) {
             throw exception(PROJECT_TEMPLATE_CONFIG_INVALID, "任务计划格式错误");
         }
@@ -256,7 +262,7 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
             if (row.fixedDate()!=null) {
                 try {
                     if (template || row.fixedDate().length()!=10) throw new IllegalArgumentException();
-                    java.time.LocalDate.parse(row.fixedDate());
+                    LocalDate.parse(row.fixedDate());
                 } catch (RuntimeException ex) {
                     throw exception(PROJECT_TEMPLATE_CONFIG_INVALID,"第 "+(i+1)+" 行的固定日期无效");
                 }

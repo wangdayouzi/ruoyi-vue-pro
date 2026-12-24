@@ -1,5 +1,8 @@
 package cn.iocoder.yudao.server;
 
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import java.lang.reflect.Proxy;
+import java.util.function.Function;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
@@ -10,6 +13,8 @@ import cn.iocoder.yudao.module.pms.service.pm.project.*;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.content.*;
+import cn.iocoder.yudao.module.kb.search.KbSearchSettings;
+import cn.iocoder.yudao.module.kb.space.KbCoverImages;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
 import cn.iocoder.yudao.module.kb.node.*;
 import cn.iocoder.yudao.module.kb.dal.postgresql.*;
@@ -35,7 +40,9 @@ import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.function.UnaryOperator;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -45,8 +52,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 @EnabledIfEnvironmentVariable(named="PMS_DRIVE_LOCAL",matches="true")
 class PmsDriveLocalTest {
-    private static <T> T stub(Class<T> type, java.util.function.Function<String,Object> fn) {
-        return type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(),new Class<?>[]{type},
+    private static <T> T stub(Class<T> type, Function<String,Object> fn) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(),new Class<?>[]{type},
                 (obj,m,args)->fn.apply(m.getName())));
     }
     private void login(long id) {
@@ -60,7 +67,7 @@ class PmsDriveLocalTest {
         configuration.addMapper(KbLabelMapper.class);
         configuration.addMapper(KbSpaceGroupMapper.class);
         configuration.addMapper(KbAuditMapper.class);
-        for(var res:new org.springframework.core.io.support.PathMatchingResourcePatternResolver().getResources("classpath*:mapper/kb/*.xml")) {
+        for(var res:new PathMatchingResourcePatternResolver().getResources("classpath*:mapper/kb/*.xml")) {
             try(var input=res.getInputStream()) {
                 new MybatisXMLMapperBuilder(input,configuration,res.toString(),configuration.getSqlFragments()).parse();
             }
@@ -73,7 +80,9 @@ class PmsDriveLocalTest {
             default -> null;
         });
         var identity=new KbIdentityService(store,users,stub(PermissionApi.class,m->false));
-        var spaces=new KbSpaceService(store,identity);
+        var covers = new KbCoverImages(url -> Files.isRegularFile(root.resolve(url.substring(1))),
+                UnaryOperator.identity());
+        var spaces = new KbSpaceService(store, identity, covers, new KbSearchSettings());
         var records=new KbNodeStore(mapper.getMapper(KbNodeMapper.class));
         var nodes=new KbNodeService(records,store,spaces);
         var docs=new KbDocumentService(new KbDocumentStore(mapper.getMapper(KbDocumentMapper.class)),records,nodes,store,spaces,identity,

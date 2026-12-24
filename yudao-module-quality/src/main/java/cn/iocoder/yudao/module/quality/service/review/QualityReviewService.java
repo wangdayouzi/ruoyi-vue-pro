@@ -12,13 +12,17 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.DigestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Date;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.stream.Stream;
 
 import static cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.*;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
@@ -114,7 +118,7 @@ public class QualityReviewService {
                 WHERE r.tenant_id=? AND r.status='CONFIRMED' AND r.deleted=0 AND v.status='EFFECTIVE'
                   AND r.project_id IN (
                 """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY r.project_id, right(r.report_no,3) DESC, r.id DESC",
-                java.util.stream.Stream.concat(java.util.stream.Stream.of(access.tenant()),ids.stream()).toArray());
+                Stream.concat(Stream.of(access.tenant()),ids.stream()).toArray());
         return Map.of("list",page.getList(),"total",page.getTotal(),"defaults",defaults);
     }
 
@@ -301,7 +305,7 @@ public class QualityReviewService {
 
     private Response signed(Response response) {
         return new Response(true,response.userIds(),null,true,response.names(),access.actor(),name(access.actor()),
-                java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+                LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
     }
 
     private static Snapshot withResponse(Snapshot base,Response response) {
@@ -349,7 +353,7 @@ public class QualityReviewService {
         return new Detail(r,version);
     }
 
-    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public Detail replyDetail(long id) {
         return assigned(id,false);
     }

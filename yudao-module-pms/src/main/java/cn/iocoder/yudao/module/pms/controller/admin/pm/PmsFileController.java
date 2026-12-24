@@ -1,11 +1,13 @@
 package cn.iocoder.yudao.module.pms.controller.admin.pm;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.module.pms.service.pm.project.*;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemServiceImpl.Change;
 import lombok.RequiredArgsConstructor;
+import org.apache.tika.Tika;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.*;
@@ -33,7 +35,7 @@ public class PmsFileController {
     private final JdbcTemplate db;
     private final PmsProjectMemberService members;
     private final ApplicationEventPublisher events;
-    private final cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService security;
+    private final SecurityFrameworkService security;
     private final ObjectProvider<PmsKbPort> kb;
     private static final String WRITE="@ss.hasPermission('pms:pm:work-item:query') and @ss.hasPermission('pms:pm:work-item:update')";
     private static final int MAX=20*1024*1024;
@@ -182,7 +184,7 @@ public class PmsFileController {
             default -> "ppt/presentation.xml";
         };
         boolean types=false, document=false;
-        try(var archive=new ZipInputStream(new java.io.ByteArrayInputStream(bytes))) {
+        try(var archive=new ZipInputStream(new ByteArrayInputStream(bytes))) {
             byte[] buffer=new byte[8192];
             long total=0;
             int entries=0;
@@ -203,7 +205,7 @@ public class PmsFileController {
         }
     }
     private String detect(byte[] data,String filename) {
-        String type=new org.apache.tika.Tika().detect(data);
+        String type=new Tika().detect(data);
         boolean valid=switch(ext(filename)) {
             case "pdf" -> type.equals("application/pdf");
             case "png","gif","webp","bmp" -> type.equals("image/"+ext(filename));

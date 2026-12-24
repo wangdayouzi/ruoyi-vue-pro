@@ -3,11 +3,13 @@ package cn.iocoder.yudao.module.pms.service.pm.project;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.project.PmsProjectOverviewRespVO;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.project.PmsProjectPageReqVO;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.project.vo.project.PmsProjectSaveReqVO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectDO;
+import cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectTemplateDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemDO;
 import cn.iocoder.yudao.module.pms.dal.mysql.pm.project.PmsProjectMapper;
 import cn.iocoder.yudao.module.pms.enums.pm.project.PmsProjectSceneTypeEnum;
@@ -15,9 +17,12 @@ import cn.iocoder.yudao.module.pms.enums.pm.project.PmsProjectStatusEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemStatusTypeEnum;
 import cn.iocoder.yudao.module.pms.service.pm.iteration.PmsIterationService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemService;
+import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemServiceImpl;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemStatusService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemWorkLogService;
+import cn.iocoder.yudao.module.system.api.dept.DeptApi;
 import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
+import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.enums.permission.RoleCodeEnum;
 import jakarta.annotation.Resource;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.iteration.vo.PmsIterationSaveReqVO;
@@ -29,6 +34,7 @@ import cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemBoardMapper;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemStatusDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemBoardDO;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -42,6 +48,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.filterList;
@@ -70,10 +79,10 @@ public class PmsProjectServiceImpl implements PmsProjectService {
 
     @Resource
     private PmsProjectMapper projectMapper;
-    @Resource private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
-    @Resource private cn.iocoder.yudao.module.system.api.user.AdminUserApi fieldUsers;
+    @Resource private DeptApi fieldDepartments;
+    @Resource private AdminUserApi fieldUsers;
     @Resource private PmsProjectTemplateService projectTemplates;
-    @Resource private org.springframework.context.ApplicationEventPublisher events;
+    @Resource private ApplicationEventPublisher events;
     @Resource private PmsWorkItemStatusMapper statuses;
     @Resource private PmsWorkItemBoardMapper boards;
 
@@ -112,10 +121,10 @@ public class PmsProjectServiceImpl implements PmsProjectService {
         }
         if (saveReqVO.getTemplateId()!=null) {
             var template=projectTemplates.getProjectTemplate(saveReqVO.getTemplateId());
-            if (saveReqVO.getTaskPlan()!=null && !java.util.Objects.equals(saveReqVO.getTemplateVersion(),template.getVersionNo()))
+            if (saveReqVO.getTaskPlan()!=null && !Objects.equals(saveReqVO.getTemplateVersion(),template.getVersionNo()))
                 throw invalidParamException("项目模板已更新，请重新选择模板并核对任务");
             project.setFieldSchema(template.getFieldSchema()).setTemplateSnapshot(
-                    cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(template));
+                    JsonUtils.toJsonString(template));
         }
         PmFields.schema(project.getFieldSchema(),null);
         project.setFieldValues(PmFields.values(project.getFieldSchema(),"project",null,null,project.getFieldValues(),"create",project.getName()));
@@ -152,9 +161,9 @@ public class PmsProjectServiceImpl implements PmsProjectService {
         updateObj.setFieldValues(PmFields.values(schema,"project",null,project.getFieldValues(),updateObj.getFieldValues(),"edit",project.getName()));
         if (Boolean.TRUE.equals(updateObj.getRestrictedTasks()) || (updateObj.getRestrictedTasks() == null
                 && Boolean.TRUE.equals(project.getRestrictedTasks()))) updateObj.setOpenStatus(false);
-        if (!java.util.Objects.equals(schema,project.getFieldSchema()) ||
-                !java.util.Objects.equals(project.getFieldValues(),updateObj.getFieldValues())) {
-            events.publishEvent(new cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemServiceImpl.Change(
+        if (!Objects.equals(schema,project.getFieldSchema()) ||
+                !Objects.equals(project.getFieldValues(),updateObj.getFieldValues())) {
+            events.publishEvent(new PmsWorkItemServiceImpl.Change(
                     project.getId(),null,userId,"fields",null,project.getFieldSchema()+" "+project.getFieldValues()
                     +" → "+schema+" "+updateObj.getFieldValues()));
         }
@@ -238,7 +247,7 @@ public class PmsProjectServiceImpl implements PmsProjectService {
         projectMemberService.validateProjectReadable(id, userId);
         // 1.2 查询项目内生命周期正常的工作项
         List<PmsWorkItemDO> workItems = workItemService.getWorkItemList(new PmsWorkItemPageReqVO().setProjectId(id).setLeavesOnly(true), userId);
-        var parents = workItems.stream().map(PmsWorkItemDO::getParentId).collect(java.util.stream.Collectors.toSet());
+        var parents = workItems.stream().map(PmsWorkItemDO::getParentId).collect(Collectors.toSet());
         var leaves = workItems.stream().filter(it -> !parents.contains(it.getId())).toList();
 
         // 2. 统计工作项状态和类型
@@ -445,7 +454,7 @@ public class PmsProjectServiceImpl implements PmsProjectService {
                           Integer parentNo, Long assignee, Long reviewer, String fieldKeys, String fieldValues, Integer priority, String description, Map<String,Long> handlers, Map<String,String> handlerRoles) {}
 
     private void applyTemplate(PmsProjectDO project, PmsProjectSaveReqVO req, Long uid) {
-        var template = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(project.getTemplateSnapshot(),cn.iocoder.yudao.module.pms.dal.dataobject.pm.project.PmsProjectTemplateDO.class);
+        var template = JsonUtils.parseObject(project.getTemplateSnapshot(),PmsProjectTemplateDO.class);
         if (template == null || template.getStatus() != 0 || !template.getItemTypes().contains(3))
             throw invalidParamException("请选择已启用的任务模板");
         Long pid = project.getId();
@@ -485,7 +494,7 @@ public class PmsProjectServiceImpl implements PmsProjectService {
         var snapshot = new PmsProjectDO().setId(pid).setPlanSnapshot(plan);
 
         projectMapper.updateById(snapshot);
-        Map<String,Long> phases = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String,Long> phases = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         List<Long> ids = new ArrayList<>();
         for (PlanRow row : rows) {
             if (row.reviewRole() != null && !row.reviewRole().isBlank() && row.reviewer() == null)

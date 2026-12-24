@@ -18,9 +18,12 @@ import cn.iocoder.yudao.module.pms.service.pm.iteration.PmsIterationService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemStatusService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemWorkLogService;
+import cn.iocoder.yudao.module.system.api.dept.DeptApi;
 import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
+import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -77,8 +80,8 @@ public class PmsProjectServiceImplTest extends BaseDbUnitTest {
     private PmsWorkItemWorkLogService workItemWorkLogService;
     @MockitoBean
     private PermissionApi permissionApi;
-    @MockitoBean private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
-    @MockitoBean private cn.iocoder.yudao.module.system.api.user.AdminUserApi fieldUsers;
+    @MockitoBean private DeptApi fieldDepartments;
+    @MockitoBean private AdminUserApi fieldUsers;
 
     @MockitoBean private PmsProjectTemplateService projectTemplates;
 
@@ -309,7 +312,7 @@ public class PmsProjectServiceImplTest extends BaseDbUnitTest {
         PmsWorkItemDO completedWorkItem = randomWorkItemDO(randomLongId(),
                 PmsWorkItemTypeEnum.REQUIREMENT.getType(), PmsWorkItemStatusTypeEnum.COMPLETED.getType(), 3);
         // mock 方法
-        when(workItemService.getWorkItemList(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(userId)))
+        when(workItemService.getWorkItemList(ArgumentMatchers.any(), ArgumentMatchers.eq(userId)))
                 .thenReturn(Arrays.asList(pendingWorkItem, processingWorkItem, completedWorkItem));
 
         // 调用

@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -55,7 +56,7 @@ public class OfficeSourceController implements OnlyOfficeConverter.Sources {
             return ResponseEntity.notFound().build();
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .contentType(org.springframework.http.MediaType.APPLICATION_OCTET_STREAM)
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .body(Base64.getDecoder().decode(data));
     }
 }

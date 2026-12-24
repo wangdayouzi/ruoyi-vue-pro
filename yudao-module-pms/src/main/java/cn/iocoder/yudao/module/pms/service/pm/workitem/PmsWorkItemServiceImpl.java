@@ -1,9 +1,14 @@
 package cn.iocoder.yudao.module.pms.service.pm.workitem;
 
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
+import cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemStatusMapper;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmFields;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmHandlers;
 import cn.hutool.core.collection.CollUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Objects;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
 import cn.hutool.core.lang.Assert;
@@ -46,12 +51,14 @@ import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemStatusTypeEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemTypeEnum;
 import cn.iocoder.yudao.module.pms.service.pm.iteration.PmsIterationService;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService;
+import cn.iocoder.yudao.module.system.api.dept.DeptApi;
 import cn.iocoder.yudao.module.system.api.notify.NotifyMessageSendApi;
 import cn.iocoder.yudao.module.system.api.notify.dto.NotifySendSingleToUserReqDTO;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import com.google.common.collect.Maps;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -98,9 +105,9 @@ import static cn.iocoder.yudao.module.pms.enums.MessageTemplateConstants.WORK_IT
 public class PmsWorkItemServiceImpl implements PmsWorkItemService {
 
     @Resource
-    private cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemStatusMapper statusMapper;
+    private PmsWorkItemStatusMapper statusMapper;
     @Resource
-    private org.springframework.context.ApplicationEventPublisher events;
+    private ApplicationEventPublisher events;
     @Resource
     private PmsWorkItemBoardService boardService;
 
@@ -135,7 +142,7 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
     private NotifyMessageSendApi notifyMessageSendApi;
     @Resource
     private AdminUserApi adminUserApi;
-    @Resource private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
+    @Resource private DeptApi fieldDepartments;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -376,7 +383,7 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
         }
         var source=statusMapper.selectById(workItem.getStatusId());
         if (source!=null && source.getAllowedNext()!=null && !source.getAllowedNext().isBlank()
-                && !java.util.Arrays.asList(source.getAllowedNext().split(",")).contains(status.getFlowKey())
+                && !Arrays.asList(source.getAllowedNext().split(",")).contains(status.getFlowKey())
                 ) throw invalidParamException("请按项目设置的流转目标操作");
         transition(workItem, status, userId, updateReqVO.getReason(), maxSort == null ? 1 : maxSort + 1);
         // 先按拖入时的目标列校验顺序，汇总可能把主任务移入或移出同一列。
@@ -1164,8 +1171,8 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
         for (String value:new String[]{req.getFieldValue(),req.getFieldEnd()}) {
             if (StrUtil.isBlank(value)) continue;
             try {
-                if (field.type().equals("date")) java.time.LocalDate.parse(value);
-                if (Set.of("integer","number").contains(field.type())) new java.math.BigDecimal(value);
+                if (field.type().equals("date")) LocalDate.parse(value);
+                if (Set.of("integer","number").contains(field.type())) new BigDecimal(value);
             } catch (RuntimeException e) { throw invalidParamException("请检查筛选范围"); }
         }
     }
@@ -1297,7 +1304,7 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
         if (item.getReviewerId()!=null || item.getSubmittedBy()!=null || !PmHandlers.parse(item.getTaskHandlers()).isEmpty())
             throw invalidParamException("主任务只汇总状态，请先将指定处理人移到独立任务");
         var keys = item.getFieldKeys()==null ? List.<String>of() :
-                cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseArray(item.getFieldKeys(),String.class);
+                JsonUtils.parseArray(item.getFieldKeys(),String.class);
         for (var field : PmFields.schema(project.getFieldSchema(),null).values()) {
             if ("task".equals(field.scope()) && !field.disabled() && (!field.selectedOnly() || keys.contains(field.id()))
                     && ("done".equals(field.required()) || "review".equals(field.required())))
@@ -1309,7 +1316,7 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
     private void refreshParent(Long pid, Long actor) {
         if (pid==null) return;
         var parent=validateWorkItemExists(pid);
-        var children=workItemMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<PmsWorkItemDO>()
+        var children=workItemMapper.selectList(new LambdaQueryWrapper<PmsWorkItemDO>()
                 .eq(PmsWorkItemDO::getProjectId,parent.getProjectId()).eq(PmsWorkItemDO::getParentId,pid)
                 .eq(PmsWorkItemDO::getLifecycleStatus,PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus()));
         boolean summary=!children.isEmpty();

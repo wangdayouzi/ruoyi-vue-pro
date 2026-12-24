@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.pms.service.pm.iteration;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
 import cn.iocoder.yudao.module.pms.controller.admin.pm.iteration.vo.PmsIterationOverviewRespVO;
@@ -22,14 +23,17 @@ import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemActivityServic
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemWorkLogService;
 import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServiceException;
@@ -104,7 +108,7 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
         PmsIterationSaveReqVO reqVO = randomPojo(PmsIterationSaveReqVO.class,
                 item -> item.setId(iteration.getId()).setProjectId(iteration.getProjectId())
                 .setName("第二期迭代").setOwnerUserId(randomLongId()).setTarget("交付第二期")
-                .setStartTime(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)).setEndTime(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusDays(10)));
+                .setStartTime(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS)).setEndTime(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS).plusDays(10)));
 
         // 调用
         iterationService.updateIteration(reqVO, userId);
@@ -125,7 +129,7 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
         when(projectMemberService.validateProjectWritable(iteration.getProjectId(), userId))
                 .thenReturn(randomProjectDO(iteration.getProjectId()));
         // 准备参数
-        LocalDateTime startTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        LocalDateTime startTime = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         PmsIterationStartReqVO reqVO = new PmsIterationStartReqVO().setId(iteration.getId())
                 .setStartTime(startTime).setEndTime(startTime.plusDays(14));
 
@@ -148,7 +152,7 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
         when(projectMemberService.validateProjectWritable(iteration.getProjectId(), userId))
                 .thenReturn(randomProjectDO(iteration.getProjectId()));
         // 准备参数
-        LocalDateTime startTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        LocalDateTime startTime = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         PmsIterationStartReqVO reqVO = new PmsIterationStartReqVO().setId(iteration.getId())
                 .setStartTime(startTime).setEndTime(startTime.plusDays(14));
 
@@ -236,7 +240,7 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
     public void testGetIterationOverview_success() {
         // mock 数据
         Long userId = randomLongId();
-        LocalDateTime iterationStartTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).minusDays(2).toLocalDate().atStartOfDay();
+        LocalDateTime iterationStartTime = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS).minusDays(2).toLocalDate().atStartOfDay();
         PmsIterationDO iteration = randomIterationDO(randomLongId(), PmsIterationStatusEnum.ACTIVE.getStatus())
                 .setStartTime(iterationStartTime).setEndTime(iterationStartTime.plusDays(4));
         iterationMapper.insert(iteration);
@@ -251,7 +255,7 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
         workLog.setWorkItemId(pendingWorkItem.getId());
         workLog.setActualHours(3);
         workLog.setRemainingHours(5);
-        workLog.setCreateTime(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).withHour(10));
+        workLog.setCreateTime(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS).withHour(10));
         when(workItemWorkLogService.getWorkItemWorkLogListByWorkItemIds(ArgumentMatchers.<Long>anyCollection()))
                 .thenReturn(Collections.singletonList(workLog));
         when(workItemActivityService.getWorkItemActivityListByWorkItemIds(anyCollection(), anyInt()))
@@ -302,7 +306,7 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
     // ========== 随机对象 ==========
 
     private static PmsIterationSaveReqVO randomIterationSaveReqVO(Long projectId) {
-        LocalDateTime startTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusDays(1);
+        LocalDateTime startTime = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS).plusDays(1);
         return randomPojo(PmsIterationSaveReqVO.class,
                 item -> item.setId(null).setProjectId(projectId).setName("第一期迭代")
                 .setOwnerUserId(randomLongId()).setTarget("交付第一期").setDescription("迭代说明")
@@ -323,7 +327,7 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
     private static PmsWorkItemDO randomWorkItemDO(Integer type, Integer status) {
         PmsWorkItemDO workItem = randomPojo(PmsWorkItemDO.class, item -> item.setId(randomLongId()).setType(type)
                 .setStatus(status).setSerialNumber(1).setName("测试工作项"));
-        workItem.setUpdateTime(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+        workItem.setUpdateTime(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS));
         return workItem;
     }
 
@@ -331,11 +335,11 @@ public class PmsIterationServiceImplTest extends BaseDbUnitTest {
     @Test
     public void categoryNamesAreUniqueWithinProject() {
         Long user = randomLongId(), project = randomLongId(), other = randomLongId();
-        for (Long id : java.util.List.of(project, other)) {
+        for (Long id : List.of(project, other)) {
             when(projectMemberService.validateProjectWritable(id, user)).thenReturn(randomProjectDO(id));
             Long key = iterationService.createIteration(new PmsIterationSaveReqVO().setProjectId(id).setName("  QA "), user);
             assertEquals("QA", iterationMapper.selectById(key).getName());
-            org.junit.jupiter.api.Assertions.assertThrows(cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+            Assertions.assertThrows(ServiceException.class,
                     () -> iterationService.createIteration(new PmsIterationSaveReqVO().setProjectId(id).setName("qa"), user));
         }
     }

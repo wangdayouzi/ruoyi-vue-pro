@@ -65,7 +65,7 @@ public class PmsOperationsController {
         if ("FINISHED".equals(state)) {
             if (!members.hasProjectOwnerPermission(projectId,getLoginUserId())) throw invalidParamException("只有项目负责人可以结项");
             var active = tasks.getActiveWorkItemListByProjectId(projectId);
-            Set<Long> parents = new java.util.HashSet<>();
+            Set<Long> parents = new HashSet<>();
             active.forEach(task -> parents.add(task.getParentId()));
             var blockers = active.stream().filter(task -> task.getStatus()!=3 || parents.contains(task.getId()) && !Boolean.TRUE.equals(task.getSummaryTask()))
                     .limit(10).map(task -> "#" + task.getSerialNumber() + " " + task.getName()).toList();

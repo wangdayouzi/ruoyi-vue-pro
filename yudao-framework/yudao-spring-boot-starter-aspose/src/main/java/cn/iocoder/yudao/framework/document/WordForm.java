@@ -6,6 +6,7 @@ import java.io.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /** 现有 Word 表单的编辑会话。每份文件单独打开，禁止跨请求共享。 */
@@ -109,7 +110,7 @@ public final class WordForm {
     }
 
     public void compactTable() {
-        Table table = java.util.Objects.requireNonNull(targetTable, "请先填充表格");
+        Table table = Objects.requireNonNull(targetTable, "请先填充表格");
         for (var node : table.getChildNodes(NodeType.CELL, true)) {
             Cell cell = (Cell) node;
             cell.getCellFormat().setTopPadding(0);

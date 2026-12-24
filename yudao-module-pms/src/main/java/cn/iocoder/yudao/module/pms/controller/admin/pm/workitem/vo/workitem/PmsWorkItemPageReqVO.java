@@ -6,8 +6,10 @@ import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemLifecycleStatusE
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemPriorityEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemStatusTypeEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemTypeEnum;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.util.List;
@@ -84,10 +86,10 @@ public class PmsWorkItemPageReqVO extends PageParam {
     private Boolean overdue;
     private Boolean reviewOnly;
     private Boolean boardChildren;
-    @com.fasterxml.jackson.annotation.JsonIgnore private Long viewerId;
+    @JsonIgnore private Long viewerId;
     private Boolean leavesOnly;
-    @jakarta.validation.constraints.Size(max=64) private String fieldId;
-    @jakarta.validation.constraints.Size(max=255) private String fieldValue;
-    @jakarta.validation.constraints.Size(max=64) private String fieldEnd;
-    @com.fasterxml.jackson.annotation.JsonIgnore private String fieldType;
+    @Size(max=64) private String fieldId;
+    @Size(max=255) private String fieldValue;
+    @Size(max=64) private String fieldEnd;
+    @JsonIgnore private String fieldType;
 }

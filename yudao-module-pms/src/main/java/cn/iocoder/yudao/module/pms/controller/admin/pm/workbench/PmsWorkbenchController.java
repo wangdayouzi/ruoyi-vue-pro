@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.pms.controller.admin.pm.workbench;
 
+import cn.iocoder.yudao.module.pms.service.pm.iteration.PmsIterationService;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmFields;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
@@ -31,8 +32,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
@@ -50,7 +53,7 @@ public class PmsWorkbenchController {
     @Resource
     private PmsWorkbenchService workbenchService;
     @Resource
-    private cn.iocoder.yudao.module.pms.service.pm.iteration.PmsIterationService iterationService;
+    private PmsIterationService iterationService;
     @Resource
     private PmsProjectService projectService;
     @Resource
@@ -87,10 +90,10 @@ public class PmsWorkbenchController {
         Map<Long, Long> creatorUserIdMap = convertMap(pageResult.getList(), PmsWorkItemDO::getId,
                 workItem -> NumberUtils.parseLong(workItem.getCreator()));
         var categories = iterationService.getIterationMap(pageResult.getList().stream()
-                .map(PmsWorkItemDO::getIterationId).filter(java.util.Objects::nonNull).distinct().toList());
+                .map(PmsWorkItemDO::getIterationId).filter(Objects::nonNull).distinct().toList());
         var sourceById = convertMap(pageResult.getList(), PmsWorkItemDO::getId, row -> row);
         // 跨项目列表只显示普通成员可见的业务字段。
-        var publicSchemas = new java.util.HashMap<Long, String>();
+        var publicSchemas = new HashMap<Long, String>();
         projectMap.forEach((id, project) -> publicSchemas.put(id, PmFields.visibleSchema(project.getFieldSchema())));
         // 3. 转换响应 VO，并拼接项目、状态、用户及写权限
         List<PmsWorkbenchWorkItemRespVO> workItemVOList = BeanUtils.toBean(pageResult.getList(),
@@ -105,7 +108,7 @@ public class PmsWorkbenchController {
                         itemVO.setBusinessKeys(PmFields.visibleKeys(project.getFieldSchema(), source.getFieldKeys()));
                     }
                     findAndThen(categories, itemVO.getIterationId(), category -> {
-                        if (java.util.Objects.equals(category.getProjectId(), itemVO.getProjectId())) {
+                        if (Objects.equals(category.getProjectId(), itemVO.getProjectId())) {
                             itemVO.setIterationName(category.getName());
                         }
                     });

@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.pms.job.pm;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.quartz.core.handler.JobHandler;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
@@ -11,10 +12,12 @@ import cn.iocoder.yudao.module.system.api.dingtalk.dto.DingTalkMessageSendReqDTO
 import cn.iocoder.yudao.module.system.api.mail.MailSendApi;
 import cn.iocoder.yudao.module.system.api.mail.dto.MailSendSingleToUserReqDTO;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
@@ -24,7 +27,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 @RequiredArgsConstructor
 public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard {
     private final JdbcTemplate db;
-    private final org.springframework.beans.factory.ObjectProvider<DingTalkNotificationQueue> ding;
+    private final ObjectProvider<DingTalkNotificationQueue> ding;
     private final MailSendApi mail;
     @Value("${pms.pm.notifications.enabled:false}") private boolean enabled;
     @Value("${pms.pm.notifications.web-url:}") private String web;
@@ -81,7 +84,7 @@ public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard
                 and (w.end_time<now() or w.end_time::date=current_date+1)
                 """,tenant());
         for (var row:rows) {
-            LocalDateTime due=((java.sql.Timestamp)row.get("end_time")).toLocalDateTime();
+            LocalDateTime due=((Timestamp)row.get("end_time")).toLocalDateTime();
             String kind=due.isBefore(LocalDateTime.now())?"late":"due";
             String key=kind+"."+row.get("id")+"."+LocalDate.now();
             Set<Long> users=new HashSet<>();
@@ -164,7 +167,7 @@ public class PmsNotificationJob implements JobHandler, DingTalkNotificationGuard
                             .setTemplateCode("pms_task").setTemplateParams(Map.of("subject",title,"link",app,"pcLink",pc)));
                 }
                 finish(id,"QUEUED",log,null);
-            } catch (cn.iocoder.yudao.framework.common.exception.ServiceException ex) {
+            } catch (ServiceException ex) {
                 finish(id,"FAILED",null,ex.getMessage());
             } catch (RuntimeException ex) {
                 finish(id,"UNKNOWN",null,ex.getClass().getSimpleName());

@@ -1,10 +1,14 @@
 package cn.iocoder.yudao.module.quality;
 
 import cn.iocoder.yudao.framework.common.biz.system.dict.dto.DictDataRespDTO;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.document.OfficeConverter;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.infra.service.number.NumberRuleService;
+import cn.iocoder.yudao.module.quality.controller.admin.review.QualityReviewController;
 import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm;
 import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.*;
+import cn.iocoder.yudao.module.quality.controller.admin.statistics.QualityStatisticsController;
 import cn.iocoder.yudao.module.quality.service.QualityAccess;
 import cn.iocoder.yudao.module.quality.service.export.*;
 import cn.iocoder.yudao.module.quality.service.review.*;
@@ -18,9 +22,14 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.LocalDate;
 import java.util.*;
@@ -57,7 +66,7 @@ class QualityFlowTest {
             try(var z=new ZipInputStream(new ByteArrayInputStream(bytes))) {
                 String xml="";
                 for(ZipEntry e;(e=z.getNextEntry())!=null;) if(e.getName().equals("word/document.xml"))
-                    xml=new String(z.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                    xml=new String(z.readAllBytes(),StandardCharsets.UTF_8);
                 assertTrue(xml.contains("☑"));
                 assertTrue(xml.contains(f.dueDate()));
                 assertTrue(xml.contains("24BAS0001/QC/P001") && xml.contains("Signature"));
@@ -191,20 +200,20 @@ class QualityFlowTest {
                 assertEquals(7,wb.getSheet("发现项明细").getPhysicalNumberOfRows());
                 assertEquals(5,wb.getSheet("审核清单").getPhysicalNumberOfRows());
             }
-            var converter=mock(cn.iocoder.yudao.framework.document.OfficeConverter.class);
+            var converter=mock(OfficeConverter.class);
             when(converter.toPdf(any(byte[].class),eq("docx"))).thenReturn("%PDF-test".getBytes());
-            var api=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
-                    new cn.iocoder.yudao.module.quality.controller.admin.review.QualityReviewController(
+            var api=MockMvcBuilders.standaloneSetup(
+                    new QualityReviewController(
                             service,query,new QualityReviewWordRenderer(),access,converter),
-                    new cn.iocoder.yudao.module.quality.controller.admin.statistics.QualityStatisticsController(
+                    new QualityStatisticsController(
                             query,new QualityStatisticsExcelExporter(query,access))).build();
-            var mvc=org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+            var mvc=MockMvcRequestBuilders
                     .get("/quality/statistics/summary").param("startDate","2026-11-01").param("endDate","2026-11-30");
-            api.perform(mvc).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
-                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.totals.findingCount").value(5));
-            api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/quality/review/get")
+            api.perform(mvc).andExpect(MockMvcResultMatchers.status().isOk())
+                    .andExpect(MockMvcResultMatchers.jsonPath("$.data.totals.findingCount").value(5));
+            api.perform(MockMvcRequestBuilders.get("/quality/review/get")
                      .param("reviewId",a.reviewId().toString()))
-                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.version.snapshot.baseId").value("24BAS0001"));
+                    .andExpect(MockMvcResultMatchers.jsonPath("$.data.version.snapshot.baseId").value("24BAS0001"));
             for(String group:List.of("SD","QC","PROJECT","MONTH","PLATFORM_PROJECT")) {
                 filter.groupBy=group;
                 assertFalse(((List<?>)query.summary(filter).get("groups")).isEmpty());
@@ -243,14 +252,14 @@ class QualityFlowTest {
             var revised=write("update-confirmed",new Command(UUID.randomUUID(),a.reviewId(),null,a.lockVersion(),a.versionId(),null,replyForm));
             assertThrows(RuntimeException.class,()->write("update-confirmed",cmd(a,replyForm)));
             assertNull(revised.draftId());
-            var word=api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/quality/review/download")
+            var word=api.perform(MockMvcRequestBuilders.get("/quality/review/download")
                     .param("reviewId",a.reviewId().toString())).andReturn().getResponse();
             assertTrue(word.getContentType().contains("wordprocessingml"));
-            var pdf=api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/quality/review/download")
+            var pdf=api.perform(MockMvcRequestBuilders.get("/quality/review/download")
                     .param("reviewId",a.reviewId().toString()).param("format","pdf")).andReturn().getResponse();
             assertEquals("application/pdf",pdf.getContentType());
             assertTrue(pdf.getHeader("Content-Disposition").contains("-V2.pdf"));
-            var historical=api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/quality/review/download")
+            var historical=api.perform(MockMvcRequestBuilders.get("/quality/review/download")
                     .param("reviewId",a.reviewId().toString()).param("versionId",a.versionId().toString()).param("format","pdf"))
                     .andReturn().getResponse();
             assertEquals("application/pdf",historical.getContentType());
@@ -272,11 +281,11 @@ class QualityFlowTest {
             assertFalse(service.diff(a.reviewId(),v2.versionId(),null).isEmpty());
             doReturn(4L).when(access).actor();
             assertEquals(0L,query.details(filter).getTotal());
-            assertThrows(org.springframework.security.access.AccessDeniedException.class,()->service.read(a.reviewId(),false));
+            assertThrows(AccessDeniedException.class,()->service.read(a.reviewId(),false));
             doReturn(1L).when(access).actor();
             doReturn(2L).when(access).tenant();
             assertEquals(0L,query.reviews(filter).getTotal());
-            assertThrows(org.springframework.security.access.AccessDeniedException.class,()->service.detail(a.reviewId(),a.versionId(),null));
+            assertThrows(AccessDeniedException.class,()->service.detail(a.reviewId(),a.versionId(),null));
             doReturn(1L).when(access).tenant();
             doReturn(true).when(access).all("review");
             assertEquals(1L,query.details(filter).getTotal());
@@ -298,7 +307,7 @@ class QualityFlowTest {
                     false,"迟交",true,null,false,"页数不同",true,other.items(),other.findings(),other.response());
             var second=create(wrong);
             assertEquals("24BAS0002/QC/P002",second.reportNo());
-            when(projects.search("0002",1,30)).thenReturn(new cn.iocoder.yudao.framework.common.pojo.PageResult<>(
+            when(projects.search("0002",1,30)).thenReturn(new PageResult<>(
                     List.of(new ReagentItemApi.Item(2L,"24BAS0002",1,"","",0)),1L));
             assertEquals(List.of(Map.of("projectId",2L,"platformCode","IMMUNE")),service.options("0002",1,30).get("defaults"));
             var byProject=new QualityQuery.Filter();
@@ -337,7 +346,7 @@ class QualityFlowTest {
             var inbox=new QualityQuery.Filter();
             inbox.replyStatus="待回复";
             assertEquals(0,query.replies(inbox).getTotal());
-            assertThrows(org.springframework.security.access.AccessDeniedException.class,()->service.replyDetail(assigned.reviewId()));
+            assertThrows(AccessDeniedException.class,()->service.replyDetail(assigned.reviewId()));
             doReturn(5L).when(access).actor();
             assertEquals(1,query.replies(inbox).getTotal());
             var prefilled=service.replyDetail(assigned.reviewId()).version().snapshot().form();
@@ -366,7 +375,7 @@ class QualityFlowTest {
             sample("answered.docx",doc);
             try(var zip=new ZipInputStream(new ByteArrayInputStream(doc))) {
                 for(ZipEntry e;(e=zip.getNextEntry())!=null;) if("word/document.xml".equals(e.getName())) {
-                    String xml=new String(zip.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                    String xml=new String(zip.readAllBytes(),StandardCharsets.UTF_8);
                     assertEquals(2,xml.split("Response",-1).length-1);
                     assertTrue(xml.indexOf("已核对签字")>xml.indexOf("1．发现") && xml.indexOf("已核对签字")<xml.indexOf("2．发现"));
                     assertTrue(xml.indexOf("补齐日期")>xml.indexOf("2．发现"));
@@ -426,7 +435,7 @@ class QualityFlowTest {
             assertTrue(exemptForm.response().userIds().isEmpty());
             assertEquals("2026-11-18",exemptForm.dueDate());
             assertEquals(pending.repliesByKey(),exemptForm.repliesByKey());
-            assertThrows(org.springframework.security.access.AccessDeniedException.class,()->service.replyDetail(exempt.reviewId()));
+            assertThrows(AccessDeniedException.class,()->service.replyDetail(exempt.reviewId()));
             assertThrows(RuntimeException.class,()->create(noReply.withResponse(new Response(true,List.of(),"",false,null,null,null,null))));
             assertEquals(1L,((Map<?,?>)query.summary(filter).get("totals")).get("exemptCount"));
             var pool=Executors.newFixedThreadPool(2);

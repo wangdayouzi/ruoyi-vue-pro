@@ -8,11 +8,13 @@ import cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemComment
 import cn.iocoder.yudao.module.pms.dal.dataobject.pm.workitem.PmsWorkItemDO;
 import cn.iocoder.yudao.module.pms.dal.mysql.pm.workitem.PmsWorkItemCommentMapper;
 import jakarta.annotation.Resource;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -35,7 +37,7 @@ public class PmsWorkItemCommentServiceImpl implements PmsWorkItemCommentService 
 
     @Resource
     private PmsWorkItemCommentMapper commentMapper;
-    @Resource private org.springframework.context.ApplicationEventPublisher events;
+    @Resource private ApplicationEventPublisher events;
 
     @Resource
     private PmsWorkItemService workItemService;
@@ -62,7 +64,7 @@ public class PmsWorkItemCommentServiceImpl implements PmsWorkItemCommentService 
                 .setUserId(userId).setMainId(mainId);
         commentMapper.insert(comment);
         if (saveReqVO.getMentionIds()!=null) {
-            for (Long recipient : new java.util.HashSet<>(saveReqVO.getMentionIds())) {
+            for (Long recipient : new HashSet<>(saveReqVO.getMentionIds())) {
                 events.publishEvent(new PmsWorkItemServiceImpl.Change(workItem.getProjectId(),workItem.getId(),
                         userId,"mention",recipient,"评论 #"+comment.getId()));
             }

@@ -1,17 +1,23 @@
 package cn.iocoder.yudao.module.reagent.service.bas;
 
 import cn.iocoder.yudao.framework.aspose.config.YudaoAsposeAutoConfiguration;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.document.*;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.ReagentReceiptReqVO;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.SecureDiskFormModels.InstrumentOption;
 import cn.iocoder.yudao.module.reagent.service.ReagentReceiptServiceImpl;
 import cn.iocoder.yudao.module.reagent.service.securedisk.SecureDiskPdfRenderer;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.web.MockHttpServletResponse;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DocumentFlowTest {
@@ -50,14 +56,14 @@ class DocumentFlowTest {
 
     @Test
     void oversizedFormRetriesOnceAndRejectsSecondOverflow() throws Exception {
-        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var calls = new AtomicInteger();
         byte[] template = new ClassPathResource("templates/secure-disk-shanghai.docx").getContentAsByteArray();
-        var options = java.util.stream.IntStream.range(0, 30)
+        var options = IntStream.range(0, 30)
                 .mapToObj(i -> new InstrumentOption("I" + i, "I" + i, i)).toList();
-        var out = new java.io.ByteArrayOutputStream();
-        try (var doc = new org.apache.pdfbox.pdmodel.PDDocument()) {
-            doc.addPage(new org.apache.pdfbox.pdmodel.PDPage());
-            doc.addPage(new org.apache.pdfbox.pdmodel.PDPage());
+        var out = new ByteArrayOutputStream();
+        try (var doc = new PDDocument()) {
+            doc.addPage(new PDPage());
+            doc.addPage(new PDPage());
             doc.save(out);
         }
         OfficeConverter overflow = (source, format) -> {
@@ -65,7 +71,7 @@ class DocumentFlowTest {
             assertEquals("docx", format);
             return out.toByteArray();
         };
-        var ex = assertThrows(cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+        var ex = assertThrows(ServiceException.class,
                 () -> new SecureDiskPdfRenderer(overflow).render(template, "BAS123", "user", "I1",
                         "test", List.of("R1"), options));
         assertTrue(ex.getMessage().contains("超出一页"));

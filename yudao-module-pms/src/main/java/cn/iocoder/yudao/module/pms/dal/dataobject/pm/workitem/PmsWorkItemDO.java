@@ -160,8 +160,8 @@ public class PmsWorkItemDO extends BaseDO {
     private Long reviewerId;
     private String taskHandlers;
     private Long submittedBy;
-    private java.time.LocalDateTime completedAt;
-    private java.time.LocalDateTime originalEndTime;
+    private LocalDateTime completedAt;
+    private LocalDateTime originalEndTime;
     private String fieldValues;
     private String fieldKeys;
 }
