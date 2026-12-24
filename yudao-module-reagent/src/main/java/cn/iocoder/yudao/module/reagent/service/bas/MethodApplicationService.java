@@ -46,15 +46,20 @@ public class MethodApplicationService {
         }
         String director = users.requireActive(tenant, details.directorId()).getNickname();
         int year = Year.now(ZoneId.of("Asia/Shanghai")).getValue();
-        Integer sequence = counters.nextNumber(tenant, year);
+        String series = switch (Objects.requireNonNullElse(details.platform(), "")) {
+            case "生物分析部" -> "BASM";
+            case "生化平台" -> "BILM";
+            default -> throw exception(PROJECT_METHOD_INVALID_REQUEST, "请选择方法所属平台");
+        };
+        Integer sequence = counters.nextNumber(tenant, year, series);
         if (sequence == null) {
-            throw exception(PROJECT_METHOD_CONFLICT, "本租户本年度方法号流水已用完");
+            throw exception(PROJECT_METHOD_CONFLICT, "该平台本年度方法号流水已用完");
         }
         MethodApplicationDO row = new MethodApplicationDO();
         row.setRequestId(requestId.toString());
         row.setTenantId(tenant);
         row.setApplicantId(user);
-        row.setMethodNo(String.format(Locale.ROOT, "%02dBASM%03d", year % 100, sequence));
+        row.setMethodNo(String.format(Locale.ROOT, "%02d%s%03d", year % 100, series, sequence));
         row.setDraftNo("Draft" + row.getMethodNo());
         setDetails(row, details, director);
         row.setSubmittedDetails(JsonUtils.toJsonString(details));
@@ -67,6 +72,9 @@ public class MethodApplicationService {
         MethodApplicationDO row = requireVisible(tenant, user, id);
         if (row.getRevision() != revision) {
             throw exception(PROJECT_METHOD_CONFLICT, "记录已被修改，请刷新后重试");
+        }
+        if (details.platform() != null && !platformOf(row).equals(details.platform())) {
+            throw exception(PROJECT_METHOD_INVALID_REQUEST, "方法号已生成，所属平台不可修改");
         }
         var before = snapshot(row);
         String director = Objects.equals(row.getDirectorId(), details.directorId())
@@ -133,10 +141,15 @@ public class MethodApplicationService {
     }
 
     private MethodApplicationRespVO response(MethodApplicationDO row, Map<Long, AdminUserRespDTO> names) {
-        return new MethodApplicationRespVO(row.getId().toString(), row.getMethodNo(), row.getDraftNo(),
+        return new MethodApplicationRespVO(row.getId().toString(), row.getMethodNo(), row.getDraftNo(), platformOf(row),
                 row.getSponsor(), row.getAnalyte(), row.getMethodTitle(), row.getDirectorId(), row.getDirectorName(),
                 row.getApplicantId(), ProjectMethodUsers.name(names, row.getApplicantId()),
                 row.getCreatedAt().toInstant().toEpochMilli(), row.getRevision());
+    }
+
+    // 方法号不可变，旧版 BASM 记录也可直接识别所属平台。
+    private static String platformOf(MethodApplicationDO row) {
+        return row.getMethodNo().startsWith("BILM", 2) ? "生化平台" : "生物分析部";
     }
 
     private static void setDetails(MethodApplicationDO row, MethodApplicationSaveReqVO details, String director) {

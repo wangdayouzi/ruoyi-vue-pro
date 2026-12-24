@@ -36,7 +36,7 @@ BEGIN
             (SELECT max(id) FROM system_menu), (SELECT last_value FROM system_menu_seq)));
         INSERT INTO system_menu (id, name, permission, type, sort, parent_id, path, icon,
                                  component, component_name, status, visible, keep_alive, always_show)
-        VALUES (nextval('system_menu_seq'), '申请项目BAS号', 'form:bas:apply', 2, 15, 0,
+        VALUES (nextval('system_menu_seq'), '申请项目号', 'form:bas:apply', 2, 15, 0,
                 '/bas-application', 'ep:document-add', 'form/bas-application/index',
                 'BasApplication', 0, true, false, false)
         RETURNING id INTO bas_menu_id;
@@ -202,16 +202,18 @@ END $$;
 
 -- 菜单名称
 UPDATE system_menu
-SET name = '申请项目BAS号', update_time = CURRENT_TIMESTAMP
+SET name = '申请项目号', update_time = CURRENT_TIMESTAMP
 WHERE deleted = 0 AND path = '/bas-application'
-  AND permission = 'form:bas:apply' AND name <> '申请项目BAS号';
+  AND permission = 'form:bas:apply' AND name <> '申请项目号';
 
 UPDATE system_notify_template
-SET nickname = CASE WHEN nickname = 'BAS 号申请' THEN '申请项目BAS号' ELSE nickname END,
-    content = replace(content, '「BAS 号申请 → SOP 协调待办」', '「申请项目BAS号 → SOP 协调待办」'),
+SET nickname = CASE WHEN nickname IN ('BAS 号申请', '申请项目BAS号') THEN '申请项目号' ELSE nickname END,
+    content = replace(replace(content, '「BAS 号申请 → SOP 协调待办」', '「申请项目号 → SOP 协调待办」'),
+                      '申请项目BAS号 → SOP 协调待办', '申请项目号 → SOP 协调待办'),
     update_time = CURRENT_TIMESTAMP
 WHERE deleted = 0 AND code = 'bas-sop-change'
-  AND (nickname = 'BAS 号申请' OR strpos(content, '「BAS 号申请 → SOP 协调待办」') > 0);
+  AND (nickname IN ('BAS 号申请', '申请项目BAS号') OR content LIKE '%BAS 号申请 → SOP 协调待办%'
+       OR content LIKE '%申请项目BAS号 → SOP 协调待办%');
 
 -- 单据显示序号及方法号申请
 LOCK TABLE form_bas_application IN SHARE ROW EXCLUSIVE MODE;
@@ -347,7 +349,7 @@ BEGIN
 
     UPDATE system_menu m
     SET parent_id = root_menu, name = target.name, sort = target.sort, update_time = CURRENT_TIMESTAMP
-    FROM (VALUES (bas_menu, '申请项目BAS号', 1), (method_menu, '申请方法号', 2)) target(id, name, sort)
+    FROM (VALUES (bas_menu, '申请项目号', 1), (method_menu, '申请方法号', 2)) target(id, name, sort)
     WHERE m.id = target.id AND (m.parent_id, m.name, m.sort)
         IS DISTINCT FROM (root_menu, target.name, target.sort);
 
@@ -427,12 +429,51 @@ BEGIN
     END LOOP;
 END $$;
 
+ALTER TABLE form_bas_counter ADD COLUMN IF NOT EXISTS series varchar(4)
+    NOT NULL DEFAULT 'BAS' CHECK (series IN ('BAS', 'BIL'));
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'form_bas_counter'::regclass
+               AND contype = 'p' AND cardinality(conkey) = 2) THEN
+        ALTER TABLE form_bas_counter DROP CONSTRAINT form_bas_counter_pkey,
+            ADD PRIMARY KEY (tenant_id, issue_year, series);
+    END IF;
+END $$;
+
+ALTER TABLE form_method_counter ADD COLUMN IF NOT EXISTS series varchar(4)
+    NOT NULL DEFAULT 'BASM' CHECK (series IN ('BASM', 'BILM'));
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'form_method_counter'::regclass
+               AND contype = 'p' AND cardinality(conkey) = 2) THEN
+        ALTER TABLE form_method_counter DROP CONSTRAINT form_method_counter_pkey,
+            ADD PRIMARY KEY (tenant_id, issue_year, series);
+    END IF;
+END $$;
+
 -- 测试环境可使用 0，正式环境请填各租户当年最后一个已发流水。重复执行保留已有计数。
 WITH initial_counter(tenant_id, last_no) AS (VALUES (123, 0), (124, 0))
 INSERT INTO form_bas_counter(tenant_id, issue_year, last_no)
 SELECT t.id, extract(year FROM (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai'))::integer, c.last_no
 FROM initial_counter c JOIN system_tenant t ON t.id = c.tenant_id AND t.deleted = 0
-ON CONFLICT(tenant_id, issue_year) DO NOTHING;
+ON CONFLICT(tenant_id, issue_year, series) DO NOTHING;
+
+-- 宁波独立 BIL 流水。保留旧 BAS 高水位，已变更及待审批项目占用的 BIL 号也不可重发。
+WITH issued AS (
+    SELECT bas_no AS number FROM form_bas_application WHERE tenant_id = 124
+    UNION ALL SELECT before_no FROM form_bas_change WHERE tenant_id = 124
+    UNION ALL SELECT after_no FROM form_bas_change WHERE tenant_id = 124
+), used AS (
+    SELECT left(number, 2) AS yy, max(substring(number, 6, 4)::integer) AS last_no
+    FROM issued WHERE number ~ '^[0-9]{2}BIL[0-9]{4}(-Blind)?$'
+    GROUP BY left(number, 2)
+)
+INSERT INTO form_bas_counter(tenant_id, issue_year, series, last_no)
+SELECT c.tenant_id, c.issue_year, 'BIL', coalesce(u.last_no, 0)
+FROM form_bas_counter c LEFT JOIN used u ON u.yy = right(c.issue_year::text, 2)
+WHERE c.tenant_id = 124 AND c.series = 'BAS'
+ON CONFLICT(tenant_id, issue_year, series) DO UPDATE SET last_no = EXCLUDED.last_no
+WHERE form_bas_counter.last_no < EXCLUDED.last_no;
 
 -- 内置 BAS 变更邮件模板。默认沿用现有启用模板使用最多的发件账号。
 -- 如需指定发件账号，在执行前将 preferred_account_id 赋为对应账号 ID。
@@ -473,7 +514,7 @@ BEGIN
                    || '<tr><th>单据 ID</th><td>{documentId}</td></tr>'
                    || '<tr><th>BAS 项目号</th><td>{basNo}</td></tr>'
                    || '<tr><th>变更事项</th><td>{action}</td></tr></table>'
-                   || '<p>请登录芋道，进入“项目方法管理 → 申请项目BAS号 → SOP 协调待办”查看详情。</p>'
+                   || '<p>请登录芋道，进入“项目方法管理 → 申请项目号 → SOP 协调待办”查看详情。</p>'
                    || '<p>涉盲变更需先由协调员确认，通过后生效并更新任命书。</p>',
                    '["documentId","basNo","action","tenantName"]',0,
                    '项目方法管理内置模板；收件人按租户在 BAS 邮件通知设置中维护');
@@ -487,5 +528,11 @@ BEGIN
     ON CONFLICT(tenant_id) DO UPDATE SET template_code=EXCLUDED.template_code
     WHERE form_bas_mail_settings.template_code IS DISTINCT FROM EXCLUDED.template_code;
 END $$;
+
+UPDATE system_mail_template
+SET content = replace(content, '申请项目BAS号 → SOP 协调待办', '申请项目号 → SOP 协调待办'),
+    update_time = CURRENT_TIMESTAMP
+WHERE deleted = 0 AND code IN ('bas_project_change_sh', 'bas_project_change_nb', 'bas_project_change')
+  AND content LIKE '%申请项目BAS号 → SOP 协调待办%';
 
 COMMIT;

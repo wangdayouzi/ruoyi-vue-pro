@@ -67,17 +67,12 @@ public class BasApplicationService {
             }
             return response(existing, users.names(tenant, List.of(applicant)));
         }
-        int year = Year.now(TIME_ZONE).getValue();
         validateDirector(tenant, details);
-        Integer sequence = counters.nextNumber(tenant, year);
-        if (sequence == null) {
-            throw exception(PROJECT_METHOD_CONFLICT, "本租户本年度 BAS 流水尚未初始化或已用完，请联系管理员");
-        }
         BasApplicationDO row = new BasApplicationDO();
         row.setId(requestId.toString());
         row.setTenantId(tenant);
         row.setApplicantId(applicant);
-        row.setBasNo(platformNumber(details.platform(), year, sequence) + (details.blind() ? "-Blind" : ""));
+        row.setBasNo(issueNumber(tenant, details.platform()) + (details.blind() ? "-Blind" : ""));
         row.setDetails(JsonUtils.toJsonString(details));
         applications.insertApplication(row);
         return get(tenant, applicant, requestId);
@@ -238,7 +233,9 @@ public class BasApplicationService {
                 || (sponsorChange && !"SA".equals(before.studyType()));
         boolean notify = regenerate || sponsorChange;
         String number = current.getBasNo().replaceFirst("-Blind$", "");
-        if (platformChange) {
+        if (platformChange && !series(tenant, before.platform()).equals(series(tenant, details.platform()))) {
+            number = issueNumber(tenant, details.platform());
+        } else if (platformChange) {
             var match = NUMBER.matcher(number);
             if (!match.matches()) {
                 throw exception(PROJECT_METHOD_INVALID_REQUEST, "原项目号格式无法自动调整平台，请联系管理员");
@@ -382,6 +379,20 @@ public class BasApplicationService {
         if ("SA".equals(details.studyType()) && (sponsor.isEmpty() || "NA".equalsIgnoreCase(sponsor))) {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "样品分析必须填写有效的申办方项目号");
         }
+    }
+
+    private static String series(long tenant, String platform) {
+        return tenant == 124 && "生化免疫实验室".equals(platform.strip()) ? "BIL" : "BAS";
+    }
+
+    private String issueNumber(long tenant, String platform) {
+        int year = Year.now(TIME_ZONE).getValue();
+        String series = series(tenant, platform);
+        Integer sequence = counters.nextNumber(tenant, year, series);
+        if (sequence == null) {
+            throw exception(PROJECT_METHOD_CONFLICT, "本年度 " + series + " 项目流水尚未初始化或已用完，请联系管理员");
+        }
+        return platformNumber(platform, year, sequence);
     }
 
     private static String platformNumber(String platform, int year, int sequence) {
