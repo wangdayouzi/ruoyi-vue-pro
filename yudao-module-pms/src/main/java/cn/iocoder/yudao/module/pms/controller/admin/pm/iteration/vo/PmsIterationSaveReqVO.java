@@ -21,9 +21,9 @@ public class PmsIterationSaveReqVO {
     @NotNull(message = "项目编号不能为空")
     private Long projectId;
 
-    @Schema(description = "迭代名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "第一期")
-    @NotBlank(message = "迭代名称不能为空")
-    @Size(max = 100, message = "迭代名称长度不能超过 100 个字符")
+    @Schema(description = "任务分类名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "第一期")
+    @NotBlank(message = "任务分类名称不能为空")
+    @Size(max = 100, message = "任务分类名称长度不能超过 100 个字符")
     private String name;
 
     @Schema(description = "负责人用户编号", example = "1")

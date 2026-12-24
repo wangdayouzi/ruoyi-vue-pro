@@ -140,7 +140,10 @@ public class PmsWorkItemWorkLogServiceImpl implements PmsWorkItemWorkLogService 
     public PmsProjectWorkLogReportRespVO getProjectWorkItemWorkLogReport(
             PmsProjectWorkLogReportReqVO reqVO, Long userId) {
         // 1.1 校验项目可访问
-        projectMemberService.validateProjectReadable(reqVO.getProjectId(), userId);
+        var visibleProject = projectMemberService.validateProjectReadable(reqVO.getProjectId(), userId);
+        if (visibleProject != null && Boolean.TRUE.equals(visibleProject.getRestrictedTasks())
+                && !projectMemberService.hasProjectManagerPermission(reqVO.getProjectId(), userId))
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请在任务详情查看工时");
         // 1.2 校验工时登记时间范围
         LocalDateTime beginTime = reqVO.getCreateTime()[0];
         LocalDateTime endTime = reqVO.getCreateTime()[1];

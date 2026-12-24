@@ -28,4 +28,5 @@ public class PmsWorkItemCommentSaveReqVO {
     @Size(max = 2000, message = "评论内容不能超过 2000 个字符")
     private String content;
 
+    @Size(max=20) private java.util.List<@jakarta.validation.constraints.NotNull Long> mentionIds;
 }

@@ -91,4 +91,13 @@ public class PmsProjectRespVO {
     @Schema(description = "当前用户是否已收藏", requiredMode = Schema.RequiredMode.REQUIRED)
     private Boolean favoriteStatus;
 
+    private Boolean worklogEnabled;
+    private Boolean restrictedTasks;
+    private String noticePolicy;
+    private String projectState;
+    private java.time.LocalDateTime actualStart;
+    private java.time.LocalDateTime actualEnd;
+    private String fieldSchema;
+    private String fieldValues;
+    private Long overdueWorkItemCount;
 }

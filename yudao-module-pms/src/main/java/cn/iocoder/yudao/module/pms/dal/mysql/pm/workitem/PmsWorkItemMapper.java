@@ -20,6 +20,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 
 /**
  * PMS 工作项 Mapper
@@ -45,7 +46,7 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
 
     default List<PmsWorkItemDO> selectRootList(PmsWorkItemPageReqVO pageReqVO) {
         return selectList(buildQueryWrapper(pageReqVO)
-                .isNull(PmsWorkItemDO::getParentId)
+                .isNull(!Boolean.TRUE.equals(pageReqVO.getLeavesOnly()) && !Boolean.TRUE.equals(pageReqVO.getBoardChildren()),PmsWorkItemDO::getParentId)
                 .orderByAsc(PmsWorkItemDO::getSort)
                 .orderByDesc(PmsWorkItemDO::getId));
     }
@@ -80,6 +81,9 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                 .select("project_id", "status", "COUNT(*) AS count")
                 .in("project_id", projectIds)
                 .eq("lifecycle_status", PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus())
+                .notExists("select 1 from pms_work_item child where child.parent_id=pms_work_item.id "
+                        + "and child.project_id=pms_work_item.project_id and child.tenant_id=pms_work_item.tenant_id "
+                        + "and child.lifecycle_status=1 and child.deleted=0")
                 .groupBy("project_id", "status"));
         Map<Long, Map<Integer, Long>> projectStatusCountMap = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
@@ -102,6 +106,9 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                 .select("iteration_id", "status", "COUNT(*) AS count")
                 .in("iteration_id", iterationIds)
                 .eq("lifecycle_status", PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus())
+                .notExists("select 1 from pms_work_item child where child.parent_id=pms_work_item.id "
+                        + "and child.project_id=pms_work_item.project_id and child.tenant_id=pms_work_item.tenant_id "
+                        + "and child.lifecycle_status=1 and child.deleted=0")
                 .groupBy("iteration_id", "status"));
         Map<Long, Map<Integer, Long>> iterationStatusCountMap = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
@@ -123,7 +130,7 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
     }
 
     /**
-     * 查询看板状态下的工作项：只返回生命周期正常的一级工作项，按列内显示顺序排列
+     * 查询看板状态下的工作项：返回生命周期正常的主任务和子任务，按列内显示顺序排列
      *
      * @param statusId 看板状态编号
      * @return 工作项列表
@@ -132,7 +139,6 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
         return selectList(new LambdaQueryWrapperX<PmsWorkItemDO>()
                 .eq(PmsWorkItemDO::getStatusId, statusId)
                 .eq(PmsWorkItemDO::getLifecycleStatus, PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus())
-                .isNull(PmsWorkItemDO::getParentId)
                 .orderByAsc(PmsWorkItemDO::getSort)
                 .orderByAsc(PmsWorkItemDO::getId));
     }
@@ -184,7 +190,7 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
      */
     default List<PmsWorkItemDO> selectListByPlanning(PmsWorkItemPageReqVO pageReqVO) {
         return selectList(buildQueryWrapper(pageReqVO)
-                .isNull(PmsWorkItemDO::getParentId)
+                .isNull(!Boolean.TRUE.equals(pageReqVO.getLeavesOnly()),PmsWorkItemDO::getParentId)
                 .orderByAsc(PmsWorkItemDO::getSort)
                 .orderByDesc(PmsWorkItemDO::getId));
     }
@@ -212,7 +218,6 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                                                            Integer completedStatus) {
         LambdaQueryWrapperX<PmsWorkItemDO> queryWrapper = new LambdaQueryWrapperX<PmsWorkItemDO>()
                 .in(PmsWorkItemDO::getProjectId, projectIds)
-                .eq(PmsWorkItemDO::getAssigneeUserId, userId)
                 .eq(PmsWorkItemDO::getLifecycleStatus, PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus())
                 .eqIfPresent(PmsWorkItemDO::getProjectId, projectId)
                 .eqIfPresent(PmsWorkItemDO::getType, type)
@@ -220,7 +225,9 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                 .eqIfPresent(PmsWorkItemDO::getPriority, priority)
                 .eqIfPresent(PmsWorkItemDO::getIterationId, iterationId)
                 .betweenIfPresent(PmsWorkItemDO::getEndTime, endTime);
-        queryWrapper.ne(status == null, PmsWorkItemDO::getStatus, completedStatus);
+        applyScope(queryWrapper, (PmsWorkbenchPageReqVO) pageParam, userId);
+        queryWrapper.ne(status == null && !Boolean.TRUE.equals(((PmsWorkbenchPageReqVO) pageParam).getIncludeCompleted()),
+                PmsWorkItemDO::getStatus, completedStatus);
         appendNameOrSerialNumberQuery(queryWrapper, name);
         return selectPage(pageParam, queryWrapper
                 .orderByAsc(PmsWorkItemDO::getEndTime)
@@ -242,14 +249,15 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                                                            Integer lifecycleStatus, Integer completedStatus) {
         QueryWrapperX<PmsWorkItemDO> queryWrapper = new QueryWrapperX<PmsWorkItemDO>()
                 .in("project_id", projectIds)
-                .eq("assignee_user_id", userId)
                 .eq("lifecycle_status", lifecycleStatus)
                 .eqIfPresent("project_id", pageReqVO.getProjectId())
                 .eqIfPresent("status", pageReqVO.getStatus())
                 .eqIfPresent("priority", pageReqVO.getPriority())
                 .eqIfPresent("iteration_id", pageReqVO.getIterationId())
                 .betweenIfPresent("end_time", pageReqVO.getEndTime());
-        queryWrapper.ne(pageReqVO.getStatus() == null, "status", completedStatus);
+        applyScope(queryWrapper, pageReqVO, userId);
+        queryWrapper.ne(pageReqVO.getStatus() == null && !Boolean.TRUE.equals(pageReqVO.getIncludeCompleted()),
+                "status", completedStatus);
         appendNameOrSerialNumberQuery(queryWrapper, pageReqVO.getName());
         queryWrapper.select("type", "COUNT(*) AS count").groupBy("type");
         List<Map<String, Object>> rows = selectMaps(queryWrapper);
@@ -307,6 +315,7 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
      */
     default int updateForSave(PmsWorkItemDO updateObj) {
         return update(updateObj, new LambdaUpdateWrapper<PmsWorkItemDO>()
+                .set(updateObj.getReviewerId() == null, PmsWorkItemDO::getReviewerId, null)
                 .set(updateObj.getDescription() == null, PmsWorkItemDO::getDescription, null)
                 .set(updateObj.getAssigneeUserId() == null, PmsWorkItemDO::getAssigneeUserId, null)
                 .set(updateObj.getIterationId() == null, PmsWorkItemDO::getIterationId, null)
@@ -324,6 +333,7 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
     default void updateListIterationIdToNullByIterationId(Long iterationId) {
         update(null, new LambdaUpdateWrapper<PmsWorkItemDO>()
                 .set(PmsWorkItemDO::getIterationId, null)
+                .setSql("revision = COALESCE(revision, 0) + 1")
                 .eq(PmsWorkItemDO::getIterationId, iterationId));
     }
 
@@ -367,6 +377,34 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                 .eqIfPresent(PmsWorkItemDO::getAssigneeUserId, pageReqVO.getAssigneeUserId())
                 .inIfPresent(PmsWorkItemDO::getAssigneeUserId, pageReqVO.getAssigneeUserIds());
         appendNameOrSerialNumberQuery(queryWrapper, pageReqVO.getName());
+        if (pageReqVO.getFieldType()!=null) {
+            String id=pageReqVO.getFieldId(), value=pageReqVO.getFieldValue(), end=pageReqVO.getFieldEnd();
+            String field="jsonb_extract_path_text(cast(field_values as jsonb),cast({0} as text))";
+            boolean has=value!=null && !value.isBlank();
+            switch (pageReqVO.getFieldType()) {
+                case "integer","number","date" -> {
+                    String type="date".equals(pageReqVO.getFieldType())?"date":"numeric";
+                    String expression="cast(nullif("+field+",'') as "+type+")";
+                    if (has) queryWrapper.apply(expression+" >= cast({1} as "+type+")",id,value);
+                    if (end!=null && !end.isBlank()) queryWrapper.apply(expression+" <= cast({1} as "+type+")",id,end);
+                }
+                case "text","memo" -> { if (has) queryWrapper.apply("strpos(lower("+field+"),lower({1}))>0",id,value); }
+                case "many" -> { if (has) queryWrapper.apply("jsonb_exists(jsonb_extract_path(cast(field_values as jsonb),cast({0} as text)),{1})",id,value); }
+                default -> { if (has) queryWrapper.apply(field+"={1}",id,value); }
+            }
+        }
+        if (Boolean.TRUE.equals(pageReqVO.getLeavesOnly())) {
+            queryWrapper.notExists("select 1 from pms_work_item child where child.parent_id=pms_work_item.id "
+                    + "and child.project_id=pms_work_item.project_id and child.tenant_id=pms_work_item.tenant_id "
+                    + "and child.lifecycle_status=1 and child.deleted=0");
+        }
+        if (Boolean.TRUE.equals(pageReqVO.getReviewOnly())) queryWrapper.isNotNull(PmsWorkItemDO::getSubmittedBy);
+        if (Boolean.TRUE.equals(pageReqVO.getOverdue())) {
+            queryWrapper.eq(PmsWorkItemDO::getSummaryTask, false).lt(PmsWorkItemDO::getEndTime, LocalDateTime.now()).ne(PmsWorkItemDO::getStatus, 3);
+        }
+        if (pageReqVO.getViewerId() != null) {
+            queryWrapper.apply(VISIBLE, pageReqVO.getViewerId(), pageReqVO.getViewerId().toString());
+        }
         if (Boolean.TRUE.equals(pageReqVO.getUnplannedOnly())) {
             queryWrapper.isNull(PmsWorkItemDO::getIterationId);
         }
@@ -445,9 +483,46 @@ public interface PmsWorkItemMapper extends BaseMapperX<PmsWorkItemDO> {
                                            LocalDateTime recycleTime) {
         update(null, new LambdaUpdateWrapper<PmsWorkItemDO>()
                 .set(PmsWorkItemDO::getLifecycleStatus, lifecycleStatus)
+                .set(lifecycleStatus==1,PmsWorkItemDO::getCancelReason,null).setSql("revision=revision+1")
                 .set(PmsWorkItemDO::getArchiveTime, archiveTime)
                 .set(PmsWorkItemDO::getRecycleTime, recycleTime)
                 .eq(PmsWorkItemDO::getId, id));
+    }
+
+
+    String PARTICIPATES = "exists (select 1 from pms_work_item_member wm where wm.work_item_id=pms_work_item.id and wm.deleted=0 and wm.user_id={0})";
+    String VISIBLE = "(assignee_user_id={0} or reviewer_id={0} or creator={1} or " + PARTICIPATES + ")";
+
+    static void applyScope(AbstractWrapper<?, ?, ?> query, PmsWorkbenchPageReqVO req, Long uid) {
+        switch (String.valueOf(req.getScope())) {
+            // 负责人和参与人可能重合，使用 EXISTS 保证每条任务只返回一次。
+            case "joined" -> query.apply("(assignee_user_id = {0} or reviewer_id={0} or " + PARTICIPATES + ")", uid);
+            case "today", "overdue" -> {
+                LocalDateTime now = LocalDateTime.now();
+                query.apply("coalesce(reviewer_id,assignee_user_id)={0} and status <> {1} and not summary_task", uid, 3);
+                if ("today".equals(req.getScope())) {
+                    query.apply("end_time >= {0} and end_time < {1}", now, now.toLocalDate().plusDays(1).atStartOfDay());
+                } else {
+                    query.apply("end_time < {0}", now);
+                }
+            }
+            case "created" -> query.apply("creator={0}", uid.toString());
+            case "review" -> query.apply("coalesce(reviewer_id,assignee_user_id)={0} and status<>3 and not summary_task", uid);
+            default -> query.apply("assignee_user_id={0}", uid);
+        }
+    }
+    default List<Map<String,Object>> visibleCounts(Collection<Long> ids,Collection<Long> restricted,Long uid) {
+        var query=new QueryWrapperX<PmsWorkItemDO>();
+        query.select("project_id","SUM(CASE WHEN status=1 THEN 1 ELSE 0 END) AS pending",
+                        "SUM(CASE WHEN status=2 THEN 1 ELSE 0 END) AS processing",
+                        "SUM(CASE WHEN status=3 THEN 1 ELSE 0 END) AS completed",
+                        "SUM(CASE WHEN status<>3 AND end_time<CURRENT_TIMESTAMP THEN 1 ELSE 0 END) AS overdue")
+                .in("project_id",ids).eq("lifecycle_status",1)
+                .notExists("select 1 from pms_work_item child where child.parent_id=pms_work_item.id "
+                        + "and child.project_id=pms_work_item.project_id and child.tenant_id=pms_work_item.tenant_id "
+                        + "and child.lifecycle_status=1 and child.deleted=0");
+        if (!restricted.isEmpty()) query.and(q -> q.notIn("project_id",restricted).or().apply(VISIBLE,uid,uid.toString()));
+        return selectMaps(query.groupBy("project_id"));
     }
 
 }

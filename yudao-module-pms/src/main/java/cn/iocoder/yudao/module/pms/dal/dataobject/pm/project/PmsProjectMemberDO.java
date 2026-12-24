@@ -42,4 +42,6 @@ public class PmsProjectMemberDO extends BaseDO {
      */
     private Integer level;
 
+    private Boolean canTransferFile;
+
 }

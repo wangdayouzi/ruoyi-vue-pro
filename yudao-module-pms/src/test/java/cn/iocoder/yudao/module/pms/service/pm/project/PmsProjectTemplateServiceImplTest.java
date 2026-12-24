@@ -34,6 +34,8 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
 
     @Resource
     private PmsProjectTemplateMapper projectTemplateMapper;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean private cn.iocoder.yudao.module.system.api.permission.PermissionApi permissions;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean private cn.iocoder.yudao.module.system.api.user.AdminUserApi users;
 
     @Test
     public void testCreateProjectTemplate_success() {
@@ -46,6 +48,8 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
         PmsProjectTemplateDO template = projectTemplateMapper.selectById(templateId);
         assertNotNull(template);
         assertEquals("通用项目模板-创建", template.getName());
+        assertEquals(reqVO.getTaskPlan(), template.getTaskPlan());
+        assertEquals(reqVO.getDescription(), template.getDescription());
         assertEquals(singletonList(PmsWorkItemTypeEnum.TASK.getType()), template.getItemTypes());
         assertEquals("task_todo", template.getStatuses().get(0).getCode());
         assertEquals("todo", template.getBoards().get(0).getCode());
@@ -116,6 +120,10 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
                 .setCode("task_todo").setName("待处理").setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
                 .setStatusType(PmsWorkItemStatusTypeEnum.PENDING.getType()).setDefaultStatus(true)
                 .setSort(10).setBoardCode("todo");
+        PmsProjectTemplateSaveReqVO.StatusTemplate doingStatus = new PmsProjectTemplateSaveReqVO.StatusTemplate()
+                .setCode("task_doing").setName("进行中").setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
+                .setStatusType(PmsWorkItemStatusTypeEnum.PROCESSING.getType()).setDefaultStatus(false)
+                .setSort(15).setBoardCode("doing");
         PmsProjectTemplateSaveReqVO.StatusTemplate doneStatus = new PmsProjectTemplateSaveReqVO.StatusTemplate()
                 .setCode("task_done").setName("已完成").setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
                 .setStatusType(PmsWorkItemStatusTypeEnum.COMPLETED.getType()).setDefaultStatus(false)
@@ -123,13 +131,25 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
         PmsProjectTemplateSaveReqVO.BoardTemplate todoBoard = new PmsProjectTemplateSaveReqVO.BoardTemplate()
                 .setCode("todo").setName("待处理").setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
                 .setSort(10).setStatusCodes(singletonList("task_todo"));
+        PmsProjectTemplateSaveReqVO.BoardTemplate doingBoard = new PmsProjectTemplateSaveReqVO.BoardTemplate()
+                .setCode("doing").setName("进行中").setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
+                .setSort(15).setStatusCodes(singletonList("task_doing"));
         PmsProjectTemplateSaveReqVO.BoardTemplate doneBoard = new PmsProjectTemplateSaveReqVO.BoardTemplate()
                 .setCode("done").setName("已完成").setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
                 .setSort(20).setStatusCodes(singletonList("task_done"));
-        return new PmsProjectTemplateSaveReqVO().setName(name).setDescription("通用协作")
+        return new PmsProjectTemplateSaveReqVO().setTaskPlan("[{\"name\":\"报告交付\",\"days\":3}]").setName(name).setDescription("通用协作")
                 .setProjectType(PmsProjectTypeEnum.GENERAL.getType()).setStatus(ENABLE.getStatus()).setSort(10)
                 .setItemTypes(singletonList(PmsWorkItemTypeEnum.TASK.getType()))
-                .setStatuses(asList(todoStatus, doneStatus)).setBoards(asList(todoBoard, doneBoard));
+                .setStatuses(asList(todoStatus, doingStatus, doneStatus)).setBoards(asList(todoBoard, doingBoard, doneBoard));
     }
 
+    @Test
+    public void rejectInvalidPlanRows() {
+        for (String plan : java.util.List.of("invalid", "[{\"name\":\"A\",\"days\":-1}]",
+                "[{\"name\":\"A\",\"assignee\":1}]", "[{\"name\":\"A\",\"parentNo\":1}]",
+                "[{\"name\":\"A\"},{\"name\":\"B\",\"parentNo\":1},{\"name\":\"C\",\"parentNo\":2}]")) {
+            org.junit.jupiter.api.Assertions.assertThrows(cn.iocoder.yudao.framework.common.exception.ServiceException.class,
+                    () -> PmsProjectTemplateServiceImpl.validatePlan(plan, true));
+        }
+    }
 }

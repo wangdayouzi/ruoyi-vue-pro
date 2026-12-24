@@ -1,7 +1,5 @@
 package cn.iocoder.yudao.module.reagent.service.bas;
 
-import cn.iocoder.yudao.framework.aspose.core.util.WordTemplateUtils;
-import com.aspose.words.Document;
 import org.springframework.core.io.ClassPathResource;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -53,18 +51,6 @@ final class BasDesignationTemplate {
             throw new IOException("任命书模板缺少字段：" + fields.keySet());
         }
         return result.toByteArray();
-    }
-
-    static byte[] toPdf(byte[] word) throws IOException {
-        try (ByteArrayInputStream input = new ByteArrayInputStream(word);
-             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            Document document = new Document(input);
-            WordTemplateUtils.updateFieldsAndLayout(document);
-            WordTemplateUtils.saveAsPdf(document, output);
-            return output.toByteArray();
-        } catch (Exception exception) {
-            throw new IOException("无法生成任命书 PDF", exception);
-        }
     }
 
     private static void fill(byte[] source, ZipOutputStream output, Map<String, String> fields)

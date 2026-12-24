@@ -1,6 +1,12 @@
 package cn.iocoder.yudao.framework.aspose.config;
 
 import jakarta.annotation.PostConstruct;
+import cn.iocoder.yudao.framework.document.OnlyOfficeConverter;
+import org.springframework.beans.factory.annotation.Value;
+import cn.iocoder.yudao.framework.document.AsposeOfficeConverter;
+import cn.iocoder.yudao.framework.document.OfficeConverter;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.core.io.ClassPathResource;
@@ -19,6 +25,20 @@ import java.io.InputStream;
 @AutoConfiguration
 @Slf4j
 public class YudaoAsposeAutoConfiguration {
+
+    @Bean
+    @ConditionalOnProperty(name = "yudao.document.converter", havingValue = "aspose", matchIfMissing = true)
+    public OfficeConverter asposeOfficeConverter() {
+        return new AsposeOfficeConverter();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "yudao.document.converter", havingValue = "onlyoffice")
+    public OfficeConverter onlyOfficeConverter(OnlyOfficeConverter.Sources sources,
+            @Value("${onlyoffice.converter-url:${onlyoffice.doc-server-url}}") String server,
+            @Value("${onlyoffice.jwt-secret}") String secret) {
+        return new OnlyOfficeConverter(sources, server, secret);
+    }
 
     @PostConstruct
     public void initLicense() {

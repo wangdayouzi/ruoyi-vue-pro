@@ -25,6 +25,7 @@ import jakarta.annotation.Resource;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDate;
@@ -79,10 +80,11 @@ public class PmsIterationServiceImpl implements PmsIterationService {
     private PmsWorkItemWorkLogService workItemWorkLogService;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Long createIteration(PmsIterationSaveReqVO saveReqVO, Long userId) {
         // 1.1 校验项目可编辑
         validateProjectWritable(saveReqVO.getProjectId(), userId);
-        // 1.2 校验负责人
+        validateCategoryName(saveReqVO, saveReqVO.getProjectId(), null);
         validateOwnerUser(saveReqVO.getProjectId(), saveReqVO.getOwnerUserId());
 
         // 2. 创建未开始的迭代
@@ -95,12 +97,13 @@ public class PmsIterationServiceImpl implements PmsIterationService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateIteration(PmsIterationSaveReqVO saveReqVO, Long userId) {
         // 1.1 校验迭代存在
         PmsIterationDO iteration = validateIterationExists(saveReqVO.getId());
         // 1.2 校验项目可编辑
         validateProjectWritable(iteration.getProjectId(), userId);
-        // 1.3 校验负责人
+        validateCategoryName(saveReqVO, iteration.getProjectId(), iteration.getId());
         validateOwnerUser(iteration.getProjectId(), saveReqVO.getOwnerUserId());
 
         // 2. 更新迭代基本信息
@@ -148,7 +151,8 @@ public class PmsIterationServiceImpl implements PmsIterationService {
         // 1.2 校验项目可编辑
         validateProjectWritable(iteration.getProjectId(), userId);
 
-        // 2. 解除工作项的所属迭代关系后删除迭代
+        projectMemberService.lockActiveProject(iteration.getProjectId());
+        // 保留任务并清空分类
         workItemService.updateWorkItemListIterationIdToNullByIterationId(id);
         iterationMapper.deleteById(id);
     }
@@ -392,4 +396,16 @@ public class PmsIterationServiceImpl implements PmsIterationService {
         }
     }
 
+
+    private void validateCategoryName(PmsIterationSaveReqVO request, Long projectId, Long excludeId) {
+        projectMemberService.lockActiveProject(projectId);
+        if (excludeId != null) validateIterationExists(excludeId);
+        String name = request.getName().strip();
+        if (name.isBlank() || "未分类".equals(name)) throw invalidParamException("请填写有效的分类名称，“未分类”为系统保留名称");
+        if (iterationMapper.selectListByProjectId(projectId).stream().anyMatch(row ->
+                ObjUtil.notEqual(row.getId(), excludeId) && name.equalsIgnoreCase(row.getName().strip()))) {
+            throw invalidParamException("该项目已存在同名任务分类");
+        }
+        request.setName(name);
+    }
 }

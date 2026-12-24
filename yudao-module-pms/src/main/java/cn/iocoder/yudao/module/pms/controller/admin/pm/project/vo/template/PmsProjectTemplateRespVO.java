@@ -40,4 +40,8 @@ public class PmsProjectTemplateRespVO {
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime createTime;
 
+    private String taskPlan;
+    private String fieldSchema;
+    private Long departmentId;
+    private Integer versionNo;
 }

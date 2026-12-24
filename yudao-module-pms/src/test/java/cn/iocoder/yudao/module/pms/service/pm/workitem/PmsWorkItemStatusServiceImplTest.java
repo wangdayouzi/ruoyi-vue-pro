@@ -80,6 +80,7 @@ public class PmsWorkItemStatusServiceImplTest extends BaseDbUnitTest {
     private NotifyMessageSendApi notifyMessageSendApi;
     @MockitoBean
     private AdminUserApi adminUserApi;
+    @MockitoBean private cn.iocoder.yudao.module.system.api.dept.DeptApi fieldDepartments;
 
     @Test
     public void testInitProjectWorkItemStatuses_success() {
@@ -94,7 +95,7 @@ public class PmsWorkItemStatusServiceImplTest extends BaseDbUnitTest {
         assertEquals(3, statuses.size());
         assertEquals(PmsWorkItemStatusTypeEnum.PENDING.getType(), CollUtil.getFirst(statuses).getStatusType());
         assertEquals(PmsWorkItemStatusTypeEnum.PENDING.name(), CollUtil.getFirst(statuses).getSystemCode());
-        assertEquals(PmsWorkItemStatusTypeEnum.PENDING.getName(), CollUtil.getFirst(statuses).getBoardName());
+        assertEquals("待处理", CollUtil.getFirst(statuses).getBoardName());
         assertTrue(CollUtil.getFirst(statuses).getDefaultStatus());
         assertFalse(statuses.get(1).getDefaultStatus());
         assertEquals(3, workItemStatusMapper.selectListByProjectIdAndWorkItemType(projectId,
@@ -326,7 +327,7 @@ public class PmsWorkItemStatusServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常：已初始化的系统状态不能重复创建
         assertServiceException(() -> workItemStatusService.createWorkItemStatus(new PmsWorkItemStatusCreateReqVO()
                 .setProjectId(projectId).setWorkItemType(PmsWorkItemTypeEnum.TASK.getType())
-                .setName("未开始").setStatusType(PmsWorkItemStatusTypeEnum.PENDING.getType()), userId),
+                .setName("待处理").setStatusType(PmsWorkItemStatusTypeEnum.PENDING.getType()), userId),
                 WORK_ITEM_STATUS_NAME_DUPLICATE);
     }
 

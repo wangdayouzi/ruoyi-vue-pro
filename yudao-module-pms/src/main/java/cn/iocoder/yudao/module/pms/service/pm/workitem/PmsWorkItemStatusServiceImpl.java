@@ -103,6 +103,8 @@ public class PmsWorkItemStatusServiceImpl implements PmsWorkItemStatusService {
         PmsProjectDO project = projectMemberService.validateProjectWritable(status.getProjectId(), userId);
         // 1.3 校验项目处于进行中
         validateActiveProject(project);
+        if (status.getHandlerMode()!=null)
+            throw exception(WORK_ITEM_STATUS_INVALID);
         String name = updateReqVO.getName();
         // 1.4 校验状态名称唯一
         validateStatusNameUnique(status.getId(), status.getProjectId(), status.getWorkItemType(), name);
@@ -123,6 +125,7 @@ public class PmsWorkItemStatusServiceImpl implements PmsWorkItemStatusService {
         // 1.3 校验项目处于进行中
         validateActiveProject(project);
 
+        if (status.getHandlerMode()!=null) throw exception(WORK_ITEM_STATUS_INVALID);
         // 2. 切换当前工作项类型的初始状态
         workItemStatusMapper.updateListDefaultStatusByProjectIdAndWorkItemType(
                 status.getProjectId(), status.getWorkItemType(), id);
@@ -235,7 +238,7 @@ public class PmsWorkItemStatusServiceImpl implements PmsWorkItemStatusService {
         // 1.3 校验项目处于进行中
         validateActiveProject(project);
         // 1.4 校验默认状态不能删除
-        if (sourceStatus.getDefaultStatus()) {
+        if (sourceStatus.getDefaultStatus() || sourceStatus.getHandlerMode()!=null) {
             throw exception(WORK_ITEM_STATUS_DEFAULT_CANNOT_DELETE);
         }
 
@@ -248,6 +251,8 @@ public class PmsWorkItemStatusServiceImpl implements PmsWorkItemStatusService {
             }
             PmsWorkItemStatusDO targetStatus = validateWorkItemStatus(
                     deleteReqVO.getTransferStatusId(), sourceStatus.getProjectId(), sourceStatus.getWorkItemType());
+            if (targetStatus.getHandlerMode()!=null)
+                throw exception(WORK_ITEM_STATUS_TRANSFER_INVALID);
             workItemService.updateWorkItemListStatusIdAndStatusByStatusId(
                     sourceStatus.getId(), targetStatus.getId(), targetStatus.getStatusType());
         }
@@ -374,9 +379,9 @@ public class PmsWorkItemStatusServiceImpl implements PmsWorkItemStatusService {
             }
             try {
                 workItemStatusMapper.insert(new PmsWorkItemStatusDO().setProjectId(projectId)
-                        .setWorkItemType(workItemType).setName(statusType.getName())
+                        .setWorkItemType(workItemType).setName(statusType.getType() == 1 && workItemType == 3 ? "待处理" : statusType.getName())
                         .setStatusType(statusType.getType()).setSystemCode(statusType.name())
-                        .setBoardName(statusType.getName())
+                        .setBoardName(statusType.getType() == 1 && workItemType == 3 ? "待处理" : statusType.getName())
                         .setDefaultStatus(!hasDefaultStatus && PmsWorkItemStatusTypeEnum.PENDING.equals(statusType))
                         .setSort(index + 1));
                 if (PmsWorkItemStatusTypeEnum.PENDING.equals(statusType)) {

@@ -184,4 +184,6 @@ public interface PmsProjectMemberService {
      */
     void validateProjectMemberList(Long projectId, Collection<Long> userIds);
 
+    void lockActiveProject(Long projectId);
+    void requireWritableMember(Long projectId, Long uid);
 }

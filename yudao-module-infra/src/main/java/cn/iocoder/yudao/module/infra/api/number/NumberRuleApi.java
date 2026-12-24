@@ -18,6 +18,9 @@ public interface NumberRuleApi {
     /** Issues for a previously bound knowledge-base record in the owning tenant's sequence. */
     String issueForKnowledgeBinding(long ruleId, String bizType, Long bizId);
 
+    /** Issue in an isolated business scope as part of the caller's transaction. */
+    String issueScopedByCode(String code, String scopeKey, String prefix, Long bizId);
+
     List<SharedRule> listSharedRules();
 
     SharedRule findSharedRule(long ruleId);

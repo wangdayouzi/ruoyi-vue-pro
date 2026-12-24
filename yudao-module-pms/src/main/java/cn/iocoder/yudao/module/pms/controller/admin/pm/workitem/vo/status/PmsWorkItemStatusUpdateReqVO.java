@@ -16,4 +16,9 @@ public class PmsWorkItemStatusUpdateReqVO {
     @NotNull(message = "目标看板状态不能为空")
     private Long statusId;
 
+    private Long revision;
+    @jakarta.validation.constraints.Size(max = 500) private String reason;
+    @jakarta.validation.constraints.Size(max = 5000)
+    private java.util.List<@jakarta.validation.constraints.NotNull Long> orderedIds;
+    @jakarta.validation.constraints.Size(max=100000) private String fieldValues;
 }

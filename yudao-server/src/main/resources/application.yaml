@@ -330,6 +330,8 @@ kb:
     index: ${KB_SEARCH_INDEX:kb-document-v1}
 
 yudao:
+  document:
+    converter: ${YUDAO_DOCUMENT_CONVERTER:aspose} # aspose / onlyoffice
   kb:
     search-cron: "${KB_SEARCH_CRON:*/15 * * * * *}"
     video-max-bytes: ${KB_VIDEO_MAX_BYTES:2147483648}

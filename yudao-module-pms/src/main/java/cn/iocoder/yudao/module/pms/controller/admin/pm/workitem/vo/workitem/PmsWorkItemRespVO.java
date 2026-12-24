@@ -81,6 +81,8 @@ public class PmsWorkItemRespVO {
 
     @Schema(description = "父工作项编号", example = "1024")
     private Long parentId;
+    private Boolean summaryTask;
+    private String cancelReason;
 
     @Schema(description = "关联需求编号", example = "1024")
     private Long relatedRequirementId;
@@ -104,7 +106,6 @@ public class PmsWorkItemRespVO {
     private Integer estimatedHours;
 
     @Schema(description = "完成进度", requiredMode = Schema.RequiredMode.REQUIRED, example = "50")
-    @ExcelProperty("完成进度")
     private Integer progress;
 
     @Schema(description = "附件地址列表")
@@ -122,4 +123,16 @@ public class PmsWorkItemRespVO {
     @Schema(description = "创建时间", requiredMode = Schema.RequiredMode.REQUIRED)
     private LocalDateTime createTime;
 
+
+    private Long revision;
+    private Long reviewerId;
+    private String taskHandlers;
+    private String handlerName;
+    private Long submittedBy;
+    private java.time.LocalDateTime completedAt;
+    private java.time.LocalDateTime originalEndTime;
+    private String fieldValues;
+    private String fieldKeys;
+    private String statusColor;
+    @ExcelProperty("业务字段") private String exportedFields;
 }

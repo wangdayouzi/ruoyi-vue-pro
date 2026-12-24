@@ -71,4 +71,6 @@ public class PmsProjectOverviewRespVO {
 
     }
 
+    private Long overdueCount;
+    private Long reviewCount;
 }

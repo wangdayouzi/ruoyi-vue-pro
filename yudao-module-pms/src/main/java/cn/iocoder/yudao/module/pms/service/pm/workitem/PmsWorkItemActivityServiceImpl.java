@@ -96,7 +96,7 @@ public class PmsWorkItemActivityServiceImpl implements PmsWorkItemActivityServic
                 oldMemberUserIds, newMemberUserIds,
                 getActivityValues(oldMemberUserIds, userMap, AdminUserRespDTO::getNickname),
                 getActivityValues(newMemberUserIds, userMap, AdminUserRespDTO::getNickname));
-        createWorkItemFieldActivityIfChanged(oldWorkItem, userId, "所属迭代",
+        createWorkItemFieldActivityIfChanged(oldWorkItem, userId, "任务分类",
                 oldWorkItem.getIterationId(), newWorkItem.getIterationId(),
                 getActivityValue(oldWorkItem.getIterationId(), iterationMap, PmsIterationDO::getName),
                 getActivityValue(newWorkItem.getIterationId(), iterationMap, PmsIterationDO::getName));
@@ -120,9 +120,6 @@ public class PmsWorkItemActivityServiceImpl implements PmsWorkItemActivityServic
         createWorkItemFieldActivityIfChanged(oldWorkItem, userId, "预估工时",
                 oldWorkItem.getEstimatedHours(), newWorkItem.getEstimatedHours(),
                 formatActivityValue(oldWorkItem.getEstimatedHours()), formatActivityValue(newWorkItem.getEstimatedHours()));
-        createWorkItemFieldActivityIfChanged(oldWorkItem, userId, "进度",
-                oldWorkItem.getProgress(), newWorkItem.getProgress(),
-                formatActivityValue(oldWorkItem.getProgress()), formatActivityValue(newWorkItem.getProgress()));
         createWorkItemActivityIfChanged(oldWorkItem, userId, PmsWorkItemActivityContentEnum.WORK_ITEM_LABELS_UPDATED,
                 convertSet(oldWorkItem.getLabelIds()), convertSet(newWorkItem.getLabelIds()),
                 getActivityValues(oldWorkItem.getLabelIds(), labelMap, PmsWorkItemLabelDO::getName),
@@ -148,7 +145,7 @@ public class PmsWorkItemActivityServiceImpl implements PmsWorkItemActivityServic
                                                           Long oldIterationId, Long newIterationId) {
         Map<Long, PmsIterationDO> iterationMap = iterationService.getIterationMap(
                 convertSet(Arrays.asList(oldIterationId, newIterationId)));
-        createWorkItemFieldActivityIfChanged(workItem, userId, "所属迭代", oldIterationId, newIterationId,
+        createWorkItemFieldActivityIfChanged(workItem, userId, "任务分类", oldIterationId, newIterationId,
                 getActivityValue(oldIterationId, iterationMap, PmsIterationDO::getName),
                 getActivityValue(newIterationId, iterationMap, PmsIterationDO::getName));
     }

@@ -1,9 +1,7 @@
 package cn.iocoder.yudao.module.reagent.service;
 
-import cn.iocoder.yudao.framework.aspose.core.util.WordTemplateUtils;
+import cn.iocoder.yudao.framework.document.WordForm;
 import cn.iocoder.yudao.module.reagent.controller.admin.vo.ReagentReceiptReqVO;
-import com.aspose.words.Document;
-import com.aspose.words.SaveFormat;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -47,15 +45,13 @@ public class ReagentReceiptServiceImpl implements ReagentReceiptService {
             if (in == null) {
                 throw new RuntimeException("找不到生物试剂接收单模板: " + TEMPLATE);
             }
-            Document doc = WordTemplateUtils.load(in);
-            for (Map.Entry<String, String> e : values.entrySet()) {
-                WordTemplateUtils.replaceText(doc, e.getKey(), e.getValue());
-            }
+            WordForm doc = WordForm.open(in);
+            doc.fill(values);
             String fileName = "生物试剂接收单-" + nvl(reqVO.getBasId()) + ".docx";
             String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
             response.setContentType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
             response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + encoded);
-            doc.save(response.getOutputStream(), SaveFormat.DOCX);
+            doc.writeDocx(response.getOutputStream());
             log.info("[generateReceipt] 生成生物试剂接收单 basId={}", reqVO.getBasId());
         }
     }
