@@ -59,6 +59,22 @@
         WHERE v.node_id=#{nodeId} AND d.enabled ORDER BY d.sort_order,d.id
     </select>
 
+    <select id="pageLabels" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper$DocumentLabel">
+        SELECT dl.node_id,l.name FROM kb_document_label dl JOIN kb_label l ON dl.label_id=l.id
+        JOIN kb_document doc ON doc.node_id=dl.node_id AND doc.space_id=l.space_id
+        WHERE dl.node_id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        ORDER BY dl.node_id,l.name
+    </select>
+
+    <select id="pageValues" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper$DocumentValue">
+        SELECT v.node_id,d.code,v.value FROM kb_attribute_value v JOIN kb_attribute_definition d ON d.id=v.definition_id
+        JOIN kb_document doc ON doc.node_id=v.node_id AND doc.space_id=d.space_id
+        WHERE d.enabled AND v.node_id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        ORDER BY v.node_id,d.sort_order,d.id
+    </select>
+
     <select id="labelNames" resultType="java.lang.String">
         SELECT l.name FROM kb_document_label dl JOIN kb_label l ON dl.label_id=l.id
         JOIN kb_document doc ON doc.node_id=dl.node_id AND doc.space_id=l.space_id

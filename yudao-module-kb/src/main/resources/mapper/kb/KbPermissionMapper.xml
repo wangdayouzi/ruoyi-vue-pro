@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbPermissionMapper">
+
+    <!-- 正租户账号只认实时组织映射。部门父链按租户和部门去重，未同步的中间层不截断父链。 -->
+    <select id="activeMembers" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbPermissionMapper$Member">
+        WITH RECURSIVE accounts AS (
+            SELECT id,COALESCE(NULLIF(nickname,''),username) AS name,tenant_id,dept_id
+            FROM system_users WHERE status=0 AND deleted=0
+        ), mapped AS (
+            SELECT d.id,d.org_id,d.source_tenant_id AS tenant_id,d.source_department_id AS source_id,sd.parent_id
+            FROM kb_department d
+            JOIN kb_org_department_source s ON s.source_tenant_id=d.source_tenant_id AND s.org_id=d.org_id
+            JOIN system_dept sd ON sd.id=d.source_department_id AND sd.tenant_id=d.source_tenant_id
+            WHERE d.enabled AND sd.status=0 AND sd.deleted=0
+        ), parents(dept_id,tenant_id,ancestor_id) AS (
+            SELECT id,tenant_id,parent_id FROM mapped
+            UNION
+            SELECT p.dept_id,p.tenant_id,sd.parent_id FROM parents p
+            JOIN system_dept sd ON sd.tenant_id=p.tenant_id AND sd.id=p.ancestor_id
+            WHERE sd.status=0 AND sd.deleted=0
+        ), live AS (
+            SELECT d.*,a.id AS ancestor_id FROM mapped d
+            LEFT JOIN parents p ON p.dept_id=d.id
+            LEFT JOIN mapped a ON a.tenant_id=p.tenant_id AND a.source_id=p.ancestor_id AND a.id!=d.id
+        )
+        SELECT u.id,u.name,u.tenant_id,o.id AS org_id,d.id AS dept_id,d.ancestor_id FROM accounts u
+        LEFT JOIN kb_org_department_source s ON s.source_tenant_id=u.tenant_id
+        LEFT JOIN kb_org o ON o.id=s.org_id AND o.enabled
+        LEFT JOIN live d ON d.tenant_id=u.tenant_id AND d.org_id=o.id AND d.source_id=u.dept_id
+        WHERE u.tenant_id>0
+        UNION ALL
+        SELECT u.id,u.name,u.tenant_id,o.id,d.id,NULL FROM accounts u
+        LEFT JOIN kb_org_member m ON m.user_id=u.id AND m.enabled
+            AND (m.expires_at IS NULL OR m.expires_at>CURRENT_TIMESTAMP)
+        LEFT JOIN kb_org o ON o.id=m.org_id AND o.enabled
+        LEFT JOIN kb_department_member dm ON dm.user_id=u.id AND dm.org_id=o.id
+        LEFT JOIN kb_department d ON d.id=dm.department_id AND d.enabled
+        WHERE COALESCE(u.tenant_id,0)&lt;=0
+        ORDER BY 1
+    </select>
+
+    <select id="publicLinks" resultType="int">
+        <if test="nodeId != null">
+            WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM kb_node WHERE id=#{nodeId} AND space_id=#{spaceId}
+                UNION
+                SELECT n.id FROM kb_node n JOIN subtree p ON n.parent_id=p.id WHERE n.space_id=#{spaceId}
+            )
+        </if>
+        SELECT count(*) FROM kb_share s JOIN kb_node n ON n.id=s.node_id
+        WHERE n.space_id=#{spaceId} AND s.share_scope='PUBLIC'
+          AND s.revoked_at IS NULL AND s.expires_at>CURRENT_TIMESTAMP
+        <if test="nodeId != null">AND n.id IN (SELECT id FROM subtree)</if>
+    </select>
+</mapper>

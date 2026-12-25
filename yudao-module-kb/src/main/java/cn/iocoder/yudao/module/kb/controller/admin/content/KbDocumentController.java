@@ -151,6 +151,21 @@ public class KbDocumentController {
         return success(documents.get(actor(), id));
     }
 
+    @GetMapping("/published")
+    @PreAuthorize("@ss.hasPermission('kb:document:query')")
+    public CommonResult<KbDocumentService.DocumentView> published(@RequestParam long spaceId,
+                                                                  @RequestParam long id, @RequestParam long versionNo) {
+        return success(documents.published(actor(), spaceId, id, versionNo));
+    }
+
+    @GetMapping("/published-text")
+    @ApiAccessLog(responseEnable = false)
+    @PreAuthorize("@ss.hasPermission('kb:document:query')")
+    public CommonResult<KbDocumentService.PublishedText> publishedText(@RequestParam long spaceId,
+            @RequestParam long id, @RequestParam long versionNo) {
+        return success(documents.publishedText(actor(), spaceId, id, versionNo));
+    }
+
     @GetMapping("/versions")
     @PreAuthorize("@ss.hasPermission('kb:document:query')")
     public CommonResult<List<KbDocumentStore.VersionHeader>> versions(@RequestParam long id) {

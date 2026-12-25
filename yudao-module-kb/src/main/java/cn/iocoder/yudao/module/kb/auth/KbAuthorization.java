@@ -62,6 +62,12 @@ public final class KbAuthorization {
         };
     }
 
+    public static long limit(Principal actor, boolean libraryAdmin, long orgId, Visibility visibility,
+                             List<Grant> grants, Instant now) {
+        return actor.platformAdmin() || libraryAdmin ? Action.mask(EnumSet.allOf(Action.class))
+                : spaceActions(actor, orgId, visibility, grants, now);
+    }
+
     public static long spaceActions(Principal actor, long orgId, Visibility visibility, List<Grant> grants, Instant now) {
         if (visibility == Visibility.ORGANIZATION && !actor.organizations().contains(orgId)) {
             return 0;

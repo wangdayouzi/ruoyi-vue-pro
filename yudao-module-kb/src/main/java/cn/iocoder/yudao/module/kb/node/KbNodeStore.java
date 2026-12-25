@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.kb.node;
 import cn.iocoder.yudao.module.kb.dal.postgresql.KbNodeMapper;
 
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Grant;
+import cn.iocoder.yudao.module.kb.framework.KbStore;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
@@ -21,6 +22,10 @@ public class KbNodeStore {
 
     public record Node(long id, long spaceId, Long parentId, NodeType type, String title,
                        AclMode aclMode, long revision, long createdBy, Instant createdAt, Instant recycledAt, boolean draft, Integer sortOrder) {
+        Node withPlacement(long targetSpace, Long parent, AclMode mode) {
+            return new Node(id, targetSpace, parent, type, title, mode, revision, createdBy, createdAt, recycledAt,
+                    draft, sortOrder);
+        }
     }
 
     public static final Comparator<Node> DISPLAY_ORDER = Comparator
@@ -36,6 +41,27 @@ public class KbNodeStore {
 
     public Node find(long id) {
         return mapper.find(id);
+    }
+
+    public List<Node> ancestors(long id) {
+        return mapper.ancestors(id);
+    }
+
+    public List<NodeGrant> pathGrants(Collection<Long> ids) {
+        return mapper.pathGrants(ids).stream().map(row -> new NodeGrant(row.resourceId(), row.grant())).toList();
+    }
+
+    public List<Long> configuredSpaces(Collection<Long> spaces) {
+        return mapper.configuredSpaces(spaces);
+    }
+
+    public List<KbStore.SpaceGrant> spaceDefaults(Collection<Long> spaces) {
+        return mapper.spaceDefaults(spaces).stream()
+                .map(row -> new KbStore.SpaceGrant(row.resourceId(), row.grant())).toList();
+    }
+
+    public List<NodeGrant> explicitGrants(Collection<Long> spaces) {
+        return mapper.explicitGrants(spaces).stream().map(row -> new NodeGrant(row.resourceId(), row.grant())).toList();
     }
 
     public List<Node> list(long spaceId) {
@@ -92,8 +118,8 @@ public class KbNodeStore {
 
     public void replaceDefaultAcl(long spaceId, List<Grant> grants) {
         mapper.clearDefaults(spaceId);
-        if (!grants.isEmpty()) mapper.addDefaults(spaceId, grants);
-        mapper.enableDefaults(spaceId);
+        if (grants != null && !grants.isEmpty()) mapper.addDefaults(spaceId, grants);
+        mapper.configureDefaults(spaceId, grants != null);
     }
 
 }

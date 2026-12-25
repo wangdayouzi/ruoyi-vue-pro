@@ -41,9 +41,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.NOT_FOUND;
+import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.TOO_MANY_REQUESTS;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
 
@@ -62,6 +64,7 @@ public class KbDocumentService {
     private final TransactionTemplate transactions;
     private final KbAttributeService attributes;
     private final NumberRuleApi sharedNumberRules;
+    private final Semaphore textReads = new Semaphore(2);
 
     public record Create(@Positive long spaceId, @Positive Long parentId, @NotBlank @Size(max = 255) String title,
                          @NotNull UUID requestId, @NotNull DocumentType type,
@@ -97,6 +100,9 @@ public class KbDocumentService {
     }
 
     public record AttachmentView(UUID id, String filename, String contentType, long sizeBytes) {
+    }
+
+    public record PublishedText(long spaceId, long id, long versionNo, String filename, String text) {
     }
 
     public record DocumentView(KbNodeService.NodeView node, DocumentType type, long versionNo, String number,
@@ -370,6 +376,17 @@ public class KbDocumentService {
                 identity.displayName(storedNode.createdBy()), storedNode.createdAt(), store.watermarkEnabled(node.id()));
     }
 
+    /** 跟随检索结果时，只能打开同一库的当前正式版。换版或移动后须重新定位。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public DocumentView published(Principal actor, long spaceId, long id, long versionNo) {
+        var current = get(actor, id);
+        if (current.node().spaceId() != spaceId || current.node().draft()
+                || current.publishedAt() == null || current.versionNo() != versionNo) {
+            throw exception(NOT_FOUND);
+        }
+        return current;
+    }
+
     public List<KbDocumentStore.VersionHeader> versions(Principal actor, long id) {
         nodes.require(actor, id, Action.VIEW);
         requireDocument(id, null);
@@ -393,6 +410,36 @@ public class KbDocumentService {
     public Attachment readAttachment(Principal actor, long id, long versionNo, boolean preview) {
         nodes.require(actor, id, preview ? Action.PREVIEW : Action.DOWNLOAD);
         assertVersionVisible(actor, id, versionNo);
+        return boundAttachment(id, versionNo);
+    }
+
+    /** 按需读取可复制的附件原文。解析期间不持有数据库连接，返回前再次检查权限和当前版本。 */
+    public PublishedText publishedText(Principal actor, long spaceId, long id, long versionNo) {
+        var file = publishedFile(actor, spaceId, id, versionNo);
+        if (!textReads.tryAcquire()) throw exception(TOO_MANY_REQUESTS);
+        try {
+            String text = KbAttachmentText.read(file, files.path(file.id()));
+            var current = publishedFile(actor, spaceId, id, versionNo);
+            if (!current.id().equals(file.id())) throw exception(NOT_FOUND);
+            return new PublishedText(spaceId, id, versionNo, file.filename(), text);
+        } finally {
+            textReads.release();
+        }
+    }
+
+    private Attachment publishedFile(Principal actor, long spaceId, long id, long versionNo) {
+        return transactions.execute(status -> {
+            var node = nodes.require(actor, id, Action.DOWNLOAD);
+            var doc = requireDocument(id, null);
+            if (node.spaceId() != spaceId || node.draft() || doc.spaceId() != spaceId || doc.publishedAt() == null
+                    || doc.type() != DocumentType.FILE || doc.versionNo() != versionNo) {
+                throw exception(NOT_FOUND);
+            }
+            return boundAttachment(id, versionNo);
+        });
+    }
+
+    private Attachment boundAttachment(long id, long versionNo) {
         Version version = requireVersion(id, versionNo);
         Attachment attachment = version.attachmentId() == null ? null : documents.attachment(version.attachmentId(), false);
         if (attachment == null || !Objects.equals(attachment.boundNodeId(), id)) {

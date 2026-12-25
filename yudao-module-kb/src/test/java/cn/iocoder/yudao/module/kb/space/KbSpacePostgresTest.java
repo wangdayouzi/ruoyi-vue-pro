@@ -35,8 +35,13 @@ import cn.iocoder.yudao.module.kb.content.KbDocumentService;
 import cn.iocoder.yudao.module.kb.content.KbDocumentStore;
 import cn.iocoder.yudao.module.kb.content.KbPrivateFiles;
 import cn.iocoder.yudao.module.kb.content.KbOfficePreview;
+import cn.iocoder.yudao.module.kb.content.KbVideoPlayback;
+import cn.iocoder.yudao.module.kb.content.KbVideoUploads;
+import cn.iocoder.yudao.module.kb.controller.admin.content.KbDocumentController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import cn.iocoder.yudao.module.kb.node.KbNodeService;
+import cn.iocoder.yudao.module.kb.node.KbPermissionPreview;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbPermissionMapper;
 import cn.iocoder.yudao.module.kb.node.KbNodeStore;
 import cn.iocoder.yudao.module.kb.operation.KbShareService;
 import cn.iocoder.yudao.module.kb.operation.KbRecycleService;
@@ -47,6 +52,7 @@ import cn.iocoder.yudao.module.kb.interaction.KbPersonalStore;
 import cn.iocoder.yudao.framework.web.config.WebProperties;
 import cn.iocoder.yudao.framework.web.config.YudaoWebAutoConfiguration;
 import cn.iocoder.yudao.module.kb.controller.admin.operation.KbShareController;
+import cn.iocoder.yudao.module.kb.controller.admin.search.KbSearchController;
 import cn.iocoder.yudao.module.kb.controller.admin.space.KbSpaceController;
 import cn.iocoder.yudao.module.kb.controller.admin.space.KbSpaceGroupController;
 import cn.iocoder.yudao.module.kb.controller.admin.org.KbSubjectController;
@@ -63,6 +69,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import cn.iocoder.yudao.module.kb.dal.postgresql.KbAttributeMapper;
 import cn.iocoder.yudao.module.kb.dal.postgresql.KbDocumentMapper;
 import cn.iocoder.yudao.module.kb.dal.postgresql.KbSpaceMapper;
@@ -85,6 +92,10 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import cn.iocoder.yudao.framework.opensearch.config.YudaoOpenSearchAutoConfiguration;
+import com.zaxxer.hikari.HikariDataSource;
+import java.net.URI;
+import java.time.Duration;
 import java.nio.file.Files;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -96,6 +107,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.HashSet;
@@ -117,6 +129,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 /** Covers the actual PostgreSQL schema and service queries within an isolated test schema. */
 @EnabledIfEnvironmentVariable(named = "KB_TEST_PG_URL", matches = "jdbc:postgresql://(?:localhost|127\\.0\\.0\\.1):.*")
@@ -124,6 +137,7 @@ class KbSpacePostgresTest {
 
     private SqlSessionTemplate sessionTemplate;
     private JdbcTemplate bootstrap;
+    private HikariDataSource pool;
     private JdbcTemplate jdbc;
     private String schema;
     private KbIdentityService identity;
@@ -157,8 +171,13 @@ class KbSpacePostgresTest {
         bootstrap = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
         schema = "kb_m1_test_" + UUID.randomUUID().toString().replace("-", "");
         bootstrap.execute("CREATE SCHEMA " + schema);
-        var dataSource = new DriverManagerDataSource(url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema,
-                user, password);
+        pool = new HikariDataSource();
+        pool.setJdbcUrl(url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema);
+        pool.setUsername(user);
+        pool.setPassword(password);
+        pool.setMinimumIdle(1);
+        pool.setMaximumPoolSize(10);
+        var dataSource = pool;
         jdbc = new JdbcTemplate(dataSource);
         var configuration = new MybatisConfiguration(new Environment("kb", new SpringManagedTransactionFactory(), dataSource));
         var plugins = new MybatisPlusInterceptor();
@@ -204,6 +223,9 @@ class KbSpacePostgresTest {
         jdbc.execute(metadataSql);
         jdbc.execute(metadataSql);
         // The release script also upgrades the real tenant directory. Apply just its label schema change here.
+        var textIndex = Files.readString(Path.of("../sql/postgresql/增量/2026-12-24-kb-search-trgm.sql"));
+        jdbc.execute(textIndex);
+        jdbc.execute(textIndex);
         var labelColorSql = Files.readAllLines(Path.of("../sql/postgresql/增量/2026-12-02-kb-release.sql")).stream()
                 .filter(line -> line.startsWith("ALTER TABLE kb_label ADD COLUMN IF NOT EXISTS color"))
                 .findFirst().orElseThrow();
@@ -551,6 +573,7 @@ class KbSpacePostgresTest {
                     mock(cn.iocoder.yudao.module.kb.org.KbSubjectService.class), documentStore, new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class))));
             context.getBeanFactory().registerSingleton("kbShare", new KbShareController(shares, identity,
                     new KbPrivateFiles(privateFiles.toString()), mock(KbOfficePreview.class)));
+            context.getBeanFactory().registerSingleton("kbSearch", new KbSearchController(search, identity));
             context.refresh();
             var mapping = new YudaoWebAutoConfiguration().webMvcRegistrations(new WebProperties())
                     .getRequestMappingHandlerMapping();
@@ -559,7 +582,8 @@ class KbSpacePostgresTest {
             var routes = mapping.getHandlerMethods().keySet().stream()
                     .flatMap(route -> route.getPatternValues().stream()).collect(java.util.stream.Collectors.toSet());
             assertTrue(routes.containsAll(Set.of("/admin-api/kb/space/list", "/admin-api/kb/share/read",
-                    "/admin-api/kb/share/office-source")));
+                    "/admin-api/kb/share/office-source", "/admin-api/kb/search/page", "/admin-api/kb/search/top",
+                    "/admin-api/kb/search/children")));
             assertFalse(routes.contains("/kb/share/read"));
         }
     }
@@ -850,99 +874,328 @@ class KbSpacePostgresTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "KB_TEST_OPENSEARCH_URL", matches = "http://(?:localhost|127[.]0[.]0[.]1):[0-9]+")
     void recallsFromOpenSearchAndFiltersAttributesAndAccess() throws Exception {
+        withSearchIndex((client, alias, index, indexedSearch) -> {
+            Principal owner = identity.resolve(10);
+            Principal reader = identity.resolve(20);
+            long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
+            attributes.saveDefinition(owner, space, new KbAttributeService.DefinitionInput("site", "站点",
+                    KbAttributeService.Type.MULTISELECT, List.of("上海", "浦东", "宁波"), false, true, 0));
+            long parent = folder(owner, space, null, "项目资料");
+            long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, parent,
+                    "OpenSearch", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT,
+                    "# 索引检索词\n\n试剂需要按规程管理", null, true)));
+            long revision = attributes.metadata(owner, id).revision();
+            tx.executeWithoutResult(status -> attributes.update(owner, id, new KbAttributeService.Update(
+                    revision, Map.of("site", "[\"上海\",\"浦东\"]"), List.of())));
+            indexedSearch.consume();
+            client.indices().refresh(request -> request.index(alias));
+            indexedSearch.warmUpSearch();
+            assertEquals(List.of(id), index.search("索引检索词", Set.of(space)).stream()
+                    .map(KbSearchIndex.Match::id).toList());
+            assertTrue(index.search("索引检索词", Set.of(space + 1)).isEmpty());
+            assertEquals(List.of(id), index.search("试剂 管理", Set.of(space)).stream()
+                    .map(KbSearchIndex.Match::id).toList());
+            var before = client.indices().getAlias(request -> request.name(alias)).result().keySet();
+            var platform = new Principal(10, true, owner.organizations(), owner.ancestorOrganizations(),
+                    Set.of(), Set.of(), owner.administeredOrganizations());
+            assertEquals(1L, tx.execute(status -> indexedSearch.rebuild(platform)).longValue());
+            assertFalse(before.equals(client.indices().getAlias(request -> request.name(alias)).result().keySet()));
+            assertEquals(List.of(id), index.search("试剂 管理", Set.of(space)).stream()
+                    .map(KbSearchIndex.Match::id).toList());
+            var json = new ObjectMapper();
+            String filters = json.writeValueAsString(Map.of(
+                    "site", json.writeValueAsString(List.of("浦东", "上海"))));
+            var query = new KbSearchService.Query(space, "索引检索词", null, null, null, null, 1, 10,
+                    null, null, null, null, filters);
+            // Keep the projection identity for staleness checks, and make the SQL fallback miss this term.
+            jdbc.update("UPDATE kb_search_entry SET searchable_text='database fallback differs' WHERE node_id=?", id);
+            var rows = indexedSearch.search(reader, query).getList();
+            assertEquals(List.of(id), rows.stream().map(KbSearchService.Result::id).toList());
+            assertEquals(List.of(id), indexedSearch.top(reader, query).stream().map(KbSearchService.Result::id).toList());
+            assertEquals("[\"上海\",\"浦东\"]", rows.get(0).attributes().get("site"));
+            assertTrue(indexedSearch.search(reader, new KbSearchService.Query(
+                    space, "索引检索词", null, "site", "宁波", null, 1, 10)).getList().isEmpty());
+            tx.executeWithoutResult(status -> nodes.updateAcl(owner, id, new KbNodeService.UpdateAcl(
+                    nodes.get(owner, id).revision(), KbNodeStore.AclMode.EXPLICIT, List.of(allActions(10), allActions(20)))));
+            tx.executeWithoutResult(status -> nodes.updateAcl(owner, parent, new KbNodeService.UpdateAcl(
+                    nodes.get(owner, parent).revision(), KbNodeStore.AclMode.EXPLICIT, List.of(allActions(10)))));
+            assertEquals(List.of(id), index.search("索引检索词", Set.of(space)).stream()
+                    .map(KbSearchIndex.Match::id).toList());
+            var hidden = indexedSearch.search(reader, query);
+            assertTrue(hidden.getList().isEmpty());
+            assertTrue(indexedSearch.top(reader, query).isEmpty());
+            assertEquals(0L, hidden.getTotal().longValue());
+            assertEquals(List.of(id), indexedSearch.search(owner, query).getList().stream()
+                    .map(KbSearchService.Result::id).toList());
+            tx.executeWithoutResult(status -> nodes.updateAcl(owner, parent, new KbNodeService.UpdateAcl(
+                    nodes.get(owner, parent).revision(), KbNodeStore.AclMode.INHERIT, null)));
+            assertEquals(1L, indexedSearch.search(reader, query).getTotal().longValue());
+            tx.executeWithoutResult(status -> service.replaceGrants(owner, space,
+                    new KbSpaceService.UpdateGrants(1, List.of(allActions(10)))));
+            assertTrue(indexedSearch.search(reader, query).getList().isEmpty());
+
+            client.indices().putSettings(request -> request.index(alias)
+                    .settings(settings -> settings.blocksWrite(true)));
+            long duringOutage = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(
+                    space, parent, "补发验证", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT,
+                    "备份需要定期检查", null, true)));
+            long outageEvents = jdbc.queryForObject(
+                    "SELECT count(*) FROM kb_search_event WHERE node_id=?", Long.class, duringOutage);
+            assertTrue(outageEvents > 0);
+            indexedSearch.consume();
+            assertEquals(outageEvents, jdbc.queryForObject("""
+                    SELECT count(*) FROM kb_search_event
+                    WHERE node_id=? AND delivered_at IS NULL AND dead_at IS NULL AND attempts=0 AND available_at>CURRENT_TIMESTAMP
+                    """, Long.class, duringOutage).longValue());
+            client.indices().putSettings(request -> request.index(alias)
+                    .settings(settings -> settings.blocksWrite(false)));
+            jdbc.update("UPDATE kb_search_event SET available_at=CURRENT_TIMESTAMP WHERE node_id=?", duringOutage);
+            indexedSearch.consume();
+            assertEquals(outageEvents, jdbc.queryForObject("""
+                    SELECT count(*) FROM kb_search_event WHERE node_id=? AND delivered_at IS NOT NULL
+                    """, Long.class, duringOutage).longValue());
+            client.indices().refresh(request -> request.index(alias));
+            assertEquals(List.of(duringOutage), index.search("备份 检查", Set.of(space)).stream()
+                    .map(KbSearchIndex.Match::id).toList());
+        });
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "KB_TEST_OPENSEARCH_URL", matches = "http://(?:localhost|127[.]0[.]0[.]1):[0-9]+")
+    void rankedSearchSkipsHiddenBatchesAndUnionsOnlyCurrentVersions() throws Exception {
+        withSearchIndex((client, alias, index, indexedSearch) -> {
+            Principal owner = identity.resolve(10);
+            Principal reader = identity.resolve(20);
+            long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
+            long restricted = folder(owner, space, null, "独立授权");
+            long child = folder(owner, space, restricted, "子目录");
+            tx.executeWithoutResult(s -> nodes.updateAcl(owner, restricted, new KbNodeService.UpdateAcl(
+                    nodes.get(owner, restricted).revision(), KbNodeStore.AclMode.EXPLICIT, List.of(allActions(10)))));
+            jdbc.update("""
+                    INSERT INTO kb_node(space_id,parent_id,node_type,title,created_by,request_id,draft)
+                    SELECT ?,?,'DOCUMENT','受限记录'||i,10,gen_random_uuid(),false FROM generate_series(1,2040) i
+                    """, space, child);
+            jdbc.execute("""
+                    INSERT INTO kb_document(node_id,space_id,document_type,version_no,published_at)
+                    SELECT id,space_id,'RICH_TEXT',1,now() FROM kb_node WHERE node_type='DOCUMENT'
+                    """);
+            jdbc.execute("""
+                    INSERT INTO kb_document_version(node_id,version_no,title,body,editor_id)
+                    SELECT id,1,title,'试剂 保存',10 FROM kb_node WHERE node_type='DOCUMENT'
+                    """);
+            jdbc.execute("""
+                    INSERT INTO kb_search_entry(generation_id,node_id,space_id,event_id,version_no,searchable_text)
+                    SELECT a.generation_id,n.id,n.space_id,0,1,'试剂 保存'
+                    FROM kb_search_alias a CROSS JOIN kb_node n WHERE a.name='active' AND n.node_type='DOCUMENT'
+                    """);
+            long visible = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(space, null,
+                    "普通文档", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT,
+                    "试剂在指定位置按规定保存，包含额外的说明文字。", null, true)));
+            search.consume();
+            var mapper = sessionTemplate.getMapper(KbSearchMapper.class);
+            long generation = mapper.activeGeneration();
+            index.rebuild(after -> mapper.indexPage(generation, after));
+
+            var words = new KbSearchService.Query(null, "试剂 保存", null, null, null, null, 1, 1);
+            // 前面的高分文档均不可见，可见文档依靠不连续分词命中。
+            assertEquals(2041L, indexedSearch.search(owner, words).getTotal().longValue());
+            assertEquals(2041L, indexedSearch.search(owner, new KbSearchService.Query(
+                    space, "试剂 保存", null, null, null, null, 500, 5)).getTotal().longValue());
+            assertEquals(1L, indexedSearch.search(reader, words).getTotal().longValue());
+            assertEquals(List.of(visible), indexedSearch.top(reader, words).stream().map(KbSearchService.Result::id).toList());
+            assertEquals(visible, indexedSearch.search(reader, new KbSearchService.Query(
+                    space, "试剂", null, null, null, null, 1, 5)).getList().get(0).id());
+
+            jdbc.update("UPDATE kb_search_entry SET event_id=event_id+1 WHERE node_id=?", visible);
+            assertTrue(indexedSearch.top(reader, words).isEmpty());
+            assertEquals(0L, indexedSearch.search(reader, words).getTotal().longValue());
+            assertTrue(indexedSearch.top(identity.resolve(30), words).isEmpty());
+            assertThrows(ServiceException.class, () -> indexedSearch.top(reader,
+                    new KbSearchService.Query(null, "试剂", null, null, null, null, 2, 5)));
+        });
+    }
+
+    @Test
+    void browseChildrenPaginatesVisibleSiblingsAndChecksEveryAncestor() {
+        var owner = identity.resolve(10);
+        var reader = identity.resolve(20);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
+        long first = folder(owner, space, null, "第一页");
+        long hidden = folder(owner, space, null, "受限");
+        long inner = folder(owner, space, hidden, "下级");
+        long leaf = folder(owner, space, inner, "末级");
+        long draft = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(space, null,
+                "未发布", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "仅作者可见", null, false)));
+        long last = folder(owner, space, null, "第二页");
+        tx.executeWithoutResult(s -> nodes.updateAcl(owner, hidden, new KbNodeService.UpdateAcl(
+                nodes.get(owner, hidden).revision(), KbNodeStore.AclMode.EXPLICIT, List.of(allActions(10)))));
+
+        var page = search.children(reader, space, null, 0, 1);
+        assertEquals(List.of(first), page.list().stream().map(KbSearchService.Child::id).toList());
+        assertEquals(first, page.nextAfterId().longValue());
+        var tail = search.children(reader, space, null, page.nextAfterId(), 1);
+        assertEquals(List.of(last), tail.list().stream().map(KbSearchService.Child::id).toList());
+        assertNull(tail.nextAfterId());
+        assertTrue(search.children(reader, space, inner, 0, 10).list().isEmpty());
+        assertEquals(leaf, search.children(owner, space, inner, 0, 10).list().get(0).id());
+        assertTrue(search.children(owner, space, null, 0, 10).list().stream().noneMatch(row -> row.id() == draft));
+        assertThrows(ServiceException.class, () -> documents.published(owner, space, draft, 1));
+        assertTrue(search.children(identity.resolve(30), space, null, 0, 10).list().isEmpty());
+        assertThrows(ServiceException.class, () -> search.children(reader, space, null, -1, 10));
+        assertThrows(ServiceException.class, () -> search.children(reader, space, null, 0, 101));
+    }
+
+    @Test
+    void followExactNumberThroughHttpAndOpenOnlyTheCurrentPublishedReference() throws Exception {
+        var owner = identity.resolve(10);
+        var reader = identity.resolve(20);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
+        long parent = folder(owner, space, null, "制度");
+        long id = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(space, parent,
+                "现行制度", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "整篇正式原文", null, true)));
+        jdbc.update("UPDATE kb_document SET number='SOP-10' WHERE node_id=?", id);
+        for (int i = 0; i < 6; i++) {
+            long other = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(space, parent,
+                    "SOP-10 附件", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "相似编号", null, true)));
+            jdbc.update("UPDATE kb_document SET number=? WHERE node_id=?", "SOP-10" + i, other);
+        }
+        var controller = new KbDocumentController(documents, identity, new KbPrivateFiles(privateFiles.toString()),
+                mock(KbOfficePreview.class), recycle, mock(KbVideoUploads.class), mock(KbVideoPlayback.class));
+        var mvc = MockMvcBuilders.standaloneSetup(new KbSearchController(search, identity), controller).build();
+        var json = new ObjectMapper();
+        try (var login = mockStatic(SecurityFrameworkUtils.class)) {
+            login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(20L);
+            var children = mvc.perform(get("/kb/search/children").param("spaceId", Long.toString(space))
+                    .param("parentId", Long.toString(parent)).param("limit", "1")).andReturn().getResponse();
+            assertEquals(200, children.getStatus());
+            var child = json.readTree(children.getContentAsByteArray()).at("/data/list/0");
+            assertEquals(id, child.required("id").asLong());
+            assertEquals(1, child.required("versionNo").asLong());
+            assertEquals("SOP-10", child.required("number").asText());
+            var result = mvc.perform(get("/kb/search/top").param("pageNo", "1").param("pageSize", "1")
+                    .param("exactNumber", " sop-10 ").param("metadataOnly", "true")).andReturn().getResponse();
+            assertEquals(200, result.getStatus());
+            var ref = json.readTree(result.getContentAsByteArray()).at("/data/0");
+            assertEquals(id, ref.required("id").asLong());
+            var content = mvc.perform(get("/kb/document/published").param("spaceId", ref.required("spaceId").asText())
+                    .param("id", ref.required("id").asText()).param("versionNo", ref.required("versionNo").asText()))
+                    .andReturn().getResponse();
+            assertEquals(200, content.getStatus());
+            assertEquals("整篇正式原文", json.readTree(content.getContentAsByteArray()).at("/data/body").asText());
+        }
+        assertThrows(ServiceException.class, () -> documents.published(reader, space + 1, id, 1));
+        assertThrows(ServiceException.class, () -> documents.published(reader, space, id, 2));
+        assertThrows(ServiceException.class, () -> documents.published(identity.resolve(30), space, id, 1));
+    }
+
+    @Test
+    void topIncludesLiteralMatchesWithoutOpenSearchAndEscapesWildcards() throws Exception {
+        var owner = identity.resolve(10);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10)));
+        long id = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(space, null,
+                "编号 A%_!B", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "正文独有词", null, true)));
+        tx.executeWithoutResult(s -> documents.create(owner, new KbDocumentService.Create(space, null,
+                "编号 A33x!B", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "对照", null, true)));
+        search.consume();
+        for (String keyword : List.of("A%_!B", "正文独有词")) {
+            var query = new KbSearchService.Query(space, keyword, null, null, null, null, 1, 10);
+            assertEquals(List.of(id), search.top(owner, query).stream().map(KbSearchService.Result::id).toList());
+        }
+        var mvc = MockMvcBuilders.standaloneSetup(new KbSearchController(search, identity)).build();
+        try (var login = mockStatic(SecurityFrameworkUtils.class)) {
+            for (long userId : List.of(10L, 20L)) {
+                login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(userId);
+                var response = mvc.perform(get("/kb/search/top").param("pageNo", "1").param("pageSize", "5")
+                        .param("keyword", "正文独有词").param("spaceId", Long.toString(space))
+                        .param("creatorUserId", "10")).andReturn().getResponse();
+                assertEquals(200, response.getStatus());
+                var data = new ObjectMapper().readTree(response.getContentAsByteArray()).path("data");
+                assertTrue(data.isArray());
+                assertEquals(userId == 10 ? 1 : 0, data.size());
+                if (userId == 10) assertEquals(1, data.get(0).path("versionNo").asLong());
+                var names = mvc.perform(get("/kb/search/top").param("pageNo", "1").param("pageSize", "5")
+                        .param("keyword", "正文独有词").param("metadataOnly", "true")).andReturn().getResponse();
+                assertEquals(200, names.getStatus());
+                assertTrue(new ObjectMapper().readTree(names.getContentAsByteArray()).required("data").isEmpty());
+            }
+        }
+        searchSettings.setFullTextEnabled(false);
+        assertTrue(search.top(owner, new KbSearchService.Query(space, "正文独有词", null, null, null, null, 1, 10)).isEmpty());
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "KB_TEST_OPENSEARCH_URL", matches = "http://(?:localhost|127[.]0[.]0[.]1):[0-9]+")
+    @EnabledIfEnvironmentVariable(named = "KB_MCP_SIMULATION", matches = "true")
+    void simulateKnowledgeTools() throws Exception {
+        var author = identity.resolve(10);
+        var store = new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class));
+        store.saveMembership(shanghai, 50, false);
+        store.saveMembership(ningbo, 60, false);
+        var limits = Map.of(50, 1, 30, 3, 60, 10, 40, 25, 20, 25);
+        var libraries = new long[25];
+        var parents = new long[libraries.length];
+        for (int i = 0; i < libraries.length; i++) {
+            var grants = new java.util.ArrayList<KbSpaceService.GrantInput>();
+            grants.add(allActions(10));
+            for (var entry : limits.entrySet()) {
+                if (entry.getValue() > i) grants.add(grant(SubjectType.USER, entry.getKey(), false));
+            }
+            long space = create(author, group, 10, Visibility.GRANTED, grants);
+            libraries[i] = space;
+            Long parent = null;
+            for (int depth = 0; depth < 4; depth++) parent = folder(author, space, parent, "资料层级" + depth);
+            parents[i] = parent;
+        }
+        long hidden = folder(author, libraries[1], parents[1], "项目受限");
+        tx.executeWithoutResult(s -> nodes.updateAcl(author, hidden, new KbNodeService.UpdateAcl(
+                nodes.get(author, hidden).revision(), KbNodeStore.AclMode.EXPLICIT,
+                List.of(allActions(10), grant(SubjectType.USER, 20, false)))));
+        withSearchIndex((client, alias, index, indexedSearch) -> {
+            var mapper = sessionTemplate.getMapper(KbSearchMapper.class);
+            long generation = mapper.activeGeneration();
+            Runnable rebuild = () -> index.rebuild(after -> mapper.indexPage(generation, after));
+            Runnable revoke = () -> tx.executeWithoutResult(s -> nodes.updateAcl(author, hidden,
+                    new KbNodeService.UpdateAcl(nodes.get(author, hidden).revision(),
+                            KbNodeStore.AclMode.EXPLICIT, List.of(allActions(10)))));
+            new KbMcpScenario(jdbc, tx, identity, documents, indexedSearch)
+                    .run(libraries, parents, hidden, rebuild, revoke);
+        });
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "KB_TEST_OPENSEARCH_URL", matches = "http://(?:localhost|127[.]0[.]0[.]1):[0-9]+")
+    @EnabledIfEnvironmentVariable(named = "KB_BENCHMARK", matches = "true")
+    void benchmarkMultiSpaceSearch() throws Exception {
+        Principal owner = identity.resolve(10);
+        withSearchIndex((client, alias, index, indexedSearch) ->
+                new KbSearchBenchmark(jdbc, sessionTemplate.getMapper(KbSearchMapper.class), index, indexedSearch,
+                        documents, identity.resolve(20)).run(() -> create(owner, group, 10, Visibility.GRANTED,
+                        List.of(allActions(10), allActions(20))), client, alias));
+    }
+
+    @FunctionalInterface
+    private interface IndexTest {
+        void run(OpenSearchClient client, String alias, KbSearchIndex index, KbSearchService search) throws Exception;
+    }
+
+    private void withSearchIndex(IndexTest test) throws Exception {
         String endpoint = System.getenv("KB_TEST_OPENSEARCH_URL");
         String indexName = "kb-test-" + UUID.randomUUID();
         String alias = indexName + "-active";
-        var config = new cn.iocoder.yudao.framework.opensearch.config.YudaoOpenSearchAutoConfiguration();
-        try (var transport = config.openSearchTransport(java.net.URI.create(endpoint), "", "", "",
-                java.time.Duration.ofSeconds(2), java.time.Duration.ofSeconds(10))) {
+        var config = new YudaoOpenSearchAutoConfiguration();
+        try (var transport = config.openSearchTransport(URI.create(endpoint), "", "", "",
+                Duration.ofSeconds(2), Duration.ofSeconds(10))) {
             var client = config.openSearchClient(transport);
             var beans = new StaticListableBeanFactory();
             beans.addBean("client", client);
             var index = new KbSearchIndex(beans.getBeanProvider(
                     OpenSearchClient.class), indexName);
             try {
-                var indexedSearch = new KbSearchService(sessionTemplate.getMapper(KbSearchMapper.class), tx, service, nodes, new KbNodeStore(sessionTemplate.getMapper(KbNodeMapper.class)),
-                        documentStore, new KbPrivateFiles(privateFiles.toString()), attributes, new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)), index, searchSettings, identity);
-                Principal owner = identity.resolve(10);
-                Principal reader = identity.resolve(20);
-                long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
-                attributes.saveDefinition(owner, space, new KbAttributeService.DefinitionInput("site", "站点",
-                        KbAttributeService.Type.MULTISELECT, List.of("上海", "浦东", "宁波"), false, true, 0));
-                long parent = folder(owner, space, null, "项目资料");
-                long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, parent,
-                        "OpenSearch", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT,
-                        "# 索引检索词\n\n试剂需要按规程管理", null, true)));
-                long revision = attributes.metadata(owner, id).revision();
-                tx.executeWithoutResult(status -> attributes.update(owner, id, new KbAttributeService.Update(
-                        revision, java.util.Map.of("site", "[\"上海\",\"浦东\"]"), List.of())));
-                indexedSearch.consume();
-                client.indices().refresh(request -> request.index(alias));
-                assertEquals(List.of(id), index.search("索引检索词", Set.of(space)).stream()
-                        .map(KbSearchIndex.Match::id).toList());
-                assertTrue(index.search("索引检索词", Set.of(space + 1)).isEmpty());
-                assertEquals(List.of(id), index.search("试剂 管理", Set.of(space)).stream()
-                        .map(KbSearchIndex.Match::id).toList());
-                var before = client.indices().getAlias(request -> request.name(alias)).result().keySet();
-                var platform = new Principal(10, true, owner.organizations(), owner.ancestorOrganizations(),
-                        Set.of(), Set.of(), owner.administeredOrganizations());
-                assertEquals(1L, tx.execute(status -> indexedSearch.rebuild(platform)).longValue());
-                assertFalse(before.equals(client.indices().getAlias(request -> request.name(alias)).result().keySet()));
-                assertEquals(List.of(id), index.search("试剂 管理", Set.of(space)).stream()
-                        .map(KbSearchIndex.Match::id).toList());
-                var json = new ObjectMapper();
-                String filters = json.writeValueAsString(java.util.Map.of(
-                        "site", json.writeValueAsString(List.of("浦东", "上海"))));
-                var query = new KbSearchService.Query(space, "索引检索词", null, null, null, null, 1, 10,
-                        null, null, null, null, filters);
-                // Keep the projection identity for staleness checks, and make the SQL fallback miss this term.
-                jdbc.update("UPDATE kb_search_entry SET searchable_text='database fallback differs' WHERE node_id=?", id);
-                var rows = indexedSearch.search(reader, query).getList();
-                assertEquals(List.of(id), rows.stream().map(KbSearchService.Result::id).toList());
-                assertEquals("[\"上海\",\"浦东\"]", rows.get(0).attributes().get("site"));
-                assertTrue(indexedSearch.search(reader, new KbSearchService.Query(
-                        space, "索引检索词", null, "site", "宁波", null, 1, 10)).getList().isEmpty());
-                tx.executeWithoutResult(status -> nodes.updateAcl(owner, id, new KbNodeService.UpdateAcl(
-                        nodes.get(owner, id).revision(), KbNodeStore.AclMode.EXPLICIT, List.of(allActions(10), allActions(20)))));
-                tx.executeWithoutResult(status -> nodes.updateAcl(owner, parent, new KbNodeService.UpdateAcl(
-                        nodes.get(owner, parent).revision(), KbNodeStore.AclMode.EXPLICIT, List.of(allActions(10)))));
-                assertEquals(List.of(id), index.search("索引检索词", Set.of(space)).stream()
-                        .map(KbSearchIndex.Match::id).toList());
-                var hidden = indexedSearch.search(reader, query);
-                assertTrue(hidden.getList().isEmpty());
-                assertEquals(0L, hidden.getTotal().longValue());
-                assertEquals(List.of(id), indexedSearch.search(owner, query).getList().stream()
-                        .map(KbSearchService.Result::id).toList());
-                tx.executeWithoutResult(status -> nodes.updateAcl(owner, parent, new KbNodeService.UpdateAcl(
-                        nodes.get(owner, parent).revision(), KbNodeStore.AclMode.INHERIT, null)));
-                assertEquals(1L, indexedSearch.search(reader, query).getTotal().longValue());
-                tx.executeWithoutResult(status -> service.replaceGrants(owner, space,
-                        new KbSpaceService.UpdateGrants(1, List.of(allActions(10)))));
-                assertTrue(indexedSearch.search(reader, query).getList().isEmpty());
-
-                client.indices().putSettings(request -> request.index(alias)
-                        .settings(settings -> settings.blocksWrite(true)));
-                long duringOutage = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(
-                        space, parent, "补发验证", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT,
-                        "备份需要定期检查", null, true)));
-                long outageEvents = jdbc.queryForObject(
-                        "SELECT count(*) FROM kb_search_event WHERE node_id=?", Long.class, duringOutage);
-                assertTrue(outageEvents > 0);
-                indexedSearch.consume();
-                assertEquals(outageEvents, jdbc.queryForObject("""
-                        SELECT count(*) FROM kb_search_event
-                        WHERE node_id=? AND delivered_at IS NULL AND dead_at IS NULL AND attempts=0 AND available_at>CURRENT_TIMESTAMP
-                        """, Long.class, duringOutage).longValue());
-                client.indices().putSettings(request -> request.index(alias)
-                        .settings(settings -> settings.blocksWrite(false)));
-                jdbc.update("UPDATE kb_search_event SET available_at=CURRENT_TIMESTAMP WHERE node_id=?", duringOutage);
-                indexedSearch.consume();
-                assertEquals(outageEvents, jdbc.queryForObject("""
-                        SELECT count(*) FROM kb_search_event WHERE node_id=? AND delivered_at IS NOT NULL
-                        """, Long.class, duringOutage).longValue());
-                client.indices().refresh(request -> request.index(alias));
-                assertEquals(List.of(duringOutage), index.search("备份 检查", Set.of(space)).stream()
-                        .map(KbSearchIndex.Match::id).toList());
+                var indexedSearch = new KbSearchService(sessionTemplate.getMapper(KbSearchMapper.class), tx,
+                        service, nodes, new KbNodeStore(sessionTemplate.getMapper(KbNodeMapper.class)),
+                        documentStore, new KbPrivateFiles(privateFiles.toString()), attributes,
+                        new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class)), index, searchSettings, identity);
+                test.run(client, alias, index, indexedSearch);
             } finally {
                 String generations = indexName + "-gen-*";
                 if (client.indices().exists(request -> request.index(generations)).value()) {
@@ -1031,6 +1284,220 @@ class KbSpacePostgresTest {
         assertEquals(child, nodes.get(owner, grandchild).parentId().longValue());
     }
 
+    private KbPermissionPreview permissionPreview() {
+        jdbc.execute("ALTER TABLE system_users ADD COLUMN dept_id bigint");
+        jdbc.execute("CREATE TABLE system_dept(id bigint PRIMARY KEY, tenant_id bigint, parent_id bigint,"
+                + " status smallint, deleted smallint)");
+        jdbc.execute("""
+                INSERT INTO system_users (id,username,nickname,status,deleted) VALUES
+                (10,'owner','管理员',0,0),(20,'project','项目组成员',0,0),(30,'reader','读者',0,0),
+                (40,'other','其他人员',0,0),(60,'inactive','已停用',1,0)
+                """);
+        var store = new KbStore(sessionTemplate.getMapper(KbSpaceMapper.class));
+        var subjects = new KbSubjectService(sessionTemplate.getMapper(KbSubjectMapper.class), store, identity,
+                service, nodes);
+        return new KbPermissionPreview(nodes, service, new KbNodeStore(sessionTemplate.getMapper(KbNodeMapper.class)),
+                store, identity, subjects, sessionTemplate.getMapper(KbPermissionMapper.class));
+    }
+
+    @Test
+    void permissionPreviewMergesSourcesAndRejectsOnlyNewExcessPersonalActions() {
+        var preview = permissionPreview();
+        var owner = identity.resolve(10);
+        long root = department(shanghai, 123, 100, null);
+        long child = department(shanghai, 123, 101, root);
+        jdbc.update("INSERT INTO kb_department_member VALUES (?,?,?)", child, shanghai, 20L);
+        var reader = identity.resolve(20);
+        var read = grant(SubjectType.ORG, shanghai, false);
+        var editor = new KbSpaceService.GrantInput(SubjectType.DEPT, root, true, Set.of(Action.EDIT), null);
+        var edit = new KbSpaceService.GrantInput(SubjectType.USER, 20, false, Set.of(Action.VIEW, Action.EDIT), null);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(read, editor));
+        long folder = folder(owner, space, null, "项目");
+        var limits = preview.limits(owner, space, folder, List.of(
+                new KbPermissionPreview.Subject(SubjectType.ORG, shanghai, false),
+                new KbPermissionPreview.Subject(SubjectType.USER, 20, false)));
+        assertEquals(2, limits.get(0).members());
+        assertEquals(1, limits.get(0).eligible().get(Action.EDIT));
+        assertEquals(1, limits.get(1).eligible().get(Action.EDIT));
+        var change = new KbPermissionPreview.Change(false, KbNodeStore.AclMode.EXPLICIT, false, List.of(edit));
+        var comparison = preview.compare(owner, space, folder, 20, change);
+        assertEquals(2, comparison.proposed().libraryGrants().size());
+        assertThrows(ServiceException.class, () -> preview.compare(reader, space, folder, 20, change));
+        assertThrows(ServiceException.class, () -> tx.executeWithoutResult(s -> nodes.updateAcl(owner, folder,
+                new KbNodeService.UpdateAcl(1, KbNodeStore.AclMode.EXPLICIT, List.of(allActions(20))))));
+        tx.executeWithoutResult(s -> nodes.updateAcl(owner, folder,
+                new KbNodeService.UpdateAcl(1, KbNodeStore.AclMode.EXPLICIT, List.of(edit))));
+        assertEquals(comparison.proposed().effective(), nodes.get(reader, folder).actions());
+        var shrink = new KbPermissionPreview.Change(true, KbNodeStore.AclMode.EXPLICIT, false, List.of(read));
+        var onlyView = new KbSpaceService.GrantInput(SubjectType.USER, 20, false, Set.of(Action.VIEW), null);
+        var contentOnly = new KbPermissionPreview.Change(false, KbNodeStore.AclMode.EXPLICIT, false, List.of(onlyView));
+        var lost = preview.impact(owner, space, folder, contentOnly).changes().examples().get(0).lost();
+        assertEquals(Set.of(Action.EDIT), lost);
+        var impact = preview.impact(owner, space, null, shrink);
+        assertEquals(1, impact.changes().members());
+        assertEquals(1, impact.changes().independent());
+        assertEquals(Set.of(Action.EDIT), impact.changes().examples().get(0).lost());
+        tx.executeWithoutResult(s -> service.replaceGrants(owner, space, new KbSpaceService.UpdateGrants(1, List.of(read))));
+        tx.executeWithoutResult(s -> nodes.updateAcl(owner, folder,
+                new KbNodeService.UpdateAcl(2, KbNodeStore.AclMode.EXPLICIT, List.of(edit))));
+        assertEquals(Set.of(Action.VIEW), nodes.get(reader, folder).actions());
+    }
+
+    @Test
+    void permissionPreviewUsesLiveTenantParentsAndIgnoresExpiredGrants() {
+        var preview = permissionPreview();
+        var owner = identity.resolve(10);
+        jdbc.update("INSERT INTO kb_org_department_source(source_tenant_id,org_id) VALUES (123,?)", shanghai);
+        long previous = department(shanghai, 123, 100, null);
+        long replacement = department(shanghai, 123, 102, null);
+        department(shanghai, 123, 101, previous);
+        jdbc.update("INSERT INTO system_dept VALUES (100,123,0,0,0),(101,123,100,0,0),(102,123,0,0,0)");
+        jdbc.update("INSERT INTO system_users VALUES (55,'tenant','租户人员',0,0,123,101)");
+        var expired = new KbSpaceService.GrantInput(SubjectType.USER, 55, false,
+                Set.of(Action.DOWNLOAD), Instant.now().minusSeconds(5));
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(
+                grant(SubjectType.DEPT, previous, true), expired));
+        var rows = List.of(new KbPermissionPreview.Subject(SubjectType.DEPT, previous, true),
+                new KbPermissionPreview.Subject(SubjectType.DEPT, replacement, true));
+        var limits = preview.limits(owner, space, null, rows);
+        assertEquals(1, limits.get(0).members());
+        assertFalse(limits.get(0).eligible().containsKey(Action.DOWNLOAD));
+        jdbc.update("UPDATE system_dept SET parent_id=102 WHERE id=101");
+        limits = preview.limits(owner, space, null, rows);
+        assertEquals(0, limits.get(0).members());
+        assertEquals(1, limits.get(1).members());
+        assertFalse(limits.get(1).eligible().containsKey(Action.VIEW));
+    }
+
+    @Test
+    void permissionPreviewFollowsParentMoveAndRestoresLiveDefaultInheritance() {
+        var preview = permissionPreview();
+        var owner = identity.resolve(10);
+        var reader = identity.resolve(20);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(20)));
+        long hidden = folder(owner, space, null, "内部资料");
+        long project = folder(owner, space, null, "项目");
+        folder(owner, space, project, "子目录");
+        tx.executeWithoutResult(s -> nodes.updateAcl(owner, hidden,
+                new KbNodeService.UpdateAcl(1, KbNodeStore.AclMode.EXPLICIT, List.of())));
+        var move = new KbNodeService.Move(1, space, hidden);
+        var impact = preview.moveImpact(owner, project, move);
+        assertEquals(2, impact.changes().folders());
+        assertEquals(1, impact.changes().members());
+        assertTrue(impact.nextSource().contains("内部资料"));
+        assertTrue(nodes.get(reader, project).actions().contains(Action.EDIT));
+        tx.executeWithoutResult(s -> nodes.move(owner, project, move));
+        var proposed = new KbPermissionPreview.Change(false, KbNodeStore.AclMode.EXPLICIT, false,
+                List.of(allActions(20)));
+        var result = preview.compare(owner, space, project, 20, proposed);
+        assertTrue(result.proposed().effective().isEmpty());
+        assertTrue(result.proposed().reason().contains("内部资料"));
+        assertThrows(ServiceException.class, () -> nodes.get(reader, project));
+        tx.executeWithoutResult(s -> nodes.setDefaultAcl(owner, space, 1, List.of(), false));
+        assertEquals(KbNodeStore.AclMode.EXPLICIT, nodes.defaultSettings(owner, space).mode());
+        assertFalse(nodes.tree(reader, space).rootActions().contains(Action.VIEW));
+        assertThrows(ServiceException.class, () -> tx.executeWithoutResult(s ->
+                nodes.inheritDefaultAcl(owner, space, 1, false)));
+        tx.executeWithoutResult(s -> nodes.inheritDefaultAcl(owner, space, 2, false));
+        assertEquals(KbNodeStore.AclMode.INHERIT, nodes.defaultSettings(owner, space).mode());
+        assertTrue(nodes.tree(reader, space).rootActions().contains(Action.VIEW));
+        var content = EnumSet.allOf(Action.class);
+        content.remove(Action.DISCOVER);
+        var noDiscoveryBit = new KbSpaceService.GrantInput(SubjectType.USER, 20, false, content, null);
+        var sameAccess = new KbPermissionPreview.Change(false, KbNodeStore.AclMode.EXPLICIT, false, List.of(noDiscoveryBit));
+        assertEquals(0, preview.impact(owner, space, null, sameAccess).changes().members());
+    }
+
+    @Test
+    void permissionPreviewChecksMoveVersionsAndCrossSpaceMembershipBeforeWriting() {
+        var preview = permissionPreview();
+        var owner = identity.resolve(10);
+        var reader = identity.resolve(20);
+        long source = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(20)));
+        long target = create(owner, group, 10, Visibility.GRANTED, List.of(grant(SubjectType.ORG, shanghai, false)));
+        long parent = folder(owner, target, null, "目标目录");
+        long project = folder(owner, source, null, "待移动");
+        tx.executeWithoutResult(s -> nodes.updateAcl(owner, project,
+                new KbNodeService.UpdateAcl(1, KbNodeStore.AclMode.EXPLICIT, List.of(allActions(20)))));
+        long document = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(source, project,
+                "公开说明", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "说明", null, true)));
+        tx.executeWithoutResult(s -> shares.create(owner, document, new KbShareService.Create(
+                KbShareService.Scope.PUBLIC, Instant.now().plusSeconds(600), null, List.of())));
+        var move = new KbNodeService.Move(2, target, parent);
+        var impact = preview.moveImpact(owner, project, move);
+        assertEquals(1, impact.publicLinks());
+        assertEquals(1, impact.changes().documents());
+        assertTrue(impact.changes().examples().get(0).lost().contains(Action.EDIT));
+        assertThrows(ServiceException.class, () -> preview.impact(reader, source, project,
+                new KbPermissionPreview.Change(false, KbNodeStore.AclMode.INHERIT, false, null)));
+        tx.executeWithoutResult(s -> nodes.updateAcl(owner, parent, new KbNodeService.UpdateAcl(1,
+                KbNodeStore.AclMode.EXPLICIT, List.of(grant(SubjectType.ORG, shanghai, false)))));
+        assertEquals(409, assertThrows(ServiceException.class, () -> tx.executeWithoutResult(s ->
+                nodes.move(owner, project, new KbNodeService.Move(2, target, parent, impact.moveVersion())))).getCode());
+        String updated = preview.moveImpact(owner, project, move).moveVersion();
+        tx.executeWithoutResult(s -> nodes.move(owner, project, new KbNodeService.Move(2, target, parent, updated)));
+        assertEquals(target, nodes.get(reader, document).spaceId());
+        assertFalse(nodes.get(reader, document).actions().contains(Action.EDIT));
+        assertEquals(1, service.activePublicShares(owner, target));
+    }
+
+    @Test
+    void independentFolderCanRestoreEditingOnlyWithinCurrentLibraryLimit() {
+        Principal owner = identity.resolve(10);
+        Principal reader = identity.resolve(20);
+        var readOnly = grant(SubjectType.USER, 20, false);
+        var editor = new KbSpaceService.GrantInput(SubjectType.USER, 20, false,
+                EnumSet.of(Action.DISCOVER, Action.VIEW, Action.EDIT), null);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), editor));
+        tx.executeWithoutResult(status -> nodes.setDefaultAcl(owner, space, service.get(owner, space).revision(),
+                List.of(allActions(10), readOnly), false));
+        long parent = folder(owner, space, null, "项目");
+        long project = folder(owner, space, parent, "甲项目");
+        long sibling = folder(owner, space, parent, "乙项目");
+        tx.executeWithoutResult(status -> nodes.updateAcl(owner, project, new KbNodeService.UpdateAcl(
+                nodes.get(owner, project).revision(), KbNodeStore.AclMode.EXPLICIT, List.of(allActions(10), editor))));
+        assertFalse(nodes.get(reader, parent).actions().contains(Action.EDIT));
+        assertFalse(nodes.get(reader, sibling).actions().contains(Action.EDIT));
+        assertTrue(nodes.get(reader, project).actions().contains(Action.EDIT));
+
+        tx.executeWithoutResult(status -> service.replaceGrants(owner, space,
+                new KbSpaceService.UpdateGrants(service.get(owner, space).revision(), List.of(allActions(10), readOnly))));
+        assertFalse(nodes.get(reader, project).actions().contains(Action.EDIT));
+        assertThrows(ServiceException.class, () -> nodes.require(reader, project, Action.EDIT));
+        assertEquals(project, nodes.require(reader, project, Action.VIEW).id());
+    }
+
+    @Test
+    void crossSpaceSearchRespectsDefaultsAncestorsAndExpiredAccess() {
+        Principal owner = identity.resolve(10);
+        Principal reader = identity.resolve(20);
+        var grants = List.of(allActions(10), allActions(20));
+        long first = create(owner, group, 10, Visibility.GRANTED, grants);
+        long second = create(owner, group, 10, Visibility.GRANTED, grants);
+        long parent = folder(owner, first, null, "受限目录");
+        long child = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(first, parent,
+                "跨库检索", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "第一份", null, true)));
+        long other = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(second, null,
+                "跨库检索", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "第二份", null, true)));
+        var query = new KbSearchService.Query(null, "跨库检索", null, null, null, null, 1, 10);
+        assertEquals(2L, search.search(reader, query).getTotal());
+        tx.executeWithoutResult(status -> nodes.updateAcl(owner, child, new KbNodeService.UpdateAcl(
+                nodes.get(owner, child).revision(), KbNodeStore.AclMode.EXPLICIT, grants)));
+        tx.executeWithoutResult(status -> nodes.updateAcl(owner, parent, new KbNodeService.UpdateAcl(
+                nodes.get(owner, parent).revision(), KbNodeStore.AclMode.EXPLICIT, grants)));
+        assertEquals(2L, search.search(reader, query).getTotal());
+        jdbc.update("UPDATE kb_node_acl SET expires_at=now()-interval '1 minute' WHERE node_id=? AND subject_id=20", parent);
+        assertThrows(ServiceException.class, () -> documents.get(reader, child));
+        assertEquals(List.of(other), search.search(reader, query).getList().stream().map(KbSearchService.Result::id).toList());
+        var emptyPage = new KbSearchService.Query(null, "跨库检索", null, null, null, null, 2, 1);
+        assertEquals(1L, search.search(reader, emptyPage).getTotal());
+        tx.executeWithoutResult(status -> nodes.setDefaultAcl(owner, second, service.get(owner, second).revision(),
+                List.of(allActions(10)), false));
+        assertTrue(search.search(reader, query).getList().isEmpty());
+        assertThrows(ServiceException.class, () -> documents.get(reader, other));
+        assertEquals(2L, search.search(owner, query).getTotal());
+    }
+
     @Test
     void searchesOnlyPublishedDocumentsWithinSelectedFolderSubtree() {
         Principal owner = identity.resolve(10);
@@ -1043,10 +1510,11 @@ class KbSpacePostgresTest {
         tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, sibling,
                 "检索范围测试", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "正文", null, true)));
         var scoped = new KbSearchService.Query(space, "检索范围测试", null, null, null, null,
-                1, 1, null, null, null, null, null, parent);
+                1, 1, null, null, null, null, null, parent, null);
         var result = search.search(owner, scoped);
         assertEquals(1L, result.getTotal().longValue());
         assertEquals(List.of(matchingId), result.getList().stream().map(KbSearchService.Result::id).toList());
+        assertEquals(List.of(matchingId), search.top(owner, scoped).stream().map(KbSearchService.Result::id).toList());
         assertEquals(2L, search.search(owner,
                 new KbSearchService.Query(space, "检索范围测试", null, null, null, null, 1, 1))
                 .getTotal().longValue());
@@ -1140,6 +1608,55 @@ class KbSpacePostgresTest {
         assertEquals(404, assertThrows(ServiceException.class, () -> reviews.summary(reader, id)).getCode());
         assertFalse(TenantUtils.execute(123L, () -> guard.applicable(businessId, null)));
         assertTrue(search.searchLabels(reader, space).isEmpty());
+    }
+
+    @Test
+    void publishedAttachmentTextRequiresDownloadAndTheSameCurrentVersion() throws Exception {
+        var owner = identity.resolve(10);
+        var reader = identity.resolve(20);
+        var previewOnly = identity.resolve(30);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20),
+                new KbSpaceService.GrantInput(SubjectType.USER, 30, false,
+                        Set.of(Action.DISCOVER, Action.VIEW, Action.PREVIEW), null)));
+        var bytes = new ByteArrayOutputStream();
+        try (var word = new org.apache.poi.xwpf.usermodel.XWPFDocument()) {
+            word.createParagraph().createRun().setText("原始大小写 AbC-123");
+            word.write(bytes);
+        }
+        var file = documents.stage(owner, space, null, "release.docx", new ByteArrayInputStream(bytes.toByteArray()));
+        long id = tx.execute(status -> documents.create(owner, new KbDocumentService.Create(space, null, "制度",
+                UUID.randomUUID(), KbDocumentStore.DocumentType.FILE, null, file.id(), false)));
+        assertThrows(ServiceException.class, () -> documents.publishedText(owner, space, id, 0));
+        tx.executeWithoutResult(s -> documents.update(owner, id,
+                new KbDocumentService.Update(0, "制度", null, null, true)));
+        assertEquals(file.id(), documents.readAttachment(previewOnly, id, 1, true).id());
+        assertThrows(ServiceException.class, () -> documents.publishedText(previewOnly, space, id, 1));
+        assertThrows(ServiceException.class, () -> documents.publishedText(reader, space + 1, id, 1));
+        assertThrows(ServiceException.class, () -> documents.publishedText(reader, space, id, 2));
+
+        // 尚未消费任何索引事件也能按需打开正式版，原文大小写不能来自小写搜索投影。
+        var controller = new KbDocumentController(documents, identity, new KbPrivateFiles(privateFiles.toString()),
+                mock(KbOfficePreview.class), recycle, mock(KbVideoUploads.class), mock(KbVideoPlayback.class));
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        try (var login = mockStatic(SecurityFrameworkUtils.class)) {
+            login.when(SecurityFrameworkUtils::getLoginUserId).thenReturn(20L);
+            var response = mvc.perform(get("/kb/document/published-text").param("spaceId", Long.toString(space))
+                    .param("id", Long.toString(id)).param("versionNo", "1")).andReturn().getResponse();
+            assertEquals(200, response.getStatus());
+            var data = new ObjectMapper().readTree(response.getContentAsByteArray()).required("data");
+            assertEquals("release.docx", data.required("filename").asText());
+            assertEquals("原始大小写 AbC-123", data.required("text").asText());
+            assertEquals(1, data.required("versionNo").asLong());
+        }
+        var next = documents.stage(owner, space, null, "current.docx", new ByteArrayInputStream(bytes.toByteArray()));
+        var draft = documents.draft(owner, id);
+        tx.executeWithoutResult(s -> documents.update(owner, id, new KbDocumentService.Update(
+                1, "新版制度", null, next.id(), true, draft.revision(), null)));
+        assertThrows(ServiceException.class, () -> documents.publishedText(reader, space, id, 1));
+        assertEquals("current.docx", documents.publishedText(reader, space, id, 2).filename());
+        tx.executeWithoutResult(status -> service.replaceGrants(owner, space,
+                new KbSpaceService.UpdateGrants(1, List.of(allActions(10)))));
+        assertThrows(ServiceException.class, () -> documents.publishedText(reader, space, id, 2));
     }
 
     @Test
@@ -1685,6 +2202,7 @@ class KbSpacePostgresTest {
 
     @AfterEach
     void removeTestSchema() {
+        if (pool != null) pool.close();
         if (bootstrap != null && schema != null && schema.matches("kb_m1_test_[0-9a-f]{32}")) {
             bootstrap.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }

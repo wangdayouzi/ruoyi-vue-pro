@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.kb.node;
 
+import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.framework.common.exception.ErrorCode;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Action;
@@ -28,12 +29,14 @@ import org.springframework.transaction.annotation.Propagation;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
@@ -46,7 +49,7 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 public class KbNodeService {
 
     private static final ErrorCode CONFLICT = new ErrorCode(409, "内容位置或权限已变化，请刷新后重试");
-    private static final long PUBLIC_DEFAULT = Action.DISCOVER.bit() | Action.VIEW.bit() | Action.PREVIEW.bit();
+    static final long PUBLIC_DEFAULT = Action.DISCOVER.bit() | Action.VIEW.bit() | Action.PREVIEW.bit();
 
     private final KbNodeStore nodes;
     private final KbStore store;
@@ -59,7 +62,11 @@ public class KbNodeService {
     public record Rename(@Positive long revision, @NotBlank @Size(max = 255) String title) {
     }
 
-    public record Move(@Positive long revision, @Positive long spaceId, @Positive Long parentId) {
+    public record Move(@Positive long revision, @Positive long spaceId, @Positive Long parentId,
+                       @Size(max = 64) String expectedVersion) {
+        public Move(long revision, long spaceId, Long parentId) {
+            this(revision, spaceId, parentId, null);
+        }
     }
 
     public record UpdateAcl(@Positive long revision, @NotNull AclMode mode,
@@ -87,20 +94,22 @@ public class KbNodeService {
     public record MoveSpace(long id, String name) {
     }
 
-    private record Tree(SpaceView space, Map<Long, Node> items, Map<Long, List<Grant>> grants,
-                        List<Grant> defaults, Instant now, Principal actor, Set<Long> sharedDrafts) {
-        long union(List<Grant> entries) {
-            return entries.stream().filter(grant -> KbAuthorization.matches(actor, grant, now))
-                    .mapToLong(Grant::actions).reduce(0, (left, right) -> left | right);
-        }
+    private static long union(List<Grant> entries, Principal actor, Instant now) {
+        return entries.stream().filter(grant -> KbAuthorization.matches(actor, grant, now))
+                .mapToLong(Grant::actions).reduce(0, (left, right) -> left | right);
+    }
 
+    private static long rootActions(SpaceView space, List<Grant> defaults, Principal actor, Instant now) {
+        long cap = Action.mask(space.actions());
+        if (defaults == null || space.canManage()) return cap;
+        long companyRead = space.visibility() == Visibility.INTERNAL ? PUBLIC_DEFAULT : 0;
+        return cap & (union(defaults, actor, now) | companyRead);
+    }
+
+    record Tree(SpaceView space, Map<Long, Node> items, Map<Long, List<Grant>> grants,
+                        List<Grant> defaults, Instant now, Principal actor, Set<Long> sharedDrafts) {
         long rootActions() {
-            long cap = Action.mask(space.actions());
-            if (defaults == null || space.canManage()) {
-                return cap;
-            }
-            long companyRead = space.visibility() == Visibility.INTERNAL ? PUBLIC_DEFAULT : 0;
-            return cap & (union(defaults) | companyRead);
+            return KbNodeService.rootActions(space, defaults, actor, now);
         }
 
         List<Node> path(long id) {
@@ -145,7 +154,7 @@ public class KbNodeService {
 
         private long inheritedActions(Node node, long parentActions, long cap) {
             return !space.canManage() && node.aclMode() == AclMode.EXPLICIT
-                    ? cap & union(grants.getOrDefault(node.id(), List.of())) : parentActions;
+                    ? cap & union(grants.getOrDefault(node.id(), List.of()), actor, now) : parentActions;
         }
 
         List<Long> visibleDocumentIds() {
@@ -201,15 +210,50 @@ public class KbNodeService {
         return treeFor(actor, spaceId).visibleDocumentIds();
     }
 
+    public record SearchScope(long userId, Set<Long> spaces, Set<Long> managed, Set<Long> explicit) {
+        public Long[] explicitIds() {
+            return explicit.toArray(Long[]::new);
+        }
+    }
+
+    /** 批量计算 VIEW。数据库只从可见的父节点向下遍历，子节点授权不能绕过父节点。 */
+    public SearchScope searchScope(Principal actor, Long selectedSpace) {
+        var libraries = spaces.searchSpaces(actor, selectedSpace);
+        Set<Long> readable = new HashSet<>();
+        Set<Long> managed = new HashSet<>();
+        Set<Long> explicit = new HashSet<>();
+        var scope = new SearchScope(actor.userId(), readable, managed, explicit);
+        if (libraries.isEmpty()) return scope;
+        var configured = new HashSet<>(nodes.configuredSpaces(libraries.stream().map(SpaceView::id).toList()));
+        Map<Long, List<Grant>> defaults = configured.isEmpty() ? Map.of()
+                : nodes.spaceDefaults(configured).stream().collect(Collectors.groupingBy(KbStore.SpaceGrant::spaceId,
+                        Collectors.mapping(KbStore.SpaceGrant::grant, Collectors.toList())));
+        Instant now = Instant.now();
+        for (var space : libraries) {
+            var rules = configured.contains(space.id()) ? defaults.getOrDefault(space.id(), List.of()) : null;
+            if (!has(rootActions(space, rules, actor, now), Action.VIEW)) continue;
+            readable.add(space.id());
+            if (space.canManage()) managed.add(space.id());
+        }
+        var restricted = new HashSet<>(readable);
+        restricted.removeAll(managed);
+        if (!restricted.isEmpty()) {
+            for (var entry : nodes.explicitGrants(restricted)) {
+                if (has(entry.grant().actions(), Action.VIEW) && KbAuthorization.matches(actor, entry.grant(), now)) {
+                    explicit.add(entry.nodeId());
+                }
+            }
+        }
+        return scope;
+    }
+
     public NodeView get(Principal actor, long id) {
-        Node node = located(id);
-        Tree tree = treeFor(actor, node.spaceId());
+        Tree tree = pathFor(actor, id);
         return view(tree.items().get(id), requireAction(tree, id, Action.VIEW));
     }
 
     public Node require(Principal actor, long id, Action action) {
-        Node node = located(id);
-        Tree tree = treeFor(actor, node.spaceId());
+        Tree tree = pathFor(actor, id);
         requireAction(tree, id, action);
         return tree.items().get(id);
     }
@@ -325,6 +369,48 @@ public class KbNodeService {
         if (sourceId != targetId) {
             lockSpace(Math.max(sourceId, targetId));
         }
+        MovePlan plan = planMove(actor, id, sourceId, input);
+        if (input.expectedVersion() != null && !input.expectedVersion().equals(plan.version(id, input.parentId()))) {
+            throw exception(CONFLICT);
+        }
+        Node node = plan.source().items().get(id);
+        Set<Long> descendants = plan.descendants();
+        try {
+            nodes.move(node.id(), targetId, input.parentId(), sourceId == targetId ? List.of() : descendants);
+        } catch (DuplicateKeyException conflict) {
+            throw invalidParamException("目标目录存在同名文件夹或冲突的创建记录");
+        } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
+            if (conflict.getMostSpecificCause().getMessage().contains("kb_target_attribute_conflict")) {
+                throw invalidParamException("目标库的属性类型、选项或必填项与移动内容不兼容");
+            }
+            throw conflict;
+        }
+        audit(actor, sourceId, id, "NODE_MOVED");
+        if (sourceId != targetId) {
+            audit(actor, targetId, id, "NODE_MOVED_IN");
+        }
+    }
+
+    record MovePlan(Tree source, Tree target, Set<Long> descendants) {
+        // 预览和保存间，两库、两侧路径或子树发生变化时需重新确认。
+        String version(long id, Long parentId) {
+            var state = new StringBuilder();
+            appendPath(state, source, id);
+            appendPath(state, target, parentId);
+            descendants.stream().sorted().forEach(child -> state.append('/').append(child).append(':')
+                    .append(source.items().get(child).revision()));
+            return DigestUtil.sha256Hex(state.toString());
+        }
+
+        private static void appendPath(StringBuilder state, Tree tree, Long id) {
+            state.append('|').append(tree.space().id()).append(':').append(tree.space().revision());
+            if (id != null) tree.path(id).forEach(node -> state.append('/').append(node.id())
+                    .append(':').append(node.revision()));
+        }
+    }
+
+    MovePlan planMove(Principal actor, long id, long sourceId, Move input) {
+        long targetId = input.spaceId();
         Tree source = treeFor(actor, sourceId);
         Node node = requireVersion(source, id, input.revision(), Action.MOVE);
         Tree target = sourceId == targetId ? source : treeFor(actor, targetId);
@@ -344,33 +430,30 @@ public class KbNodeService {
         }
         descendants.stream().filter(child -> source.items().get(child).recycledAt() == null)
                 .forEach(child -> requireAction(source, child, Action.MOVE));
-        try {
-            nodes.move(node.id(), targetId, input.parentId(), sourceId == targetId ? List.of() : descendants);
-        } catch (DuplicateKeyException conflict) {
-            throw invalidParamException("目标目录存在同名文件夹或冲突的创建记录");
-        } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
-            if (conflict.getMostSpecificCause().getMessage().contains("kb_target_attribute_conflict")) {
-                throw invalidParamException("目标库的属性类型、选项或必填项与移动内容不兼容");
-            }
-            throw conflict;
-        }
-        audit(actor, sourceId, id, "NODE_MOVED");
-        if (sourceId != targetId) {
-            audit(actor, targetId, id, "NODE_MOVED_IN");
-        }
+        return new MovePlan(source, target, descendants);
     }
 
     private void validateCrossSpaceGrants(Tree source, Tree target, Set<Long> subtree) {
         if (target.space().visibility() == Visibility.INTERNAL) {
             return;
         }
-        Set<Grant> admitted = new HashSet<>(store.grants(target.space().id()).stream()
+        List<Grant> library = store.grants(target.space().id());
+        var admins = store.admins(target.space().id());
+        Map<Long, Boolean> admittedUsers = new HashMap<>();
+        Set<Grant> admitted = new HashSet<>(library.stream()
                 .filter(grant -> has(grant.actions(), Action.DISCOVER)
                         && (grant.expiresAt() == null || grant.expiresAt().isAfter(target.now()))).toList());
+        Predicate<Grant> accepted = grant -> {
+            if (grant.subjectType() == SubjectType.USER) {
+                return admittedUsers.computeIfAbsent(grant.subjectId(), user ->
+                        spaces.canReceiveContent(target.space(), user, admins.contains(user), library, target.now()));
+            }
+            return admitted.stream().anyMatch(entry -> grant.subjectType() == entry.subjectType()
+                    && grant.subjectId() == entry.subjectId()
+                    && (!grant.includeDescendants() || entry.includeDescendants()));
+        };
         List<Long> conflicts = subtree.stream().filter(id -> source.grants().getOrDefault(id, List.of()).stream()
-                .anyMatch(grant -> admitted.stream().noneMatch(targetGrant ->
-                        grant.subjectType() == targetGrant.subjectType() && grant.subjectId() == targetGrant.subjectId()
-                                && (!grant.includeDescendants() || targetGrant.includeDescendants())))).sorted().toList();
+                .anyMatch(accepted.negate())).sorted().toList();
         if (!conflicts.isEmpty()) {
             throw invalidParamException("目标库无法接纳显式授权，先处理节点 {}", conflicts);
         }
@@ -419,9 +502,12 @@ public class KbNodeService {
         Tree tree = treeFor(actor, node.spaceId());
         requireAction(tree, id, Action.GRANT);
         Long inheritedFrom = tree.inheritedFrom(id);
-        List<Grant> grants = node.aclMode() == AclMode.EXPLICIT ? tree.grants().getOrDefault(id, List.of())
-                : inheritedAcl(tree, inheritedFrom);
-        return new AclView(node.aclMode(), inheritedFrom, grantInputs(grants));
+        return new AclView(node.aclMode(), inheritedFrom, grantInputs(currentAcl(tree, node)));
+    }
+
+    List<Grant> currentAcl(Tree tree, Node node) {
+        return node.aclMode() == AclMode.EXPLICIT ? tree.grants().getOrDefault(node.id(), List.of())
+                : inheritedAcl(tree, tree.inheritedFrom(node.id()));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -446,10 +532,9 @@ public class KbNodeService {
         } else if (input.grants() != null) {
             grants = spaces.validateNodeGrants(input.grants());
             assertDelegable(grants, tree.actions(id));
+            List<Grant> source = currentAcl(tree, node);
+            spaces.checkContentGrants(tree.space(), source, grants, tree.now());
             if (input.retainVisitor()) {
-                List<Grant> source = node.aclMode() == AclMode.INHERIT
-                        ? inheritedAcl(tree, tree.inheritedFrom(id))
-                        : tree.grants().getOrDefault(id, List.of());
                 grants = new ArrayList<>(grants);
                 grants.addAll(source.stream().filter(grant -> grant.subjectType() == SubjectType.SPACE_VISITOR).toList());
             }
@@ -471,11 +556,27 @@ public class KbNodeService {
     }
 
     public List<GrantInput> defaultAcl(Principal actor, long spaceId) {
-        Tree tree = treeFor(actor, spaceId);
-        if (!tree.space().canManage()) {
-            throw exception(FORBIDDEN);
-        }
-        return grantInputs(inheritedAcl(tree, null));
+        return defaultSettings(actor, spaceId).grants();
+    }
+
+    public AclView defaultSettings(Principal actor, long spaceId) {
+        SpaceView space = spaces.get(actor, spaceId);
+        if (!space.canManage()) throw exception(FORBIDDEN);
+        List<Grant> defaults = nodes.defaults(spaceId);
+        var tree = new Tree(space, Map.of(), Map.of(), defaults, Instant.now(), actor, Set.of());
+        return new AclView(defaults == null ? AclMode.INHERIT : AclMode.EXPLICIT, null,
+                grantInputs(inheritedAcl(tree, null)));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void inheritDefaultAcl(Principal actor, long spaceId, long revision, boolean revokePublicLinks) {
+        lockSpace(spaceId);
+        SpaceView space = spaces.get(actor, spaceId);
+        if (!space.canManage()) throw exception(FORBIDDEN);
+        if (space.revision() != revision) throw exception(CONFLICT);
+        nodes.replaceDefaultAcl(spaceId, null);
+        if (revokePublicLinks) spaces.revokePublicLinks(actor, spaceId);
+        store.audit(actor.userId(), auditOrg(actor), spaceId, "SPACE_DEFAULT_ACL_INHERITED");
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -496,6 +597,7 @@ public class KbNodeService {
         }
         List<Grant> grants = spaces.validateNodeGrants(input);
         assertDelegable(grants, Action.mask(tree.space().actions()));
+        spaces.checkContentGrants(tree.space(), inheritedAcl(tree, null), grants, tree.now());
         nodes.replaceDefaultAcl(spaceId, grants);
         if (revokePublicLinks) {
             spaces.revokePublicLinks(actor, spaceId);
@@ -515,7 +617,7 @@ public class KbNodeService {
         return grants;
     }
 
-    private List<GrantInput> grantInputs(List<Grant> grants) {
+    static List<GrantInput> grantInputs(List<Grant> grants) {
         return grants.stream().map(grant -> new GrantInput(grant.subjectType(), grant.subjectId(),
                 grant.includeDescendants(), Action.fromMask(grant.actions()), grant.expiresAt())).toList();
     }
@@ -526,7 +628,26 @@ public class KbNodeService {
         }
     }
 
-    private Tree treeFor(Principal actor, long spaceId) {
+    // 单篇访问仍由 Tree 逐级判权，仅缩小读取的数据范围。涉及子树和锁的操作继续使用整棵树。
+    private Tree pathFor(Principal actor, long id) {
+        return pathFor(actor, id, false);
+    }
+
+    Tree pathFor(Principal actor, long id, boolean includeAdminGrants) {
+        var items = nodes.ancestors(id).stream().collect(Collectors.toMap(Node::id, node -> node));
+        Node target = items.get(id);
+        if (target == null || target.recycledAt() != null) throw exception(NOT_FOUND);
+        SpaceView space = spaces.get(actor, target.spaceId());
+        var explicit = items.values().stream().filter(n -> n.aclMode() == AclMode.EXPLICIT).map(Node::id).toList();
+        Map<Long, List<Grant>> grants = explicit.isEmpty() || space.canManage() && !includeAdminGrants ? Map.of()
+                : nodes.pathGrants(explicit).stream().collect(Collectors.groupingBy(KbNodeStore.NodeGrant::nodeId,
+                        Collectors.mapping(KbNodeStore.NodeGrant::grant, Collectors.toList())));
+        Set<Long> drafts = items.values().stream().anyMatch(Node::draft)
+                ? new HashSet<>(nodes.sharedDrafts(space.id(), actor.userId())) : Set.of();
+        return new Tree(space, items, grants, nodes.defaults(space.id()), Instant.now(), actor, drafts);
+    }
+
+    Tree treeFor(Principal actor, long spaceId) {
         SpaceView space = spaces.get(actor, spaceId);
         var items = nodes.list(spaceId).stream().collect(Collectors.toMap(Node::id, node -> node));
         var entries = nodes.listGrants(spaceId).stream().collect(Collectors.groupingBy(KbNodeStore.NodeGrant::nodeId,
@@ -551,7 +672,7 @@ public class KbNodeService {
         }
     }
 
-    private Node located(long id) {
+    Node located(long id) {
         Node node = nodes.find(id);
         if (node == null || node.recycledAt() != null) {
             throw exception(NOT_FOUND);
@@ -568,7 +689,7 @@ public class KbNodeService {
         return node;
     }
 
-    private long requireAction(Tree tree, long id, Action action) {
+    long requireAction(Tree tree, long id, Action action) {
         long allowed = tree.actions(id);
         if (!has(allowed, Action.VIEW)) {
             throw exception(NOT_FOUND);

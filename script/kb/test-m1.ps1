@@ -14,7 +14,11 @@ try {
     $env:KB_TEST_PG_URL = $JdbcUrl
     $env:KB_TEST_PG_USER = $DatabaseCredential.UserName
     $env:KB_TEST_PG_PASSWORD = $DatabaseCredential.GetNetworkCredential().Password
-    mvn -pl yudao-module-kb -am '-Dtest=KbSpacePostgresTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+    $tests = 'KbSpacePostgresTest,!KbSpacePostgresTest#benchmarkMultiSpaceSearch'
+    if ($env:KB_MCP_SIMULATION -cne 'true') {
+        $tests += ',!KbSpacePostgresTest#simulateKnowledgeTools'
+    }
+    mvn -pl yudao-module-kb -am "-Dtest=$tests" '-DskipTests=false' '-Dsurefire.failIfNoSpecifiedTests=false' test
     if ($LASTEXITCODE -ne 0) {
         throw "知识库后端验证失败，Maven 退出码为 $LASTEXITCODE"
     }

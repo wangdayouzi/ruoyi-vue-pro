@@ -2,15 +2,72 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbSearchMapper">
 
+    <!-- 库级上限及根默认权限由 SearchScope 统一判定。当前节点和每一级祖先共用此规则。 -->
+    <sql id="nodeAllowed">
+        n.space_id IN
+            <foreach collection="scope.spaces" item="id" open="(" close=")" separator=",">#{id}</foreach>
+          AND n.recycled_at IS NULL
+          AND (NOT n.draft OR n.created_by=#{scope.userId} OR n.id IN (
+              SELECT node_id FROM kb_draft_collaborator WHERE user_id=#{scope.userId}))
+          AND (n.acl_mode='INHERIT'
+              <if test="!scope.managed.isEmpty()">
+                  OR n.space_id IN
+                  <foreach collection="scope.managed" item="id" open="(" close=")" separator=",">#{id}</foreach>
+              </if>
+              <if test="!scope.explicit.isEmpty()">
+                  OR n.id = ANY(#{scope.explicitIds,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
+              </if>
+          )
+    </sql>
+
+    <!-- 根节点无须递归。只向下遍历有子节点的可见父级，文档也可能是父级。 -->
+    <sql id="visibleDocument">
+        NOT n.draft AND n.node_type='DOCUMENT' AND <include refid="nodeAllowed"/>
+        AND (n.parent_id IS NULL OR (n.parent_id,n.space_id) IN (
+            WITH RECURSIVE eligible AS (
+                SELECT n.id,n.space_id,n.parent_id FROM kb_node n
+                WHERE <include refid="nodeAllowed"/>
+                  AND EXISTS (SELECT 1 FROM kb_node child WHERE child.parent_id=n.id AND child.space_id=n.space_id)
+            ), visible(id,space_id) AS (
+                SELECT id,space_id FROM eligible WHERE parent_id IS NULL
+                UNION ALL
+                SELECT c.id,c.space_id FROM eligible c JOIN visible p ON c.parent_id=p.id AND c.space_id=p.space_id
+            )
+            SELECT id,space_id FROM visible
+        ))
+    </sql>
+
+    <!-- 指定上级时只核对这一条路径。中途断开、跨库、循环或被拒绝时均无法到达根。 -->
+    <select id="children" resultType="cn.iocoder.yudao.module.kb.search.KbSearchService$Child">
+        SELECT n.id,n.space_id,n.parent_id,n.node_type,n.title,d.number,d.version_no
+        FROM kb_node n LEFT JOIN kb_document d ON d.node_id=n.id AND d.space_id=n.space_id
+        WHERE n.id &gt; #{afterId} AND NOT n.draft AND <include refid="nodeAllowed"/>
+          AND (n.node_type='FOLDER' OR d.published_at IS NOT NULL)
+        <choose>
+            <when test="parentId != null">
+                AND n.parent_id=#{parentId}
+                AND EXISTS (
+                    WITH RECURSIVE path(id) AS (
+                        SELECT CAST(#{parentId} AS bigint)
+                        UNION
+                        SELECT n.parent_id FROM path p JOIN kb_node n ON n.id=p.id
+                        WHERE NOT n.draft AND <include refid="nodeAllowed"/>
+                    )
+                    SELECT 1 FROM path WHERE id IS NULL
+                )
+            </when>
+            <otherwise>AND n.parent_id IS NULL</otherwise>
+        </choose>
+        ORDER BY n.id LIMIT #{limit}
+    </select>
+
     <select id="searchLabels" resultType="java.lang.String">
         SELECT DISTINCT l.name
-        FROM jsonb_each(CAST(#{visible} AS jsonb)) permitted(space_id, node_ids)
-        CROSS JOIN LATERAL jsonb_array_elements_text(permitted.node_ids) AS ids(id)
-        JOIN kb_node n ON n.id=CAST(ids.id AS bigint) AND n.space_id=CAST(permitted.space_id AS bigint)
+        FROM kb_node n
         JOIN kb_document d ON d.node_id=n.id AND d.published_at IS NOT NULL
         JOIN kb_document_label dl ON dl.node_id=n.id
         JOIN kb_label l ON l.id=dl.label_id AND l.space_id=n.space_id
-        WHERE n.recycled_at IS NULL AND NOT n.draft
+        WHERE <include refid="visibleDocument"/>
         ORDER BY l.name
     </select>
 
@@ -109,22 +166,145 @@
         WHERE kb_search_entry.event_id&lt;=EXCLUDED.event_id
     </insert>
 
+    <!-- 只检查数据库字面匹配之外的缺口。达到 limit 即停止，避免把反向全集带到 Java。 -->
+    <select id="outsideSubstring" resultType="java.lang.Long">
+        SELECT t.node_id FROM kb_search_entry t
+        WHERE <include refid="activeText"/>
+          AND t.searchable_text NOT LIKE #{keyword} ESCAPE '!'
+        LIMIT #{limit}
+    </select>
+
+    <sql id="activeText">
+        t.generation_id=(SELECT generation_id FROM kb_search_alias WHERE name='active')
+        AND t.space_id IN <include refid="scopeIds"/>
+    </sql>
+
+    <sql id="scopeIds">
+        <foreach collection="scope.spaces" item="sid" open="(" close=")" separator=",">#{sid}</foreach>
+    </sql>
+
+    <sql id="hitArray">
+        unnest(#{hitIds,typeHandler=org.apache.ibatis.type.ArrayTypeHandler},
+                    #{hitVersions,typeHandler=org.apache.ibatis.type.ArrayTypeHandler},
+                    #{hitEvents,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
+              WITH ORDINALITY AS hit(id,ver,event,ord)
+    </sql>
+
+    <!-- 分词结果必须对应当前活动投影及发布版。保留引擎给出的相关性次序。 -->
+    <sql id="wordCandidates">
+        SELECT hit.id,hit.ord
+        FROM <include refid="hitArray"/>
+        JOIN kb_search_entry t ON t.node_id=hit.id AND t.version_no=hit.ver AND t.event_id=hit.event
+        JOIN kb_document current_doc ON current_doc.node_id=t.node_id AND current_doc.space_id=t.space_id
+                                      AND current_doc.version_no=t.version_no
+        WHERE <include refid="activeText"/>
+    </sql>
+
+    <sql id="matchedFiles">
+        SELECT d.node_id FROM kb_attachment f
+        JOIN kb_document d ON d.node_id=f.bound_node_id AND d.space_id=f.space_id AND d.document_type='FILE'
+        JOIN kb_document_version v ON v.node_id=d.node_id AND v.version_no=d.version_no AND v.attachment_id=f.id
+        WHERE f.bound_node_id IS NOT NULL AND f.space_id IN <include refid="scopeIds"/>
+          AND lower(f.filename) LIKE #{keyword} ESCAPE '!'
+    </sql>
+
+    <!-- 各来源独立找 ID，避免用跨表 OR 把全部文档、历史版本和附件连起来再筛选。 -->
+    <sql id="literalCandidates">
+        SELECT n.id, NULL::bigint AS ord FROM kb_node n
+        WHERE n.space_id IN <include refid="scopeIds"/> AND n.node_type='DOCUMENT'
+          AND n.recycled_at IS NULL AND NOT n.draft AND lower(n.title) LIKE #{keyword} ESCAPE '!'
+        UNION ALL
+        SELECT d.node_id,NULL FROM kb_document d WHERE d.space_id IN <include refid="scopeIds"/>
+          AND d.number IS NOT NULL AND lower(d.number) LIKE #{keyword} ESCAPE '!'
+        UNION ALL
+        SELECT files.node_id,NULL FROM (<include refid="matchedFiles"/>) files
+        <if test="indexed">
+            UNION ALL
+            SELECT t.node_id,NULL FROM kb_search_entry t
+            JOIN kb_document current_doc ON current_doc.node_id=t.node_id AND current_doc.space_id=t.space_id
+                                          AND current_doc.version_no=t.version_no
+            WHERE <include refid="activeText"/> AND t.searchable_text LIKE #{keyword} ESCAPE '!'
+        </if>
+    </sql>
+
+    <sql id="keywordCandidates">
+        <if test="keyword != null and !broad">
+            WITH matches AS MATERIALIZED (
+                <choose>
+                    <when test="ranked"><include refid="wordCandidates"/></when>
+                    <otherwise>
+                        SELECT source.id,min(source.ord) AS ord FROM (
+                            <include refid="literalCandidates"/>
+                            <if test="hitIds != null">
+                                UNION ALL <include refid="wordCandidates"/>
+                            </if>
+                        ) source GROUP BY source.id
+                    </otherwise>
+                </choose>
+            )
+        </if>
+    </sql>
+
+    <!-- 小批次只核对候选的上级。相同父目录去重，缺失、成环或跨库的路径不能到达根。 -->
+    <sql id="visiblePath">
+        NOT n.draft AND n.node_type='DOCUMENT' AND <include refid="nodeAllowed"/>
+        AND (n.parent_id IS NULL OR (n.parent_id,n.space_id) IN (
+            WITH RECURSIVE ancestors(origin,id,space_id) AS (
+                SELECT DISTINCT child.parent_id,child.parent_id,child.space_id
+                FROM matches JOIN kb_node child ON child.id=matches.id WHERE child.parent_id IS NOT NULL
+                UNION
+                SELECT a.origin,parent.parent_id,parent.space_id FROM ancestors a
+                CROSS JOIN LATERAL (
+                    SELECT n.parent_id,n.space_id FROM kb_node n
+                    WHERE n.id=a.id AND n.space_id=a.space_id AND <include refid="nodeAllowed"/>
+                    LIMIT 1
+                ) parent
+            )
+            SELECT origin,space_id FROM ancestors WHERE id IS NULL
+        ))
+    </sql>
+
+    <!-- 大范围命中采用一次关联，避免分别物化和去重整库 ID。正文仍须核对活动代次及当前版本。 -->
+    <sql id="broadJoin">
+        LEFT JOIN kb_search_entry t ON t.node_id=n.id AND t.space_id=n.space_id AND t.version_no=d.version_no
+            AND t.generation_id=(SELECT generation_id FROM kb_search_alias WHERE name='active')
+        <if test="hitIds != null">
+            LEFT JOIN <include refid="hitArray"/> ON hit.id=t.node_id AND hit.ver=t.version_no AND hit.event=t.event_id
+        </if>
+    </sql>
+
     <sql id="candidateFilter">
-        FROM kb_node n JOIN kb_document d ON d.node_id=n.id
-        JOIN kb_document_version v ON v.node_id=d.node_id AND v.version_no=d.version_no
-        LEFT JOIN kb_attachment f ON f.id=v.attachment_id AND f.space_id=n.space_id
-            AND f.bound_node_id=n.id AND d.document_type='FILE'
-        LEFT JOIN LATERAL (
-            SELECT result FROM kb_review_record WHERE node_id=n.id ORDER BY id DESC LIMIT 1
-        ) r ON true
-        WHERE n.space_id IN
-        <foreach collection="spaces" item="space" separator="," open="(" close=")">#{space}</foreach> AND n.recycled_at IS NULL AND NOT n.draft
-          AND d.published_at IS NOT NULL
-          AND (n.space_id,n.id) IN (
-              SELECT CAST(visible.space_id AS bigint),CAST(ids.id AS bigint)
-              FROM jsonb_each(CAST(#{visible} AS jsonb)) visible(space_id, document_ids)
-              CROSS JOIN LATERAL jsonb_array_elements_text(visible.document_ids) ids(id)
-          )
+        <choose>
+            <when test="keyword != null and !broad">
+                <!-- 主键至多返回一行。保留逐个候选查找，防止少量结果也反复扫描整张节点表。 -->
+                FROM matches m CROSS JOIN LATERAL (SELECT * FROM kb_node WHERE id=m.id LIMIT 1) n
+            </when>
+            <otherwise>FROM kb_node n</otherwise>
+        </choose>
+        JOIN kb_document d ON d.node_id=n.id AND d.space_id=n.space_id
+        <if test="broad"><include refid="broadJoin"/></if>
+        <if test="updatedFrom != null or updatedTo != null">
+            JOIN kb_document_version v ON v.node_id=d.node_id AND v.version_no=d.version_no
+        </if>
+        <if test="statuses != null">
+            LEFT JOIN LATERAL (
+                SELECT result FROM kb_review_record WHERE node_id=n.id ORDER BY id DESC LIMIT 1
+            ) r ON true
+        </if>
+        WHERE d.published_at IS NOT NULL AND
+        <choose>
+            <when test="keyword != null and !broad"><include refid="visiblePath"/></when>
+            <otherwise><include refid="visibleDocument"/></otherwise>
+        </choose>
+        <if test="broad">
+            AND (
+                <if test="hitIds != null">hit.id IS NOT NULL OR</if>
+                t.searchable_text LIKE #{keyword} ESCAPE '!'
+                OR lower(n.title) LIKE #{keyword} ESCAPE '!'
+                OR lower(d.number) LIKE #{keyword} ESCAPE '!'
+                OR n.id IN (<include refid="matchedFiles"/>)
+            )
+        </if>
         <if test="folderId != null">
             AND n.id IN (
                 WITH RECURSIVE subtree(id) AS (
@@ -141,6 +321,9 @@
         <if test="code != null">
             AND strpos(lower(COALESCE(d.number,'')),lower(#{code}))>0
         </if>
+        <if test="exactNumber != null">
+            AND lower(d.number)=lower(#{exactNumber})
+        </if>
         <if test="creator != null">
             AND n.created_by=#{creator}
         </if>
@@ -149,25 +332,6 @@
         </if>
         <if test="updatedTo != null">
             AND v.edited_at&lt;=#{updatedTo}
-        </if>
-        <if test="keyword != null">
-            AND (lower(n.title) LIKE #{keyword} ESCAPE '!' OR lower(COALESCE(d.number,'')) LIKE #{keyword} ESCAPE '!'
-                OR lower(COALESCE(f.filename,'')) LIKE #{keyword} ESCAPE '!'
-            <if test="indexMatches != null">
-                OR EXISTS(SELECT 1
-                    FROM jsonb_to_recordset(CAST(#{indexMatches} AS jsonb))
-                        AS hits(id bigint, version bigint, "eventId" bigint)
-                    JOIN kb_search_alias a ON a.name='active'
-                    JOIN kb_search_entry e ON e.generation_id=a.generation_id
-                        AND e.node_id=hits.id AND e.event_id=hits."eventId"
-                    WHERE hits.id=n.id AND hits.version=d.version_no AND e.space_id=n.space_id)
-            </if>
-            <if test="indexed">
-                OR EXISTS(SELECT 1 FROM kb_search_entry e JOIN kb_search_alias a
-                          ON e.generation_id=a.generation_id AND a.name='active'
-                          WHERE e.node_id=n.id AND e.space_id=n.space_id AND e.version_no=d.version_no
-                            AND e.searchable_text LIKE #{keyword} ESCAPE '!')
-            </if>)
         </if>
         <if test="label != null">
             AND EXISTS (SELECT 1 FROM kb_document_label dl JOIN kb_label l ON l.id=dl.label_id
@@ -192,21 +356,44 @@
         </if>
     </sql>
 
+    <sql id="resultOrder">
+        <if test="ranked">page.ord,</if>
+        page.published_at DESC,page.id DESC
+    </sql>
+
     <select id="candidates" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbSearchMapper$SearchRow">
-        SELECT n.id,n.space_id,n.title,d.number,d.version_no,r.result,d.document_type,n.created_by,v.edited_at,
+        <include refid="keywordCandidates"/>
+        SELECT page.id,page.space_id,page.title,page.number,page.version_no,
+               (SELECT result FROM kb_review_record WHERE node_id=page.id ORDER BY id DESC LIMIT 1) AS result,
+               page.document_type,page.created_by,current_version.edited_at,
         <choose>
             <when test="indexed">
-                CASE WHEN d.document_type='FILE' THEN (SELECT e.searchable_text FROM kb_search_entry e
+                CASE WHEN page.document_type='FILE' THEN (SELECT e.searchable_text FROM kb_search_entry e
                     JOIN kb_search_alias a ON a.generation_id=e.generation_id AND a.name='active'
-                    WHERE e.node_id=n.id AND e.space_id=n.space_id AND e.version_no=d.version_no) END
+                    WHERE e.node_id=page.id AND e.space_id=page.space_id AND e.version_no=page.version_no)
+                ELSE current_version.body END
             </when>
             <otherwise>NULL</otherwise>
-        </choose> AS indexed_text, count(*) OVER() AS match_count
-        <include refid="candidateFilter"/>
-        ORDER BY d.published_at DESC,n.id DESC LIMIT #{limit} OFFSET #{offset}
+        </choose> AS indexed_text, page.match_count,page.ord IS NOT NULL AS word_match
+        FROM (
+            SELECT n.id,n.space_id,n.title,d.number,d.version_no,d.document_type,n.created_by,d.published_at,
+                   <choose><when test="paged">count(*) OVER()</when><otherwise>0::bigint</otherwise></choose> AS match_count,
+                   <choose>
+                       <when test="broad and hitIds != null">hit.ord</when>
+                       <when test="keyword != null and !broad">m.ord</when>
+                       <otherwise>NULL::bigint</otherwise>
+                   </choose> AS ord
+            <include refid="candidateFilter"/>
+            ORDER BY <if test="ranked">m.ord,</if> d.published_at DESC,n.id DESC
+            LIMIT #{limit} OFFSET #{offset}
+        ) page
+        JOIN kb_document_version current_version ON current_version.node_id=page.id AND current_version.version_no=page.version_no
+        ORDER BY <include refid="resultOrder"/>
     </select>
 
     <select id="countCandidates" resultType="java.lang.Long">
+        <include refid="keywordCandidates"/>
         SELECT count(*) <include refid="candidateFilter"/>
     </select>
+
 </mapper>

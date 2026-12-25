@@ -1,17 +1,21 @@
 package cn.iocoder.yudao.module.kb.search;
 
 import cn.iocoder.yudao.module.kb.dal.postgresql.KbSearchMapper;
+import cn.iocoder.yudao.module.kb.dal.postgresql.KbSearchMapper.SearchRow;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.kb.attribute.KbAttributeService;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
+import cn.iocoder.yudao.module.kb.content.KbAttachmentText;
 import cn.iocoder.yudao.module.kb.content.KbDocumentStore;
 import cn.iocoder.yudao.module.kb.content.KbDocumentStore.DocumentType;
+import cn.iocoder.yudao.module.kb.content.KbMarkdown;
 import cn.iocoder.yudao.module.kb.content.KbPrivateFiles;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
 import cn.iocoder.yudao.module.kb.node.KbNodeService;
+import cn.iocoder.yudao.module.kb.node.KbNodeService.SearchScope;
 import cn.iocoder.yudao.module.kb.node.KbNodeStore;
 import cn.iocoder.yudao.module.kb.space.KbSpaceService;
 import jakarta.validation.constraints.Max;
@@ -20,13 +24,12 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.tika.Tika;
-import org.apache.tika.io.TikaInputStream;
-import org.apache.tika.metadata.Metadata;
-import org.apache.tika.metadata.TikaCoreProperties;
-import cn.iocoder.yudao.module.kb.content.KbMarkdown;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -46,8 +49,6 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 @Slf4j
 public class KbSearchService {
 
-    private static final int MAX_FILE_TEXT = 200_000;
-    private static final long MAX_INDEXED_FILE_SIZE = 20L * 1024 * 1024;
     private final KbSearchMapper mapper;
     private final TransactionTemplate transactions;
     private final KbSpaceService spaces;
@@ -60,7 +61,6 @@ public class KbSearchService {
     private final KbSearchIndex searchIndex;
     private final KbSearchSettings settings;
     private final KbIdentityService identity;
-    private final Tika tika = new Tika();
 
     public record Query(@Positive Long spaceId, @Size(max = 160) String keyword,
                         @Size(max = 64) String label, @Size(max = 64) String attributeCode,
@@ -71,117 +71,170 @@ public class KbSearchService {
                         java.time.OffsetDateTime updatedFrom,
                         @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
                         java.time.OffsetDateTime updatedTo, @Size(max = 9000) String attributeFilters,
-                        @Positive Long folderId) {
+                        @Positive Long folderId, @Size(max = 84) String exactNumber) {
         public Query(Long spaceId, String keyword, String label, String attributeCode, String attributeValue,
                      String reviewStatus, int pageNo, int pageSize) {
             this(spaceId, keyword, label, attributeCode, attributeValue, reviewStatus, pageNo, pageSize,
-                    null, null, null, null, null, null);
+                    null, null, null, null, null, null, null);
         }
         public Query(Long spaceId, String keyword, String label, String attributeCode, String attributeValue,
                      String reviewStatus, int pageNo, int pageSize, String documentCode, Long creatorUserId,
                      java.time.OffsetDateTime updatedFrom, java.time.OffsetDateTime updatedTo, String attributeFilters) {
             this(spaceId, keyword, label, attributeCode, attributeValue, reviewStatus, pageNo, pageSize,
-                    documentCode, creatorUserId, updatedFrom, updatedTo, attributeFilters, null);
+                    documentCode, creatorUserId, updatedFrom, updatedTo, attributeFilters, null, null);
         }
 
+    }
+
+    public record Child(long id, long spaceId, Long parentId, String type, String title, String number, Long versionNo) {}
+
+    public record Children(List<Child> list, Long nextAfterId) {}
+
+    /** 只读浏览按节点 ID 续查。权限先于分页，每次请求重新计算。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Children children(Principal actor, long spaceId, Long parentId, long afterId, int limit) {
+        if (spaceId <= 0 || (parentId != null && parentId <= 0) || afterId < 0 || limit < 1 || limit > 100) {
+            throw invalidParamException("请指定有效的知识库、上级节点和游标，每次最多读取 100 条");
+        }
+        SearchScope scope = nodes.searchScope(actor, spaceId);
+        if (scope.spaces().isEmpty()) return new Children(List.of(), null);
+        var rows = mapper.children(scope, parentId, afterId, limit + 1);
+        if (rows.size() <= limit) return new Children(rows, null);
+        return new Children(List.copyOf(rows.subList(0, limit)), rows.get(limit - 1).id());
     }
 
     public record Result(long id, long spaceId, String title, String number, String summary,
                          List<String> labels, String reviewStatus, String type, long creatorUserId,
                          java.time.OffsetDateTime updatedAt, Map<String, String> attributes, String creatorName,
-                         List<String> highlightWords) {
+                         List<String> highlightWords, long versionNo) {
     }
 
     public record Event(long id, long nodeId) {
     }
 
-    private record Candidate(long id, long spaceId, String title, String number, long versionNo, String reviewStatus,
-                             String type, long creatorUserId, java.time.OffsetDateTime updatedAt, String indexedText) {
-    }
-
-    private record CandidatePage(List<Candidate> rows, long total) {
+    private record CandidatePage(List<SearchRow> rows, long total) {
     }
 
     public PageResult<Result> search(Principal actor, Query query) {
-        Map<Long, List<Long>> visibleIds = readableNodes(actor, query.spaceId());
         if (query.folderId() != null && query.spaceId() == null) return new PageResult<>(List.of(), 0L);
-        if (visibleIds.isEmpty()) return new PageResult<>(List.of(), 0L);
-        String visible = JsonUtils.toJsonString(visibleIds);
-        Set<Long> visibleSpaces = visibleIds.keySet();
+        SearchScope scope = nodes.searchScope(actor, query.spaceId());
+        if (scope.spaces().isEmpty()) return new PageResult<>(List.of(), 0L);
         boolean fullText = settings.isFullTextEnabled();
-        List<KbSearchIndex.Match> indexMatches = fullText
-                ? searchIndex.search(query.keyword(), visibleSpaces) : List.of();
-        CandidatePage candidates;
+        CandidatePage page;
         try {
-            candidates = candidates(visibleSpaces, visible, query, fullText, indexMatches);
+            var recall = fullText ? searchIndex.recall(query.keyword(), scope.spaces(),
+                    () -> mapper.outsideSubstring(scope, pattern(query.keyword()), KbSearchIndex.PAGE_BATCH + 1))
+                    : KbSearchIndex.Recall.EMPTY;
+            page = candidates(scope, query, fullText, recall.matches(), recall.broad() ? Mode.BROAD_PAGE : Mode.PAGE);
         } catch (org.springframework.dao.DataAccessException unavailable) {
             if (!fullText) throw unavailable;
             log.warn("知识库搜索投影不可用，使用标题、编号和文件名查询");
-            candidates = candidates(visibleSpaces, visible, query, false, List.of());
-            indexMatches = List.of();
+            page = candidates(scope, query, false, List.of(), Mode.PAGE);
         }
-        Map<Long, Long> wordMatchVersions = new LinkedHashMap<>();
-        indexMatches.stream().filter(KbSearchIndex.Match::wordMatch)
-                .forEach(match -> wordMatchVersions.put(match.id(), match.version()));
-        List<String> words = candidates.rows().stream().anyMatch(candidate -> isWordMatch(candidate, wordMatchVersions))
+        return new PageResult<>(results(page.rows(), query, fullText), page.total());
+    }
+
+    /** 相关性检索只取首批所需的可读文档。每批都在数据库中核对版本、事件、权限和筛选条件。 */
+    public List<Result> top(Principal actor, Query query) {
+        return top(actor, query, false);
+    }
+
+    public List<Result> top(Principal actor, Query query, boolean metadataOnly) {
+        if (query.pageNo() != 1 || query.pageSize() < 1 || query.pageSize() > 100) {
+            throw invalidParamException("相关性检索仅支持第 1 页，每次 1 至 100 篇");
+        }
+        if (query.folderId() != null && query.spaceId() == null) return List.of();
+        SearchScope scope = nodes.searchScope(actor, query.spaceId());
+        if (scope.spaces().isEmpty()) return List.of();
+        boolean fullText = !metadataOnly && settings.isFullTextEnabled();
+        Map<Long, SearchRow> selected = new LinkedHashMap<>();
+        try {
+            if (fullText && query.keyword() != null && !query.keyword().isBlank()) {
+                int batch = Math.max(32, query.pageSize() * 2);
+                try (var cursor = searchIndex.ranked(query.keyword(), scope.spaces(), batch)) {
+                    while (selected.size() < query.pageSize() && cursor.hasNext()) {
+                        var hits = cursor.next();
+                        if (hits.isEmpty()) continue;
+                        var page = candidates(scope, query, true, hits, Mode.RANKED);
+                        append(selected, page.rows(), query.pageSize());
+                    }
+                }
+            }
+            // 没有足够的分词结果时，补齐仅标题、编号、文件名或正文子串匹配的文档。
+            if (selected.size() < query.pageSize()) {
+                var page = candidates(scope, query, fullText, List.of(), Mode.LITERAL);
+                append(selected, page.rows(), query.pageSize());
+            }
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            if (!fullText) throw unavailable;
+            log.warn("知识库相关性检索投影不可用，使用标题、编号和文件名查询");
+            return results(candidates(scope, query, false, List.of(), Mode.LITERAL).rows(), query, false);
+        }
+        return results(List.copyOf(selected.values()), query, fullText);
+    }
+
+    private static void append(Map<Long, SearchRow> selected, List<SearchRow> rows, int limit) {
+        for (var row : rows) {
+            if (selected.size() == limit) break;
+            selected.putIfAbsent(row.id(), row);
+        }
+    }
+
+    private List<Result> results(List<SearchRow> rows, Query query, boolean fullText) {
+        if (rows.isEmpty()) return List.of();
+        List<String> words = rows.stream().anyMatch(SearchRow::wordMatch)
                 ? searchIndex.analyzeWords(query.keyword()) : List.of();
         List<Result> page = new ArrayList<>();
-        var creatorNames = identity.displayNames(candidates.rows().stream().map(Candidate::creatorUserId).distinct().toList());
-        for (Candidate candidate : candidates.rows()) {
-            List<String> highlightWords = isWordMatch(candidate, wordMatchVersions) ? words : List.of();
-            var labels = attributes.labels(candidate.id());
-            var values = attributes.values(candidate.id());
+        var ids = rows.stream().map(SearchRow::id).toList();
+        var pageLabels = attributes.pageLabels(ids);
+        var pageValues = attributes.pageValues(ids);
+        var creatorNames = identity.displayNames(rows.stream().map(SearchRow::creatorUserId).distinct().toList());
+        for (SearchRow candidate : rows) {
+            List<String> highlightWords = candidate.wordMatch() ? words : List.of();
+            var labels = pageLabels.getOrDefault(candidate.id(), List.of());
+            var values = pageValues.getOrDefault(candidate.id(), Map.of());
             String body;
             if (!fullText) {
                 body = "";
             } else if (DocumentType.FILE.name().equals(candidate.type())) {
                 body = indexedAttachmentBody(candidate, labels, values);
             } else {
-                var version = documents.version(candidate.id(), candidate.versionNo());
-                body = version == null ? "" : KbMarkdown.text(version.body());
+                body = candidate.indexedText() == null ? "" : KbMarkdown.text(candidate.indexedText());
             }
             page.add(new Result(candidate.id(), candidate.spaceId(), candidate.title(), candidate.number(),
                     excerpt(body, query.keyword(), highlightWords), labels, candidate.reviewStatus(), candidate.type(),
                     candidate.creatorUserId(), candidate.updatedAt(), values, creatorNames.get(candidate.creatorUserId()),
-                    highlightWords));
+                    highlightWords, candidate.versionNo()));
         }
-        return new PageResult<>(page, candidates.total());
+        return page;
     }
 
     public List<String> searchLabels(Principal actor, Long selectedSpace) {
-        Map<Long, List<Long>> visible = readableNodes(actor, selectedSpace);
-        if (visible.isEmpty()) return List.of();
-        return mapper.searchLabels(JsonUtils.toJsonString(visible));
+        SearchScope scope = nodes.searchScope(actor, selectedSpace);
+        return scope.spaces().isEmpty() ? List.of() : mapper.searchLabels(scope);
     }
 
-    private Map<Long, List<Long>> readableNodes(Principal actor, Long selectedSpace) {
-        Set<Long> spaceIds = spaces.readableSpaceIds(actor);
-        if (selectedSpace != null) {
-            if (!spaceIds.contains(selectedSpace)) return Map.of();
-            spaceIds = Set.of(selectedSpace);
-        }
-        if (spaceIds.isEmpty()) return Map.of();
-        Map<Long, List<Long>> visibleIds = new LinkedHashMap<>();
-        for (long spaceId : spaceIds) {
-            List<Long> ids = nodes.visibleDocumentIds(actor, spaceId);
-            if (!ids.isEmpty()) {
-                visibleIds.put(spaceId, ids);
-            }
-        }
-        return visibleIds;
+    private enum Mode { PAGE, BROAD_PAGE, RANKED, LITERAL }
+
+    private static String pattern(String keyword) {
+        return "%" + keyword.strip().toLowerCase(Locale.ROOT)
+                .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 
-    private CandidatePage candidates(Set<Long> spaces, String visible, Query query, boolean indexed,
-                                     List<KbSearchIndex.Match> indexMatches) {
+    private CandidatePage candidates(SearchScope scope, Query query, boolean indexed,
+                                     List<KbSearchIndex.Match> indexMatches, Mode mode) {
         Map<String, Object> params = new LinkedHashMap<>();
-        params.put("spaces", spaces);
-        params.put("visible", visible);
+        params.put("scope", scope);
         if (query.folderId() != null) {
             params.put("folderId", query.folderId());
             params.put("folderSpace", query.spaceId());
         }
         if (query.documentCode() != null && !query.documentCode().isBlank()) {
             params.put("code", query.documentCode().strip());
+        }
+        if (query.exactNumber() != null) {
+            if (query.exactNumber().isBlank()) throw invalidParamException("精确查询的文档编号不能为空");
+            params.put("exactNumber", query.exactNumber().strip());
         }
         if (query.creatorUserId() != null) {
             params.put("creator", query.creatorUserId());
@@ -193,11 +246,12 @@ public class KbSearchService {
             params.put("updatedTo", query.updatedTo());
         }
         if (query.keyword() != null && !query.keyword().isBlank()) {
+            params.put("keyword", pattern(query.keyword()));
             if (!indexMatches.isEmpty()) {
-                params.put("indexMatches", JsonUtils.toJsonString(indexMatches));
+                params.put("hitIds", indexMatches.stream().map(KbSearchIndex.Match::id).toArray(Long[]::new));
+                params.put("hitVersions", indexMatches.stream().map(KbSearchIndex.Match::version).toArray(Long[]::new));
+                params.put("hitEvents", indexMatches.stream().map(KbSearchIndex.Match::eventId).toArray(Long[]::new));
             }
-            params.put("keyword", "%" + query.keyword().strip().toLowerCase(Locale.ROOT)
-                    .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
         }
         if (query.label() != null && !query.label().isBlank()) {
             params.put("label", query.label().strip());
@@ -211,6 +265,10 @@ public class KbSearchService {
         }
         params.put("filters", filters);
         params.put("indexed", indexed);
+        params.put("ranked", mode == Mode.RANKED);
+        params.put("broad", mode == Mode.BROAD_PAGE);
+        boolean paged = mode == Mode.PAGE || mode == Mode.BROAD_PAGE;
+        params.put("paged", paged);
         if (query.reviewStatus() != null && !query.reviewStatus().isBlank()) {
             List<String> statuses = java.util.Arrays.stream(query.reviewStatus().split(","))
                     .map(String::strip).filter(status -> !status.isEmpty()).distinct().toList();
@@ -222,13 +280,10 @@ public class KbSearchService {
         params.put("offset", (query.pageNo() - 1L) * query.pageSize());
         var rows = mapper.candidates(params);
         long total = rows.isEmpty() ? 0 : rows.get(0).matchCount();
-        if (rows.isEmpty() && query.pageNo() > 1) {
+        if (paged && rows.isEmpty() && query.pageNo() > 1) {
             total = mapper.countCandidates(params);
         }
-        var matches = rows.stream().map(row -> new Candidate(row.id(), row.spaceId(), row.title(), row.number(),
-                row.versionNo(), row.reviewStatus(), row.type(), row.creatorUserId(), row.updatedAt(), row.indexedText()))
-                .toList();
-        return new CandidatePage(matches, total);
+        return new CandidatePage(rows, total);
     }
 
     public record AttributeFilter(String code, String value, String number, String multi, String text) {}
@@ -271,6 +326,14 @@ public class KbSearchService {
                 : null;
         return JsonUtils.toJsonString(
                 values == null || values.isEmpty() ? List.of(value) : values);
+    }
+
+    @Async
+    @EventListener(ApplicationReadyEvent.class)
+    public void warmUpSearch() {
+        if (settings.isFullTextEnabled()) {
+            searchIndex.warmUp();
+        }
     }
 
     @Scheduled(cron = "${yudao.kb.search-cron:-}", zone = "Asia/Shanghai")
@@ -382,19 +445,7 @@ public class KbSearchService {
 
     private String extracted(java.util.UUID id) {
         var file = id == null ? null : documents.attachment(id, false);
-        if (file == null || file.sizeBytes() > MAX_INDEXED_FILE_SIZE || KbPrivateFiles.isVideoMime(file.contentType())) return "";
-        try (var input = TikaInputStream.get(files.path(id))) {
-            Metadata metadata = new Metadata();
-            metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, file.filename());
-            return tika.parseToString(input, metadata, MAX_FILE_TEXT);
-        } catch (Exception failure) {
-            log.debug("知识库附件未提取正文，错误类型={}", failure.getClass().getSimpleName());
-            return "";
-        }
-    }
-
-    private boolean isWordMatch(Candidate candidate, Map<Long, Long> versions) {
-        return Long.valueOf(candidate.versionNo()).equals(versions.get(candidate.id()));
+        return file == null ? "" : KbAttachmentText.forIndex(file, files.path(id));
     }
 
     private String excerpt(String body, String keyword, List<String> words) {
@@ -408,7 +459,7 @@ public class KbSearchService {
         return body.substring(start, Math.min(body.length(), start + 160));
     }
 
-    private String indexedAttachmentBody(Candidate candidate, List<String> labels, Map<String, String> values) {
+    private String indexedAttachmentBody(SearchRow candidate, List<String> labels, Map<String, String> values) {
         String text = candidate.indexedText();
         if (text == null) return "";
         // Match the projection framing so stale metadata is never displayed as attachment body.

@@ -171,6 +171,21 @@ public class KbAttributeService {
         }
     }
 
+    public Map<Long, List<String>> pageLabels(List<Long> ids) {
+        if (ids.isEmpty()) return Map.of();
+        return mapper.pageLabels(ids).stream().collect(Collectors.groupingBy(KbAttributeMapper.DocumentLabel::nodeId,
+                Collectors.mapping(KbAttributeMapper.DocumentLabel::name, Collectors.toList())));
+    }
+
+    public Map<Long, Map<String, String>> pageValues(List<Long> ids) {
+        Map<Long, Map<String, String>> result = new LinkedHashMap<>();
+        if (!ids.isEmpty()) {
+            mapper.pageValues(ids).forEach(row -> result.computeIfAbsent(row.nodeId(), key -> new LinkedHashMap<>())
+                    .put(row.code(), row.value()));
+        }
+        return result;
+    }
+
     public Map<String, String> values(long nodeId) {
         Map<String, String> values = new LinkedHashMap<>();
         mapper.values(nodeId).forEach(row -> values.put(row.code(), row.value()));

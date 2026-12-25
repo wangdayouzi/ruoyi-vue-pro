@@ -50,6 +50,12 @@ public class KbSpaceService {
     public record SpaceView(long id, long orgId, String name, String description, Visibility visibility,
                             long revision, Set<Action> actions, boolean canManage, String cover, String coverImage,
                             boolean watermarkEnabled, boolean fullTextEnabled, Instant createdAt) {
+        public SpaceView forReader(Principal reader, Set<Long> admins, List<Grant> rules, Instant now) {
+            boolean admin = admins.contains(reader.userId());
+            long cap = KbAuthorization.limit(reader, admin, orgId, visibility, rules, now);
+            return new SpaceView(id, orgId, name, description, visibility, revision, Action.fromMask(cap),
+                    admin || reader.platformAdmin(), cover, coverImage, watermarkEnabled, fullTextEnabled, createdAt);
+        }
     }
 
     public record GrantInput(@NotNull SubjectType subjectType, @Positive long subjectId,
@@ -116,13 +122,27 @@ public class KbSpaceService {
     }
 
     public List<SpaceView> list(Principal actor) {
+        return list(actor, true);
+    }
+
+    private List<SpaceView> list(Principal actor, boolean includeCover) {
         Set<Long> managed = new HashSet<>(store.administeredSpaces(actor.userId()));
         Map<Long, List<Grant>> grants = store.grants().stream().collect(Collectors.groupingBy(KbStore.SpaceGrant::spaceId,
                 Collectors.mapping(KbStore.SpaceGrant::grant, Collectors.toList())));
         Instant now = Instant.now();
         return store.spaces().stream().map(space -> view(actor, space, managed.contains(space.id()),
-                        grants.getOrDefault(space.id(), List.of()), now))
+                        grants.getOrDefault(space.id(), List.of()), now, includeCover))
                 .filter(candidate -> candidate != null).toList();
+    }
+
+    /** 检索不生成封面签名。指定知识库时只加载该库的授权。 */
+    public List<SpaceView> searchSpaces(Principal actor, Long selectedSpace) {
+        if (selectedSpace == null) return list(actor, false);
+        Space space = store.space(selectedSpace, false);
+        if (space == null) return List.of();
+        SpaceView result = view(actor, space, store.admins(selectedSpace).contains(actor.userId()),
+                store.grants(selectedSpace), Instant.now(), false);
+        return result == null ? List.of() : List.of(result);
     }
 
     public Set<Long> readableSpaceIds(Principal actor) {
@@ -132,22 +152,22 @@ public class KbSpaceService {
     public SpaceView get(Principal actor, long id) {
         Space space = store.space(id, false);
         SpaceView result = space == null ? null : view(actor, space, store.admins(id).contains(actor.userId()),
-                store.grants(id), Instant.now());
+                store.grants(id), Instant.now(), true);
         if (result == null) {
             throw exception(NOT_FOUND);
         }
         return result;
     }
 
-    private SpaceView view(Principal actor, Space space, boolean admin, List<Grant> grants, Instant now) {
-        long actions = KbAuthorization.spaceActions(actor, space.orgId(), space.visibility(), grants, now);
+    private SpaceView view(Principal actor, Space space, boolean admin, List<Grant> grants, Instant now, boolean includeCover) {
+        long actions = KbAuthorization.limit(actor, admin, space.orgId(), space.visibility(), grants, now);
         boolean manager = canManageSpace(actor, admin);
         if (actions == 0 && !manager) {
             return null;
         }
         return new SpaceView(space.id(), space.orgId(), space.name(), space.description(),
-                space.visibility(), space.revision(), manager ? java.util.EnumSet.allOf(Action.class) : Action.fromMask(actions),
-                manager, space.cover(), covers.displayUrl(space.coverImage()),
+                space.visibility(), space.revision(), Action.fromMask(actions),
+                manager, space.cover(), includeCover ? covers.displayUrl(space.coverImage()) : null,
                 space.watermarkEnabled(), searchSettings.isFullTextEnabled(), space.createdAt());
     }
 
@@ -364,6 +384,36 @@ public class KbSpaceService {
 
     public List<Grant> validateNodeGrants(Collection<GrantInput> grants) {
         return validatedGrants(grants);
+    }
+
+    public boolean canReceiveContent(SpaceView space, long user, boolean admin, List<Grant> grants, Instant now) {
+        return identity.enabledAccount(user) && KbAuthorization.limit(identity.resolve(user), admin, space.orgId(),
+                space.visibility(), grants, now) != 0;
+    }
+
+    /** 只校验新增或延期的个人授权。已有的休眠规则可以原样保留或缩减，群组按成员实时合并。 */
+    public void checkContentGrants(SpaceView space, List<Grant> previous, List<Grant> proposed, Instant now) {
+        var existing = previous.stream().filter(g -> g.subjectType() == SubjectType.USER)
+                .collect(Collectors.toMap(Grant::subjectId, g -> g));
+        var grants = store.grants(space.id());
+        var admins = store.admins(space.id());
+        for (Grant grant : proposed) {
+            if (grant.subjectType() != SubjectType.USER
+                    || grant.expiresAt() != null && !grant.expiresAt().isAfter(now)) continue;
+            Grant old = existing.get(grant.subjectId());
+            long added = grant.actions();
+            if (old != null && (old.expiresAt() == null || grant.expiresAt() != null
+                    && !grant.expiresAt().isAfter(old.expiresAt()))) {
+                added &= ~old.actions();
+            }
+            if (added == 0) continue;
+            var reader = identity.resolve(grant.subjectId());
+            long cap = KbAuthorization.limit(reader, admins.contains(reader.userId()), space.orgId(),
+                    space.visibility(), grants, now);
+            if ((added & ~cap) != 0) {
+                throw invalidParamException("人员 {} 的操作超出当前库级权限，请先调整库级授权或移除超出项", grant.subjectId());
+            }
+        }
     }
 
     private void audit(Principal actor, long spaceId, String action) {

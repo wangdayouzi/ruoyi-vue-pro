@@ -1,6 +1,8 @@
 package cn.iocoder.yudao.module.kb.dal.postgresql;
 
+import cn.iocoder.yudao.module.kb.node.KbNodeService.SearchScope;
 import cn.iocoder.yudao.module.kb.search.KbSearchIndex.Entry;
+import cn.iocoder.yudao.module.kb.search.KbSearchService.Child;
 import cn.iocoder.yudao.module.kb.search.KbSearchService.Event;
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import org.apache.ibatis.annotations.Mapper;
@@ -17,10 +19,13 @@ public interface KbSearchMapper {
 
     record SearchRow(long id, long spaceId, String title, String number, long versionNo, String reviewStatus,
                      String type, long creatorUserId, OffsetDateTime updatedAt, String indexedText,
-                     long matchCount) {
+                     long matchCount, boolean wordMatch) {
     }
 
-    List<String> searchLabels(@Param("visible") String visible);
+    List<String> searchLabels(@Param("scope") SearchScope scope);
+
+    List<Child> children(@Param("scope") SearchScope scope, @Param("parentId") Long parentId,
+                         @Param("afterId") long afterId, @Param("limit") int limit);
 
     Boolean tryLock();
 
@@ -63,6 +68,9 @@ public interface KbSearchMapper {
                     @Param("eventId") long eventId,
                     @Param("versionNo") long versionNo,
                     @Param("normalizedText") String normalizedText);
+
+    List<Long> outsideSubstring(@Param("scope") SearchScope scope, @Param("keyword") String keyword,
+                                @Param("limit") int limit);
 
     List<SearchRow> candidates(Map<String, Object> params);
 

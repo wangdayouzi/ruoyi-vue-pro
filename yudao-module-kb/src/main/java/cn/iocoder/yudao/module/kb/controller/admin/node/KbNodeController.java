@@ -3,7 +3,9 @@ package cn.iocoder.yudao.module.kb.controller.admin.node;
 import cn.iocoder.yudao.module.kb.node.KbNodeStore;
 import cn.iocoder.yudao.module.kb.org.KbSubjectService;
 
-import cn.iocoder.yudao.module.kb.node.*;
+import cn.iocoder.yudao.module.kb.node.KbNodeService;
+import cn.iocoder.yudao.module.kb.node.KbPermissionPreview;
+import cn.iocoder.yudao.module.kb.node.KbPermissionPreview.Subject;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Principal;
@@ -37,11 +39,17 @@ public class KbNodeController {
     private final KbNodeService nodes;
     private final KbIdentityService identity;
     private final KbSubjectService subjects;
+    private final KbPermissionPreview preview;
+
+    private static final String GRANT_PERMISSION = """
+            (#nodeId == null && @ss.hasPermission('kb:space:grant'))
+            || (#nodeId != null && @ss.hasPermission('kb:node:grant'))
+            """;
 
     public record AclView(KbNodeStore.AclMode mode, Long inheritsFrom, List<KbSubjectService.GrantView> grants) {
     }
 
-    public record DefaultAclInput(@Positive long revision, boolean revokePublicLinks,
+    public record DefaultAclInput(@Positive long revision, boolean revokePublicLinks, boolean inherit,
                                   @Size(max = 500) List<@NotNull @Valid GrantInput> grants) {
     }
 
@@ -68,6 +76,13 @@ public class KbNodeController {
     public CommonResult<Boolean> rename(@RequestParam long id, @Valid @RequestBody KbNodeService.Rename input) {
         nodes.rename(actor(), id, input);
         return success(true);
+    }
+
+    @PostMapping("/move-impact")
+    @PreAuthorize("@ss.hasPermission('kb:node:update')")
+    public CommonResult<KbPermissionPreview.Impact> moveImpact(@RequestParam long id,
+                                                              @Valid @RequestBody KbNodeService.Move input) {
+        return success(preview.moveImpact(actor(), id, input));
     }
 
     @PutMapping("/move")
@@ -118,6 +133,40 @@ public class KbNodeController {
         return success(true);
     }
 
+    public record Subjects(@NotNull @Size(max = 500) List<@NotNull @Valid Subject> rows) {
+    }
+
+    @PostMapping("/grant-limits")
+    @PreAuthorize(GRANT_PERMISSION)
+    public CommonResult<List<KbPermissionPreview.Limit>> limits(
+            @RequestParam long spaceId, @RequestParam(required = false) Long nodeId,
+            @Valid @RequestBody Subjects input) {
+        return success(preview.limits(actor(), spaceId, nodeId, input.rows()));
+    }
+
+    @PostMapping("/permission-preview")
+    @PreAuthorize(GRANT_PERMISSION)
+    public CommonResult<KbPermissionPreview.Comparison> compare(
+            @RequestParam long spaceId, @RequestParam(required = false) Long nodeId,
+            @RequestParam long userId, @Valid @RequestBody KbPermissionPreview.Change input) {
+        return success(preview.compare(actor(), spaceId, nodeId, userId, input));
+    }
+
+    @PostMapping("/permission-impact")
+    @PreAuthorize(GRANT_PERMISSION)
+    public CommonResult<KbPermissionPreview.Impact> impact(
+            @RequestParam long spaceId, @RequestParam(required = false) Long nodeId,
+            @Valid @RequestBody KbPermissionPreview.Change input) {
+        return success(preview.impact(actor(), spaceId, nodeId, input));
+    }
+
+    @GetMapping("/default-settings")
+    @PreAuthorize("@ss.hasPermission('kb:space:grant')")
+    public CommonResult<AclView> defaultSettings(@RequestParam long spaceId) {
+        var acl = nodes.defaultSettings(actor(), spaceId);
+        return success(new AclView(acl.mode(), null, subjects.describeGrants(acl.grants())));
+    }
+
     @GetMapping("/default-acl")
     @PreAuthorize("@ss.hasPermission('kb:space:grant')")
     public CommonResult<List<KbSubjectService.GrantView>> defaultAcl(@RequestParam long spaceId) {
@@ -127,7 +176,11 @@ public class KbNodeController {
     @PutMapping("/default-acl")
     @PreAuthorize("@ss.hasPermission('kb:space:grant')")
     public CommonResult<Boolean> replaceDefaultAcl(@RequestParam long spaceId, @Valid @RequestBody DefaultAclInput input) {
-        nodes.setDefaultAcl(actor(), spaceId, input.revision(), input.grants(), input.revokePublicLinks());
+        if (input.inherit()) {
+            nodes.inheritDefaultAcl(actor(), spaceId, input.revision(), input.revokePublicLinks());
+        } else {
+            nodes.setDefaultAcl(actor(), spaceId, input.revision(), input.grants(), input.revokePublicLinks());
+        }
         return success(true);
     }
 

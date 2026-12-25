@@ -7,6 +7,7 @@ import org.opensearch.client.opensearch._types.OpenSearchException;
 import org.opensearch.client.opensearch._types.query_dsl.Operator;
 import org.opensearch.client.opensearch._types.query_dsl.Query;
 import org.opensearch.client.opensearch.core.bulk.BulkOperation;
+import org.opensearch.client.opensearch.core.search.Hit;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -16,11 +17,12 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongFunction;
+import java.util.function.Supplier;
 
 @Slf4j
 @Component
@@ -28,6 +30,7 @@ public class KbSearchIndex {
 
     private final ObjectProvider<OpenSearchClient> clients;
     private final KbSearchHealth health = new KbSearchHealth(Clock.systemUTC());
+    private final AtomicBoolean warmupStarted = new AtomicBoolean();
     private final String alias;
     private final String generationPrefix;
 
@@ -41,7 +44,7 @@ public class KbSearchIndex {
     public record Entry(long id, long spaceId, long version, long eventId, String text) {
     }
 
-    public record Match(long id, long version, long eventId, boolean wordMatch) {
+    public record Match(long id, long version, long eventId) {
     }
 
     public record Change(long eventId, long nodeId, Entry entry) {
@@ -49,6 +52,21 @@ public class KbSearchIndex {
 
     public boolean enabled() {
         return clients.getIfAvailable() != null;
+    }
+
+    /** 每个实例只预热一次。空查询不读取业务文档，也不创建滚动游标。 */
+    void warmUp() {
+        if (!warmupStarted.compareAndSet(false, true) || health.backingOff()) return;
+        try {
+            OpenSearchClient client = clients.getIfAvailable();
+            if (client == null) return;
+            client.search(request -> request.index(alias).size(0)
+                    .query(query -> query.matchNone(none -> none)), Void.class);
+            analyzeWords("预热");
+        } catch (IOException | RuntimeException failure) {
+            // 首次部署时别名可能尚未创建，不能因此让正常查询或索引同步进入退避。
+            log.debug("知识库搜索预热已跳过，原因={}", reason(failure));
+        }
     }
 
     int retrySeconds() {
@@ -143,34 +161,128 @@ public class KbSearchIndex {
         }
     }
 
+    static final int PAGE_BATCH = 2000;
+
+    record Recall(List<Match> matches, boolean broad) {
+        static final Recall EMPTY = new Recall(List.of(), false);
+    }
+
     public List<Match> search(String keyword, Set<Long> spaces) {
-        if (keyword == null || keyword.isBlank() || health.backingOff()) return List.of();
-        OpenSearchClient client = clients.getIfAvailable();
-        if (client == null) return List.of();
-        String pattern = "*" + keyword.strip().toLowerCase(Locale.ROOT)
-                .replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?") + "*";
-        try {
-            var spaceIds = spaces.stream().map(FieldValue::of).toList();
-            var scope = org.opensearch.client.opensearch._types.query_dsl.Query.of(query ->
-                    query.terms(terms -> terms.field("space_id").terms(values -> values.value(spaceIds))));
-            var term = Query.of(query ->
-                    query.wildcard(wildcard -> wildcard.field("search_text").value(pattern)));
-            var words = Query.of(query -> query.match(match -> match.field("search_text_words")
-                    .query(FieldValue.of(keyword.strip())).operator(Operator.And).queryName("kb_words")));
-            var response = client.search(request -> request.index(alias).size(2000)
-                    .source(source -> source.filter(filter -> filter.includes(List.of("version", "event_id"))))
-                    .query(query -> query.bool(bool -> bool.filter(scope).should(term, words).minimumShouldMatch("1"))),
-                    com.fasterxml.jackson.databind.JsonNode.class);
-            if (response.timedOut() || response.shards().failed() > 0) return List.of();
-            return response.hits().hits().stream().filter(hit -> hit.source() != null && hit.source().has("event_id"))
-                    .map(hit -> new Match(Long.parseLong(hit.id()), hit.source().path("version").asLong(),
-                            hit.source().path("event_id").asLong(), hit.matchedQueries().contains("kb_words"))).toList();
-        } catch (OpenSearchException failure) {
-            health.failed("查询", "HTTP " + failure.status());
-        } catch (IOException | RuntimeException failure) {
-            health.failed("查询", reason(failure));
+        return recall(keyword, spaces, null).matches();
+    }
+
+    /**
+     * 网页要求精确总数。如果首批已满，先检查数据库子串查询还缺哪些文档。
+     * 缺口足够小时只向索引核对这些 ID。缺口较大仍继续滚动，不能截断分词结果。
+     */
+    Recall recall(String keyword, Set<Long> spaces, Supplier<List<Long>> remaining) {
+        try (var cursor = new MatchCursor(keyword, spaces, PAGE_BATCH, false, List.of())) {
+            List<Match> matches = new ArrayList<>();
+            while (cursor.hasNext()) {
+                var batch = cursor.next();
+                if (cursor.failed) return Recall.EMPTY;
+                if (remaining != null && matches.isEmpty() && cursor.hasNext()) {
+                    var ids = remaining.get();
+                    if (ids.size() <= PAGE_BATCH) {
+                        if (ids.isEmpty()) return new Recall(List.of(), true);
+                        try (var subset = new MatchCursor(keyword, spaces, PAGE_BATCH, false, ids)) {
+                            return new Recall(subset.next(), true);
+                        }
+                    }
+                }
+                matches.addAll(batch);
+            }
+            return new Recall(matches, matches.size() >= PAGE_BATCH);
         }
-        return List.of();
+    }
+
+    MatchCursor ranked(String keyword, Set<Long> spaces, int size) {
+        return new MatchCursor(keyword, spaces, size, true, List.of());
+    }
+
+    /** 每个游标只属于一次请求。只取命中标识，内容和可见性始终回库核对。 */
+    final class MatchCursor implements AutoCloseable {
+        private final OpenSearchClient client;
+        private final Query query;
+        private final int batch;
+        private final boolean ranked;
+        private final boolean subset;
+        private String cursor;
+        private boolean more;
+        private boolean failed;
+
+        private MatchCursor(String keyword, Set<Long> spaces, int batch, boolean ranked, List<Long> ids) {
+            this.batch = batch;
+            this.ranked = ranked;
+            this.subset = !ids.isEmpty();
+            client = keyword == null || keyword.isBlank() || spaces.isEmpty() || health.backingOff()
+                    ? null : clients.getIfAvailable();
+            more = client != null;
+            if (!more) {
+                query = null;
+                return;
+            }
+            var spaceIds = spaces.stream().map(FieldValue::of).toList();
+            var scope = Query.of(q -> q.terms(terms -> terms.field("space_id")
+                    .terms(values -> values.value(spaceIds))));
+            var words = Query.of(q -> q.match(match -> match.field("search_text_words")
+                    .query(FieldValue.of(keyword.strip())).operator(Operator.And)));
+            query = Query.of(q -> q.bool(bool -> {
+                bool.filter(scope);
+                if (subset) bool.filter(f -> f.ids(v -> v.values(ids.stream().map(String::valueOf).toList())));
+                if (ranked) bool.must(words);
+                else bool.filter(words);
+                return bool;
+            }));
+        }
+
+        boolean hasNext() {
+            return more;
+        }
+
+        List<Match> next() {
+            if (!more) return List.of();
+            try {
+                var response = cursor == null ? client.search(request -> {
+                    if (!subset) request.scroll(time -> time.time("30s"));
+                    if (!ranked) request.sort(sort -> sort.field(field -> field.field("_doc")));
+                    return request.index(alias).size(batch).source(source -> source.fetch(false))
+                            .docvalueFields(field -> field.field("version"))
+                            .docvalueFields(field -> field.field("event_id")).query(query);
+                }, Void.class) : client.scroll(r -> r.scrollId(cursor).scroll(time -> time.time("30s")), Void.class);
+                if (response.scrollId() != null) cursor = response.scrollId();
+                if (response.timedOut() || response.shards().failed() > 0) throw new IOException("索引响应不完整");
+                var hits = response.hits().hits();
+                more = !subset && hits.size() == batch;
+                if (more && cursor == null) throw new IOException("缺少滚动游标");
+                List<Match> matches = new ArrayList<>(hits.size());
+                for (var hit : hits) {
+                    if (hit.fields().containsKey("version") && hit.fields().containsKey("event_id")) {
+                        matches.add(new Match(Long.parseLong(hit.id()), fieldValue(hit, "version"), fieldValue(hit, "event_id")));
+                    }
+                }
+                return matches;
+            } catch (IOException | RuntimeException failure) {
+                more = false;
+                failed = true;
+                health.failed("查询", failure instanceof OpenSearchException e ? "HTTP " + e.status() : reason(failure));
+                return List.of();
+            }
+        }
+
+        @Override
+        public void close() {
+            if (cursor == null) return;
+            try {
+                client.clearScroll(r -> r.scrollId(cursor));
+            } catch (IOException | RuntimeException failure) {
+                log.debug("检索游标将自动过期", failure);
+            }
+        }
+    }
+
+    private static long fieldValue(Hit<?> hit, String name) {
+        return hit.fields().get(name).toJson().asJsonArray().getJsonNumber(0).longValueExact();
     }
 
     public List<String> analyzeWords(String keyword) {

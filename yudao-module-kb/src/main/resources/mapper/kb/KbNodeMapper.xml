@@ -6,6 +6,43 @@
         SELECT id,space_id,parent_id,node_type,title,acl_mode,revision,created_by,created_at,recycled_at,draft,sort_order FROM kb_node WHERE id=#{id}
     </select>
 
+    <!-- UNION 按节点去重，异常成环时由 Tree.path 拒绝。 -->
+    <select id="ancestors" resultType="cn.iocoder.yudao.module.kb.node.KbNodeStore$Node">
+        WITH RECURSIVE path(id,space_id,parent_id) AS (
+            SELECT id,space_id,parent_id FROM kb_node WHERE id=#{id}
+            UNION
+            SELECT p.id,p.space_id,p.parent_id FROM kb_node p
+            JOIN path c ON p.id=c.parent_id AND p.space_id=c.space_id
+        )
+        SELECT id,space_id,parent_id,node_type,title,acl_mode,revision,created_by,created_at,recycled_at,draft,sort_order
+        FROM kb_node WHERE id IN (SELECT id FROM path)
+    </select>
+
+    <select id="pathGrants" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbGrantRow">
+        SELECT node_id,subject_type,subject_id,include_descendants,actions,expires_at
+        FROM kb_node_acl WHERE node_id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+
+    <sql id="spaceIds">
+        <foreach collection="spaces" item="space" open="(" close=")" separator=",">#{space}</foreach>
+    </sql>
+
+    <select id="configuredSpaces" resultType="java.lang.Long">
+        SELECT id FROM kb_space WHERE default_acl_configured AND id IN <include refid="spaceIds"/>
+    </select>
+
+    <select id="spaceDefaults" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbGrantRow">
+        SELECT space_id,subject_type,subject_id,include_descendants,actions,expires_at
+        FROM kb_space_default_acl WHERE space_id IN <include refid="spaceIds"/>
+    </select>
+
+    <select id="explicitGrants" resultType="cn.iocoder.yudao.module.kb.dal.postgresql.KbGrantRow">
+        SELECT a.node_id,a.subject_type,a.subject_id,a.include_descendants,a.actions,a.expires_at
+        FROM kb_node_acl a JOIN kb_node n ON n.id=a.node_id
+        WHERE n.acl_mode='EXPLICIT' AND n.space_id IN <include refid="spaceIds"/>
+    </select>
+
     <select id="list" resultType="cn.iocoder.yudao.module.kb.node.KbNodeStore$Node">
         SELECT id,space_id,parent_id,node_type,title,acl_mode,revision,created_by,created_at,recycled_at,draft,sort_order FROM kb_node WHERE space_id=#{spaceId} ORDER BY node_type DESC,title,id
     </select>
@@ -94,7 +131,7 @@
         </foreach>
     </insert>
 
-    <update id="enableDefaults">
-        UPDATE kb_space SET default_acl_configured=true,revision=revision+1 WHERE id=#{spaceId}
+    <update id="configureDefaults">
+        UPDATE kb_space SET default_acl_configured=#{configured},revision=revision+1 WHERE id=#{spaceId}
     </update>
 </mapper>

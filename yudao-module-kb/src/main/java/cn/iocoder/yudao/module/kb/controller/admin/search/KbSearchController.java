@@ -34,6 +34,23 @@ public class KbSearchController {
         return success(search.search(actor(), query));
     }
 
+    /** 仅取最相关的前几篇，不统计分页总数。 */
+    @GetMapping("/top")
+    @PreAuthorize("@ss.hasPermission('kb:document:query')")
+    public CommonResult<List<KbSearchService.Result>> top(@Valid KbSearchService.Query query,
+                                                        @RequestParam(defaultValue = "false") boolean metadataOnly) {
+        return success(search.top(actor(), query, metadataOnly));
+    }
+
+    @GetMapping("/children")
+    @PreAuthorize("@ss.hasPermission('kb:space:query') and @ss.hasPermission('kb:document:query')")
+    public CommonResult<KbSearchService.Children> children(@RequestParam long spaceId,
+                                                           @RequestParam(required = false) Long parentId,
+                                                           @RequestParam(defaultValue = "0") long afterId,
+                                                           @RequestParam(defaultValue = "50") int limit) {
+        return success(search.children(actor(), spaceId, parentId, afterId, limit));
+    }
+
     @GetMapping("/labels")
     @PreAuthorize("@ss.hasPermission('kb:document:query')")
     public CommonResult<List<String>> searchLabels(@RequestParam(required = false) Long spaceId) {

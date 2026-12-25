@@ -18,6 +18,16 @@ public interface KbAttributeMapper {
     record LabelRow(String name, String color) {
     }
 
+    record DocumentLabel(long nodeId, String name) {
+    }
+
+    record DocumentValue(long nodeId, String code, String value) {
+    }
+
+    List<DocumentLabel> pageLabels(@Param("ids") List<Long> ids);
+
+    List<DocumentValue> pageValues(@Param("ids") List<Long> ids);
+
     record ValueRow(String code, String value) {
     }
 

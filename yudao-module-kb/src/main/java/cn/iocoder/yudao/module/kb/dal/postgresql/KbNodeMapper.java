@@ -17,6 +17,16 @@ public interface KbNodeMapper {
 
     Node find(@Param("id") long id);
 
+    List<Node> ancestors(@Param("id") long id);
+
+    List<KbGrantRow> pathGrants(@Param("ids") Collection<Long> ids);
+
+    List<Long> configuredSpaces(@Param("spaces") Collection<Long> spaces);
+
+    List<KbGrantRow> spaceDefaults(@Param("spaces") Collection<Long> spaces);
+
+    List<KbGrantRow> explicitGrants(@Param("spaces") Collection<Long> spaces);
+
     List<Node> list(@Param("spaceId") long spaceId);
 
     List<KbGrantRow> listGrants(@Param("spaceId") long spaceId);
@@ -60,5 +70,5 @@ public interface KbNodeMapper {
 
     int addDefaults(@Param("spaceId") long spaceId, @Param("grants") Collection<Grant> grants);
 
-    int enableDefaults(@Param("spaceId") long spaceId);
+    int configureDefaults(@Param("spaceId") long spaceId, @Param("configured") boolean configured);
 }
