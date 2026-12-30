@@ -23,7 +23,9 @@ import java.util.zip.ZipOutputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
 
 class QualityTemplateRendererTest {
     private final QualityReviewWordRenderer renderer = new QualityReviewWordRenderer();
@@ -141,7 +143,7 @@ class QualityTemplateRendererTest {
                 "已补签并注明日期。", 2L, "项目组", "2027-01-05 08:00:00",
                 null, null, "2026-12-30 16:20:00", null, null);
         var pending = new Finding(UUID.randomUUID(), item, "OTHER", "分析仪器编号需要核实",
-                null, null, null, null, "2027-01-08", "等待仪器使用记录", null, "OVERDUE", "QC 调整说明");
+                null, null, null, null, "2027-01-08", "等待仪器使用记录", null, null, null);
         var open = new Finding(UUID.randomUUID(), item, "OTHER", "待核对实验日期",
                 null, null, null, null, null, null, null, "ON_TIME", "不输出此说明");
         var mixed = original.withForm(form.withFindings(List.of(first, late, onTime, pending, open)));
@@ -201,7 +203,7 @@ class QualityTemplateRendererTest {
         var f = source.form();
         var item = f.items().get(0).itemKey();
         var late = new Finding(UUID.randomUUID(), item, "OTHER", "已回复后调整为逾期", "记录 <复核> & {{expectedDate}}",
-                2L, "项目组", "2026-12-29 11:30:00", "2027-01-04", "第一行\n第二行", null, "OVERDUE", "QC 调整");
+                2L, "项目组", "2026-12-29 11:30:00", "2027-01-04", "第一行\n第二行", null, null, null);
         var normal = new Finding(UUID.randomUUID(), item, "OTHER", "逾期后确认已按时答复", "已补充说明",
                 2L, "项目组", "2027-01-03 08:00:00", "2027-01-04", "已登记的延期", null, "ON_TIME", "QC 调整");
         for (var finding : List.of(late, normal)) {
@@ -442,30 +444,40 @@ class QualityTemplateRendererTest {
     }
 
     @Test
-    void historicalReportUsesItsOwnCutoffEvenIfItIsOverdueToday() throws Exception {
+    void deadlineAloneNeverAddsUnregisteredFindingsToWordOrPdf() throws Exception {
         var due = ReviewForm.today().minusDays(2);
         var original = sample(true);
         var form = original.form();
+        var open = form.findings().get(1);
+        var replied = new Finding(UUID.randomUUID(), open.itemKey(), "OTHER", "已核对记录",
+                "核对无误", 2L, "项目组", due.plusDays(1) + " 10:00:00");
         var pending = original.withForm(new ReviewForm("SH01", "FLOW", 1L, 2L, due.minusDays(5).toString(),
                 due.minusDays(5).toString(), due.toString(), true, null, true, null, true, null, true,
-                form.items(), List.of(form.findings().get(1)), null));
-        var storage = mock(QualityFileStorage.class);
-        var reports = new QualityReportFiles(storage, renderer, mock(OfficeConverter.class), mock(QualityTemplateService.class));
+                form.items(), List.of(open, replied), null));
+        assertTrue(open.overdue(due.toString(), ReviewForm.today()));
+        var converter = mock(OfficeConverter.class);
+        when(converter.toPdf(any(byte[].class), eq("docx"))).thenAnswer(call -> {
+            checkUnregisteredTables(call.getArgument(0));
+            return "%PDF-test".getBytes(UTF_8);
+        });
+        var reports = new QualityReportFiles(mock(QualityFileStorage.class), renderer, converter, mock(QualityTemplateService.class));
         try {
             for (String version : List.of("tpl2", "tpl2-sh", "tpl3", "tpl3-sh")) {
-                var timely = new QualityReportFiles.Source(1, 7, 1, "SH01-QC-P001", version, pending, due);
-                var document = parse(unpack(reports.get(timely, false)), BODY);
-                assertEquals(List.of(List.of("NA", "NA", "NA", "NA")),
-                        rows(document.getElementsByTagNameNS(WORD, "tbl").item(2)));
+                var source = new QualityReportFiles.Source(1, 7, 1, "SH01-QC-P001", version, pending);
+                checkUnregisteredTables(reports.get(source, false));
+                assertArrayEquals("%PDF-test".getBytes(UTF_8), reports.get(source, true));
             }
-            verifyNoInteractions(storage);
-            var late = new QualityReportFiles.Source(1, 8, 2, "SH01-QC-P001", "tpl2", pending, due.plusDays(1));
-            var document = parse(unpack(reports.get(late, false)), BODY);
-            assertEquals(List.of(List.of("1", "", "", "")),
-                    rows(document.getElementsByTagNameNS(WORD, "tbl").item(2)));
         } finally {
             reports.shutdown();
         }
+    }
+
+    private static void checkUnregisteredTables(byte[] word) throws Exception {
+        var parts = unpack(word);
+        assertTrue(text(parts, BODY).contains("1．缺少签名"));
+        var tables = parse(parts, BODY).getElementsByTagNameNS(WORD, "tbl");
+        assertEquals(List.of(List.of("2", "核对无误")), rows(tables.item(1)));
+        assertEquals(List.of(List.of("NA", "NA", "NA", "NA")), rows(tables.item(2)));
     }
 
     private static Snapshot sample(boolean hasFindings) {

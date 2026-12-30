@@ -7,7 +7,6 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
 import javax.xml.XMLConstants;
-import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -145,10 +144,10 @@ final class QualityPlaceholders {
 
     void requireReplyTables() {
         // parse 已校验出现过的表格标记是否齐全，额外拒绝完全不含表格标记的旧格式。
-        check(tables.enabled(), "请下载新版示例，保留按期回复和逾期回复两张表及全部六个占位符");
+        check(tables.enabled(), "请下载新版示例，保留已完成回复和已登记延期两张表及全部六个占位符");
     }
 
-    void fill(Snapshot snapshot, String number, LocalDate asOf) {
+    void fill(Snapshot snapshot, String number) {
         ReviewForm form = snapshot.form();
         Map<String, String> values = new HashMap<>();
         values.put("projectNo", snapshot.baseId());
@@ -180,7 +179,7 @@ final class QualityPlaceholders {
             var replacement = replacements.get(i);
             replacement.write(Objects.toString(values.get(replacement.key), ""));
         }
-        if (form.hasFinding()) expandFindings(form, asOf);
+        if (form.hasFinding()) expandFindings(form);
         if (begin == null) {
             removeParagraph(findings);
         } else {
@@ -215,11 +214,11 @@ final class QualityPlaceholders {
         }
     }
 
-    private void expandFindings(ReviewForm form, LocalDate asOf) {
+    private void expandFindings(ReviewForm form) {
         if (tables.enabled()) {
             int index = 0;
             for (var item : form.findings()) insertLine(++index + "．" + item.description(), false);
-            tables.expand(form, asOf);
+            tables.expand(form);
             removeParagraph(findings);
             return;
         }

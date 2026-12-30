@@ -42,7 +42,7 @@ class QualityStatisticsExcelTest {
                 assertTrue(title.contains(answered ? "发现项范围 已回复" : "发现项范围 超过预计完成日期仍未回复"));
                 assertEquals("部分回复", sheet.getRow(2).getCell(14).getStringCellValue());
                 assertEquals(answered ? "否" : "是", sheet.getRow(2).getCell(22).getStringCellValue());
-                assertEquals(answered ? "已回复" : "延期回复中", sheet.getRow(2).getCell(24).getStringCellValue());
+                assertEquals(answered ? "已回复" : "已延期，待回复", sheet.getRow(2).getCell(24).getStringCellValue());
             }
         }
     }

@@ -57,7 +57,7 @@ public class QualityReplyMailListener {
                 return;
             }
             sendToUser(event.tenantId(), event.reviewId(), event.sdUserId(), NO_FINDING_TEMPLATE_CODE,
-                    Map.of("reportNo", escapeReportNo(event.reportNo())));
+                    Map.of("projectNo", escapeNumber(event.projectNo()), "reportNo", escapeNumber(event.reportNo())));
         });
     }
 
@@ -71,7 +71,8 @@ public class QualityReplyMailListener {
             return;
         }
         Map<String, Object> params = Map.of(
-                "reportNo", escapeReportNo(event.reportNo()),
+                "projectNo", escapeNumber(event.projectNo()),
+                "reportNo", escapeNumber(event.reportNo()),
                 "findingCount", event.findingCount(),
                 "dueDate", event.dueDate());
         for (Long userId : event.responderIds()) {
@@ -84,8 +85,8 @@ public class QualityReplyMailListener {
         }
     }
 
-    private static String escapeReportNo(String reportNo) {
-        return HtmlUtils.htmlEscape(reportNo.replace('\r', ' ').replace('\n', ' '));
+    private static String escapeNumber(String value) {
+        return HtmlUtils.htmlEscape(value.replace('\r', ' ').replace('\n', ' '));
     }
 
     private void sendToUser(long tenant, long review, long userId, String template, Map<String, Object> params) {

@@ -4,7 +4,6 @@ import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
-import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,13 +15,13 @@ import static cn.iocoder.yudao.module.quality.service.export.QualityTemplateLayo
 /** 两张回复表各有一行样板，保留用户的列顺序、字体、边框和单元格格式。 */
 final class QualityReplyTables {
     private static final List<String> NORMAL = List.of("normalNo", "normalReply");
-    private static final List<String> OVERDUE = List.of("overdueNo", "expectedDate", "overdueReason", "overdueReply");
+    private static final List<String> DEFERRED = List.of("overdueNo", "expectedDate", "overdueReason", "overdueReply");
     private final Map<String, Element> markers = new HashMap<>();
     private Row normal;
-    private Row overdue;
+    private Row deferred;
 
     static boolean isMarker(String key) {
-        return NORMAL.contains(key) || OVERDUE.contains(key);
+        return NORMAL.contains(key) || DEFERRED.contains(key);
     }
 
     boolean enabled() {
@@ -37,8 +36,8 @@ final class QualityReplyTables {
         if (!enabled()) return;
         check(begin != null && end != null, "两张回复表需放在 {{#hasFindings}} 和 {{/hasFindings}} 之间");
         normal = sample(NORMAL, findings, end);
-        overdue = sample(OVERDUE, findings, end);
-        check(normal.source.getParentNode() != overdue.source.getParentNode(), "按期和逾期回复须分为两张表");
+        deferred = sample(DEFERRED, findings, end);
+        check(normal.source.getParentNode() != deferred.source.getParentNode(), "已完成回复和已登记延期的发现项须分为两张表");
     }
 
     private Row sample(List<String> keys, Element findings, Element end) {
@@ -69,22 +68,23 @@ final class QualityReplyTables {
         return new Row(row, slots);
     }
 
-    void expand(ReviewForm form, LocalDate asOf) {
+    void expand(ReviewForm form) {
         boolean hasNormal = false;
-        boolean hasOverdue = false;
+        boolean hasDeferred = false;
         int index = 0;
         for (var item : form.findings()) {
             String no = String.valueOf(++index);
-            if (item.deferred() || item.pastReplyDeadline(form.dueDate(), asOf)) {
-                overdue.append(no, item);
-                hasOverdue = true;
+            // 只看本版已保存的延期资料。登记后补交回复仍在同一行，未登记且未回复的只列在上方清单。
+            if (item.deferred()) {
+                deferred.append(no, item);
+                hasDeferred = true;
             } else if (item.answered()) {
                 normal.append(no, item);
                 hasNormal = true;
             }
         }
         normal.finish(hasNormal);
-        overdue.finish(hasOverdue);
+        deferred.finish(hasDeferred);
     }
 
     private record Row(Element source, Map<Integer, String> slots) {

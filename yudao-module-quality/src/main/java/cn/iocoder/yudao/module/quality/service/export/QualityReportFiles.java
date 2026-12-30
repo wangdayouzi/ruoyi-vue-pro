@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.concurrent.*;
 import java.util.stream.Stream;
@@ -36,25 +35,13 @@ public class QualityReportFiles {
             });
 
     public record Source(long tenant, long versionId, int versionNo, String reportNo, String template,
-                         Snapshot snapshot, LocalDate frozenOn) {
-        public Source(long tenant, long versionId, int versionNo, String reportNo, String template, Snapshot snapshot) {
-            this(tenant, versionId, versionNo, reportNo, template, snapshot, null);
-        }
-
+                         Snapshot snapshot) {
         public QualityReportPath path() {
             return QualityReportPath.of(reportNo, versionNo, snapshot.form().sentDate(), snapshot.platformName());
         }
 
         public boolean complete() {
             return snapshot.form().findings().stream().allMatch(ReviewForm.Finding::answered);
-        }
-
-        // 未回复的自动判定项跨过截止日后会进入逾期表。只需淘汰截止日及之前的缓存一次。
-        LocalDate validFrom(LocalDate today) {
-            var form = snapshot.form();
-            if (!ReviewForm.filled(form.dueDate()) || form.dueDate().compareTo(today.toString()) >= 0) return null;
-            boolean changed = form.findings().stream().anyMatch(row -> !row.answered() && !row.deferred() && "AUTO".equals(row.mode()));
-            return changed ? LocalDate.parse(form.dueDate()).plusDays(1) : null;
         }
     }
 
@@ -83,27 +70,23 @@ public class QualityReportFiles {
     public byte[] get(Source source, boolean pdf) throws Exception {
         var path = source.path();
         synchronized (locks[Math.floorMod(source.versionId(), locks.length)]) {
-            // Word 和 PDF 共用读取快照时的时间。跨午夜的转换不能把昨天的内容登记成今天生成的文件。
-            LocalDateTime generatedAt = LocalDateTime.now(ReviewForm.BUSINESS_ZONE).withNano(0);
-            LocalDate validFrom = source.validFrom(generatedAt.toLocalDate());
-            // 旧程序可能在过期后按下载日生成了历史文件。冻结时尚未逾期的旧版不复用这类缓存。
-            boolean cacheable = validFrom == null || source.frozenOn() == null || !source.frozenOn().isBefore(validFrom);
-            var wordKey = new Key(source.tenant(), source.versionId(), source.reportNo(), path, "docx", validFrom);
-            var requested = pdf ? new Key(source.tenant(), source.versionId(), source.reportNo(), path, "pdf", validFrom) : wordKey;
-            byte[] hit = cacheable ? storage.read(requested) : null;
+            var wordKey = new Key(source.tenant(), source.versionId(), source.reportNo(), path, "docx");
+            var requested = pdf ? new Key(source.tenant(), source.versionId(), source.reportNo(), path, "pdf") : wordKey;
+            byte[] hit = storage.read(requested);
             if (hit != null) return hit;
             check(slots.tryAcquire(10, TimeUnit.SECONDS), "报告生成繁忙，请稍后重试");
             try {
-                byte[] word = pdf && cacheable ? storage.read(wordKey) : null;
+                LocalDateTime generatedAt = LocalDateTime.now(ReviewForm.BUSINESS_ZONE).withNano(0);
+                byte[] word = pdf ? storage.read(wordKey) : null;
                 if (word == null) {
                     word = renderWord(source);
-                    if (cacheable) storage.save(wordKey, word, generatedAt);
+                    storage.save(wordKey, word, generatedAt);
                 }
                 if (!pdf) return word;
                 byte[] result = converter.toPdf(word, "docx");
                 check(result != null && result.length > 5 && result[0] == '%' && result[1] == 'P'
                         && result[2] == 'D' && result[3] == 'F' && result[4] == '-', "PDF 转换失败");
-                if (cacheable) storage.save(requested, result, generatedAt);
+                storage.save(requested, result, generatedAt);
                 return result;
             } finally {
                 slots.release();
@@ -112,14 +95,10 @@ public class QualityReportFiles {
     }
 
     private byte[] renderWord(Source source) throws Exception {
-        boolean builtin = QualityReviewWordRenderer.isBuiltin(source.template());
-        if (builtin && source.frozenOn() == null) {
+        if (QualityReviewWordRenderer.isBuiltin(source.template())) {
             return renderer.render(source.template(), source.snapshot(), source.reportNo());
         }
-        byte[] template = builtin ? renderer.defaultTemplate(source.template())
-                : templates.load(source.tenant(), source.template());
-        return renderer.renderTemplate(template, source.snapshot(), source.reportNo(),
-                source.frozenOn() == null ? ReviewForm.today() : source.frozenOn());
+        return renderer.renderTemplate(templates.load(source.tenant(), source.template()), source.snapshot(), source.reportNo());
     }
 
     @PreDestroy

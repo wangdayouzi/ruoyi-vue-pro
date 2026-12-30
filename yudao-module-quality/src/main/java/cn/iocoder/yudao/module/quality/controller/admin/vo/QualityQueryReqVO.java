@@ -58,7 +58,7 @@ public class QualityQueryReqVO extends PageParam {
     private Long replyUserId;
     private String replyStatus;
     private String dueDate;
-    /** 报告跟进范围。OPEN 未全部回复，PENDING 逾期未回复，DEFERRING 延期回复中，
+    /** 报告跟进范围。OPEN 未全部回复，PENDING 逾期未回复，DEFERRING 已延期且待回复，
      * PAST_EXPECTED 超过预计完成日期仍未回复，DEFERRED 已登记延期（含已回复）。 */
     private String replyScope;
     /** 兼容原有筛选参数。 */

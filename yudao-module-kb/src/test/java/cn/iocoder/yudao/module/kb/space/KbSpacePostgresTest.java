@@ -22,7 +22,6 @@ import cn.iocoder.yudao.module.kb.auth.KbAuthorization.SubjectType;
 import cn.iocoder.yudao.module.kb.auth.KbAuthorization.Visibility;
 import cn.iocoder.yudao.module.kb.auth.KbIdentityService;
 import cn.iocoder.yudao.module.kb.framework.KbStore;
-import cn.iocoder.yudao.module.kb.framework.KbLegacyCutoverFilter;
 import cn.iocoder.yudao.module.kb.review.KbReviewService;
 import cn.iocoder.yudao.module.kb.review.KbReviewNotificationGuard;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
@@ -302,23 +301,6 @@ class KbSpacePostgresTest {
         assertEquals(0, jdbc.queryForObject("SELECT status FROM system_menu WHERE id=555", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM system_menu WHERE component='kb/space/index'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM system_menu WHERE permission='kb:document:share'", Integer.class));
-    }
-
-    @Test
-    void cutoverClosesLegacyRoutesWhileKeepingNewKnowledgeAndOtherPmsRoutesAvailable() throws Exception {
-        var filter = new KbLegacyCutoverFilter();
-        for (String path : List.of("/admin-api/pms/kb/document-share/get", "/admin-api/pms/kb/document/office-source")) {
-            var request = new org.springframework.mock.web.MockHttpServletRequest("GET", path);
-            var response = new org.springframework.mock.web.MockHttpServletResponse();
-            filter.doFilter(request, response, (req, res) -> org.junit.jupiter.api.Assertions.fail("旧接口进入应用"));
-            assertEquals(410, response.getStatus());
-        }
-        for (String path : List.of("/admin-api/kb/share/read", "/admin-api/pms/pm/workbench")) {
-            var request = new org.springframework.mock.web.MockHttpServletRequest("GET", path);
-            var response = new org.springframework.mock.web.MockHttpServletResponse();
-            filter.doFilter(request, response, (req, res) -> ((jakarta.servlet.http.HttpServletResponse) res).setStatus(204));
-            assertEquals(204, response.getStatus());
-        }
     }
 
     @Test

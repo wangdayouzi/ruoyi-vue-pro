@@ -24,8 +24,8 @@ public record ReviewForm(String baseId, String platformCode, Long sdUserId, Long
         public FindingReply(UUID key, String reply) { this(key, reply, null, null); }
     }
     public record Answer(long reviewId,int lockVersion,List<FindingReply> replies) {}
-    public record OverdueAdjustment(long reviewId, Integer lockVersion, UUID findingKey, String mode, String reason) {}
-    public record Timing(boolean overdue, boolean automaticOverdue, boolean expectedDatePassed, boolean missingDelay) {}
+    public record AllowNormalReply(long reviewId, Integer lockVersion, UUID findingKey, String reason) {}
+    public record Timing(boolean overdue, boolean normalReplyAllowed, boolean expectedDatePassed, boolean missingDelay) {}
 
     public ReviewForm withFindings(List<Finding> rows) {
         return new ReviewForm(baseId,platformCode,sdUserId,qcUserId,reviewDate,sentDate,dueDate,
@@ -54,33 +54,26 @@ public record ReviewForm(String baseId, String platformCode, Long sdUserId, Long
         public boolean deferred() { return filled(expectedDate) && filled(overdueReason); }
         public boolean awaitingAction() { return !answered() && !deferred(); }
         public String firstReplyTime() { return filled(firstAnsweredAt) ? firstAnsweredAt : answeredAt; }
-        public String mode() { return Objects.requireNonNullElse(overdueMode, "AUTO"); }
+        // 保留已发布快照的 ON_TIME 标记。只有 QC 特批可以放开正常回复，其他情况一律按日期计算。
+        public boolean normalReplyAllowed() { return "ON_TIME".equals(overdueMode); }
 
-        private boolean automatic(String dueDate, LocalDate asOf) {
-            if (!filled(dueDate)) return false;
+        // 截止日决定是否必须登记延期。报告分表只依据已保存的延期信息。
+        public boolean deadlineRequiresDelay(String dueDate, LocalDate asOf) {
+            if (normalReplyAllowed() || !filled(dueDate)) return false;
             String date = answered() ? firstReplyTime().substring(0, 10) : asOf.toString();
             return date.compareTo(dueDate) > 0;
         }
 
-        // 原截止日仍用于提交校验、历史资料补录和文档归类，不代表当前仍在逾期队列。
-        public boolean pastReplyDeadline(String dueDate, LocalDate asOf) {
-            return switch (mode()) {
-                case "ON_TIME" -> false;
-                case "OVERDUE" -> true;
-                default -> automatic(dueDate, asOf);
-            };
-        }
-
         public boolean overdue(String dueDate, LocalDate asOf) {
-            return awaitingAction() && pastReplyDeadline(dueDate, asOf);
+            return awaitingAction() && deadlineRequiresDelay(dueDate, asOf);
         }
 
         public boolean missingDelay(String dueDate, LocalDate asOf) {
-            return answered() && !deferred() && pastReplyDeadline(dueDate, asOf);
+            return answered() && !deferred() && deadlineRequiresDelay(dueDate, asOf);
         }
 
         public Timing timing(String dueDate, LocalDate asOf) {
-            return new Timing(overdue(dueDate, asOf), awaitingAction() && automatic(dueDate, asOf),
+            return new Timing(overdue(dueDate, asOf), awaitingAction() && normalReplyAllowed(),
                     deferred() && !answered() && expectedDate.compareTo(asOf.toString()) < 0,
                     missingDelay(dueDate, asOf));
         }
@@ -152,7 +145,7 @@ public record ReviewForm(String baseId, String platformCode, Long sdUserId, Long
             check(!filled(row.reply) && row.replyAuthorId == null && row.replyAuthor == null && row.answeredAt == null
                             && row.firstAnsweredAt == null && row.expectedDate == null && row.overdueReason == null
                             && row.overdueMode == null && row.adjustmentReason == null,
-                    "审核表单不能修改回复、延期信息或逾期判定");
+                    "审核表单不能修改回复、延期信息或正常回复许可");
             if (row.itemKey != null) check(categories.containsKey(row.itemKey)
                     && categories.get(row.itemKey).equals(row.findingType), "发现分类与审核内容不一致");
             check(row.itemKey != null && filled(row.description), "请选择关联审核内容并填写发现描述");

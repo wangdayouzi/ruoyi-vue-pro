@@ -3,7 +3,6 @@ package cn.iocoder.yudao.module.quality.dal.postgresql;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -14,8 +13,7 @@ public interface QualityFileMapper {
     record FileIndex(long byteSize, String sha256) {}
 
     FileIndex selectIndex(@Param("tenantId") long tenantId, @Param("versionId") long versionId,
-                          @Param("format") String format, @Param("path") String path,
-                          @Param("validFrom") LocalDate validFrom);
+                          @Param("format") String format, @Param("path") String path);
 
     Long lockReportNumber(@Param("tenantId") long tenantId, @Param("versionId") long versionId,
                           @Param("reportNo") String reportNo);

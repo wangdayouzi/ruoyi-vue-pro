@@ -309,9 +309,11 @@ public class QualityReviewService {
         if (QualityTemplateService.requiresDeadline(previous.templateVersion())) {
             check(filled(data.form().dueDate()), "请选择回复截止日期");
         }
-        data = data.withForm(FindingReplies.retain(data.form(), prior));
-        check(!ReviewDiff.compare(prior, data.form()).isEmpty(), "内容未修改");
-        return publish(report, null, previous, data, command.reason());
+        var revision = FindingReplies.retain(data.form(), prior);
+        check(!ReviewDiff.compare(prior, revision.form()).isEmpty(), "内容未修改");
+        Result result = publish(report, null, previous, data.withForm(revision.form()), command.reason());
+        if (revision.needsNotice()) requestNotice(report.id(), result.reportNo(), revision.form());
+        return result;
     }
 
     private Result voidReport(Command command, Review report) {
@@ -347,7 +349,9 @@ public class QualityReviewService {
         }
         access.require("review:confirm");
         Snapshot data = snapshot(draft.snapshot().form(), draft.snapshot());
-        return publish(report, draft, null, data, command.reason());
+        Result result = publish(report, draft, null, data, command.reason());
+        requestNotice(report.id(), result.reportNo(), data.form());
+        return result;
     }
 
     private QualityVersionDO versionRow(Review report, Version draft, Snapshot data) {
@@ -375,16 +379,16 @@ public class QualityReviewService {
 
     private void requestNotice(long reviewId, String number, ReviewForm form) {
         if (form.hasFinding()) {
-            events.publishEvent(new QualityReplyReminderEvent(access.tenant(), reviewId, number,
+            events.publishEvent(new QualityReplyReminderEvent(access.tenant(), reviewId, form.baseId(), number,
                     form.dueDate(), form.findings().size(), form.response().userIds()));
         } else {
-            events.publishEvent(new QualityNoFindingNoticeEvent(access.tenant(), reviewId, number, form.sdUserId()));
+            events.publishEvent(new QualityNoFindingNoticeEvent(access.tenant(), reviewId, form.baseId(), number, form.sdUserId()));
         }
     }
 
     private Result publish(Review report, Version draft, Version previous, Snapshot data, String reason) {
         check(Objects.equals(report.baseId(), data.baseId()), "报告项目号与版本内容不一致，请核对项目号");
-        // 仅草稿首次提交取号。修订、回复和逾期调整只更新版本，绝不重写已发编号。
+        // 仅草稿首次提交取号。修订、回复和允许改为正常回复只更新版本，绝不重写已发编号。
         String number = previous == null ? numbers.issue(report.baseId()) : report.reportNo();
         var row = versionRow(report, draft, data);
         long tenantId = row.getTenantId();
@@ -404,10 +408,6 @@ public class QualityReviewService {
         access.log(previous == null ? "确认" : "修改生效", report.baseId(), report.id(), versionId, reason);
         files.prepareAfterCommit(new QualityReportFiles.Source(tenantId, versionId, versionNo, number,
                 row.getTemplateVersion(), data));
-        // 首次提交或审核结论在有、无发现项之间切换时通知。普通修订、回复和逾期调整不重复通知。
-        if (previous == null || !Objects.equals(previous.snapshot().form().hasFinding(), data.form().hasFinding())) {
-            requestNotice(report.id(), number, data.form());
-        }
         return new Result(report.id(), null, report.lockVersion() + 1, versionId, versionNo, number);
     }
 
@@ -448,11 +448,11 @@ public class QualityReviewService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public Result adjustOverdue(OverdueAdjustment command) {
+    public Result allowNormalReply(AllowNormalReply command) {
         access.require("review:adjust-overdue");
-        check(command != null && command.findingKey() != null, "请选择要调整的发现项");
+        check(command != null && command.findingKey() != null, "请选择发现项");
         Review report = read(command.reviewId(), true);
-        check("CONFIRMED".equals(report.status()) && report.current() != null, "只能调整已确认的报告");
+        check("CONFIRMED".equals(report.status()) && report.current() != null, "仅已确认的报告可使用「允许改为正常回复」");
         check(Objects.equals(command.lockVersion(), report.lockVersion()), "报告或回复已更新，请重新打开后核对");
         Version current = load(report.id(), report.current());
         var form = current.snapshot().form();
@@ -460,10 +460,9 @@ public class QualityReviewService {
         for (int i = 0; i < rows.size(); i++) {
             Finding old = rows.get(i);
             if (!old.findingKey().equals(command.findingKey())) continue;
-            Finding adjusted = FindingReplies.adjust(old, command);
+            Finding adjusted = FindingReplies.allowNormalReply(old, form.dueDate(), ReviewForm.today(), command.reason());
             rows.set(i, adjusted);
-            String reason = "调整发现项 " + (i + 1) + " 逾期判定，" + FindingReplies.label(old.mode())
-                    + " → " + FindingReplies.label(adjusted.mode()) + "，" + adjusted.adjustmentReason();
+            String reason = "发现项 " + (i + 1) + " 允许改为正常回复，" + adjusted.adjustmentReason();
             return publish(report, null, current, current.snapshot().withForm(form.withFindings(rows)), reason);
         }
         throw invalidParamException("发现项已变化，请重新打开报告");

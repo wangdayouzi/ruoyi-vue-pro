@@ -9,7 +9,6 @@ import org.w3c.dom.Node;
 
 import javax.xml.XMLConstants;
 import java.security.MessageDigest;
-import java.time.LocalDate;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -63,13 +62,9 @@ public class QualityReviewWordRenderer {
 
     /** 新上传模板必含发现项占位符。历史自定义模板和 v6 的原始版式仍可补生成。 */
     public byte[] renderTemplate(byte[] bytes, Snapshot snapshot, String no) throws Exception {
-        return renderTemplate(bytes, snapshot, no, ReviewForm.today());
-    }
-
-    byte[] renderTemplate(byte[] bytes, Snapshot snapshot, String no, LocalDate asOf) throws Exception {
         var document = QualityTemplateDocument.read(bytes, false);
         if (QualityPlaceholders.hasMarkers(document)) {
-            QualityPlaceholders.parse(document).fill(snapshot, no, asOf);
+            QualityPlaceholders.parse(document).fill(snapshot, no);
             return document.save();
         }
         var layout = locate(document.main());

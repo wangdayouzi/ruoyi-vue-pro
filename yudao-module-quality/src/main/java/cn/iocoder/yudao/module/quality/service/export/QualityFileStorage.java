@@ -9,7 +9,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.nio.file.*;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import static cn.iocoder.yudao.module.quality.service.export.QualityReportPath.sha256;
@@ -31,15 +30,16 @@ public class QualityFileStorage {
             throw new IllegalArgumentException("请使用独立的绝对目录作为 QC 报告存储根目录");
     }
 
-    record Key(long tenant, long version, String reportNo, QualityReportPath path, String format, LocalDate validFrom) {
+    record Key(long tenant, long version, String reportNo, QualityReportPath path, String format) {
         String relative() {
-            return tenant + "/" + path.cacheDirectory() + "/" + path.filename() + "." + format;
+            // 旧缓存曾按下载日把未登记的发现项写入延期表，不能用于新口径。浏览器归档路径不受影响。
+            return "render-v2/" + tenant + "/" + path.cacheDirectory() + "/" + path.filename() + "." + format;
         }
     }
 
     byte[] read(Key key) {
         try {
-            FileIndex expected = fileMapper.selectIndex(key.tenant(), key.version(), key.format(), key.relative(), key.validFrom());
+            FileIndex expected = fileMapper.selectIndex(key.tenant(), key.version(), key.format(), key.relative());
             if (expected == null) return null;
             Path file = resolve(key, false);
             if (!Files.isRegularFile(file, NOFOLLOW_LINKS) || Files.size(file) != expected.byteSize()) return null;

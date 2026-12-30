@@ -3,7 +3,7 @@ package cn.iocoder.yudao.module.quality.controller.admin.review;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.Command;
 import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.Answer;
-import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.OverdueAdjustment;
+import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.AllowNormalReply;
 import cn.iocoder.yudao.module.quality.service.QualityAccess;
 import cn.iocoder.yudao.module.quality.service.export.QualityReportFiles;
 import cn.iocoder.yudao.module.quality.service.review.QualityReviewService;
@@ -40,9 +40,9 @@ public class QualityReviewController {
         return success(service.answer(command));
     }
 
-    @PostMapping("/adjust-overdue")
-    public CommonResult<?> adjustOverdue(@RequestBody OverdueAdjustment command) {
-        return success(service.adjustOverdue(command));
+    @PostMapping("/allow-normal-reply")
+    public CommonResult<?> allowNormalReply(@RequestBody AllowNormalReply command) {
+        return success(service.allowNormalReply(command));
     }
 
     @GetMapping("/page")
@@ -123,7 +123,7 @@ public class QualityReviewController {
         var r=detail.review();
         var v=detail.version();
         boolean cancelled="VOID".equals(r.status());
-        var source=new QualityReportFiles.Source(access.tenant(),v.id(),v.number(),r.reportNo(),v.templateVersion(),v.snapshot(),v.frozenOn());
+        var source=new QualityReportFiles.Source(access.tenant(),v.id(),v.number(),r.reportNo(),v.templateVersion(),v.snapshot());
         var bytes=files.get(source,pdf);
         // Conversion can take several seconds. Never deliver a stale current version or a
         // report voided during conversion under a non-void filename.

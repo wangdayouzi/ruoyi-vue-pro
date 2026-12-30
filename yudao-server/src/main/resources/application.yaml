@@ -337,8 +337,6 @@ yudao:
   document:
     converter: ${YUDAO_DOCUMENT_CONVERTER:aspose} # aspose / onlyoffice
   kb:
-    # 旧版分享接口不校验原有的访问码和有效期，默认关闭 /admin-api/pms/kb。
-    retire-legacy: ${YUDAO_KB_RETIRE_LEGACY:true}
     # 新版知识库正文搜索（含附件）。关闭时仅按标题、编号和文件名匹配，保留待处理索引事件。
     full-text-enabled: ${KB_FULL_TEXT_ENABLED:true}
     search-cron: "${KB_SEARCH_CRON:*/15 * * * * *}"

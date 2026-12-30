@@ -468,9 +468,9 @@ class QualityFlowTest {
             var ready=create(form(1L,"2026-11-06"));
             assertEquals("24BAS0001-QC-P002",ready.reportNo());
             // create 会用同一个 requestId 重试确认。两种报告均只发一次。
-            verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(1L, ready.reviewId(), ready.reportNo(), 1L));
+            verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(1L, ready.reviewId(), "24BAS0001", ready.reportNo(), 1L));
             verify(publisher).publishEvent(new QualityReplyReminderEvent(
-                    1L, a.reviewId(), a.reportNo(), ON_TIME_DUE, 4, List.of(1L)));
+                    1L, a.reviewId(), "24BAS0001", a.reportNo(), ON_TIME_DUE, 4, List.of(1L)));
             verifyNoMoreInteractions(publisher);
             assertEquals("24BAS0002-QC-P001",create(form(2L,"2026-11-07","OTHER")).reportNo());
             assertEquals(3L,query.reviews(filter).getTotal());
@@ -706,7 +706,7 @@ class QualityFlowTest {
             clearInvocations(publisher);
             var assigned=create(pending);
             verify(publisher).publishEvent(new QualityReplyReminderEvent(
-                    1L, assigned.reviewId(), assigned.reportNo(), ON_TIME_DUE, 2, List.of(5L, 6L)));
+                    1L, assigned.reviewId(), pending.baseId(), assigned.reportNo(), ON_TIME_DUE, 2, List.of(5L, 6L)));
             var inbox=new QualityQueryReqVO();
             inbox.setBaseId("24BAS0009");
             inbox.setReplyStatus("待回复");
@@ -800,7 +800,7 @@ class QualityFlowTest {
             var forged=pending.withResponse(new Response(true,List.of(5L),null,true,null,9L,"假姓名","假时间"));
             var created=create(forged);
             verify(publisher).publishEvent(new QualityReplyReminderEvent(
-                    1L, created.reviewId(), created.reportNo(), ON_TIME_DUE, 2, List.of(5L)));
+                    1L, created.reviewId(), pending.baseId(), created.reportNo(), ON_TIME_DUE, 2, List.of(5L)));
             var actual=service.detail(created.reviewId(),null,null).version().snapshot().form().response();
             assertFalse(actual.submitted());
             assertNull(actual.authorId());
@@ -817,6 +817,7 @@ class QualityFlowTest {
             allReplies.setReplyStatus("已回复");
             assertEquals(1,query.replies(allReplies).getTotal());
             doReturn(1L).when(access).actor();
+            clearInvocations(publisher);
             var reassigned=pending.withResponse(new Response(true,List.of(5L),null,false,null,null,null,null));
             var retained=write("update-confirmed",cmd(done,reassigned));
             var preserved=service.detail(done.reviewId(),null,null).version().snapshot().form().response();
@@ -831,7 +832,15 @@ class QualityFlowTest {
             var sorted=write("update-confirmed",cmd(retained,reassigned.withFindings(List.of(secondLine,first))));
             assertTrue(service.detail(done.reviewId(),null,null).version().snapshot().form().response().submitted());
             var corrected=new Finding(firstKey,first.itemKey(),first.findingType(),"更正第一个问题");
-            var editedReport=write("update-confirmed",cmd(sorted,reassigned.withFindings(List.of(secondLine,corrected))));
+            verifyNoInteractions(publisher); // 单独改派或排序不会发信
+            var editCommand = cmd(sorted, reassigned.withFindings(List.of(secondLine, corrected)));
+            var editedReport = write("update-confirmed", editCommand);
+            assertEquals(editedReport, write("update-confirmed", editCommand));
+            var remindCurrent = new QualityReplyReminderEvent(1L, done.reviewId(), pending.baseId(), done.reportNo(),
+                    ON_TIME_DUE, 2, List.of(5L));
+            verify(publisher).publishEvent(remindCurrent);
+            verifyNoMoreInteractions(publisher);
+            clearInvocations(publisher);
             var reopened=service.detail(done.reviewId(),null,null).version().snapshot().form();
             assertFalse(reopened.response().submitted());
             assertEquals("补齐日期",reopened.findings().get(0).reply());
@@ -839,8 +848,11 @@ class QualityFlowTest {
             assertEquals("已核对签字",service.detail(done.reviewId(),done.versionId(),null).version().snapshot().form().findings().get(0).reply());
             var reduced=write("update-confirmed",cmd(editedReport,reassigned.withFindings(List.of(secondLine))));
             assertTrue(service.detail(done.reviewId(),null,null).version().snapshot().form().response().submitted());
+            verifyNoInteractions(publisher); // 仅删除一条，仍有发现项
             var added=new Finding(UUID.randomUUID(),secondLine.itemKey(),"DTS","追加问题");
             write("update-confirmed",cmd(reduced,reassigned.withFindings(List.of(secondLine,added))));
+            verify(publisher).publishEvent(remindCurrent);
+            verifyNoMoreInteractions(publisher);
             assertFalse(service.detail(done.reviewId(),null,null).version().snapshot().form().response().submitted());
             var noReply=new ReviewForm("24BAS0009","IMMUNE",1L,2L,"2026-11-11","2026-11-11","2026-11-18",null,null,
                     null,null,null,null,true,pending.items(),pending.findings(),new Response(false,List.of(),null,false,null,null,null,null));
@@ -867,7 +879,7 @@ class QualityFlowTest {
             String today = ReviewForm.today().toString();
             var dueToday = create(new ReviewForm("24BAS00010","IMMUNE",1L,2L,late.reviewDate(),late.sentDate(),today,null,null,
                     null,null,null,null,true,pending.items(),pending.findings(),pending.response()));
-            verifyOverdueCache(reviewApi, lateReport, renderer, converter);
+            verifyReplyTableCache(reviewApi, lateReport, renderer, converter);
             var overdue=new QualityQueryReqVO();
             overdue.setOverdue(true);
             overdue.setBaseId("24BAS00010");
@@ -878,7 +890,7 @@ class QualityFlowTest {
                     .setKind("FINDING").setMode("FINDINGS").setSheets("findings").setIncludeTrend(false);
             assertEquals(2L, query.details(lateFindings).getTotal());
             verifyManualReminder(query, publisher, lateReport, exempt);
-            var currentLate = verifyOverdueAdjustment(query, lateReport, firstKey, lateFindings);
+            var currentLate = verifyNormalReplyPermission(query, lateReport, firstKey, lateFindings);
             doReturn(5L).when(access).actor();
             assertEquals(1,query.replies(overdue).getTotal());
             // 被指定回复不代表获得该报告的 QC 统计权限。
@@ -904,8 +916,7 @@ class QualityFlowTest {
             assertTrue(scheduledVersion.getFindingTimings().get(secondKey).overdue());
             assertTrue(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(scheduledVersion).contains("findingTimings"));
             doReturn(1L).when(access).actor();
-            assertThrows(ServiceException.class, () -> tx.execute(st -> service.adjustOverdue(
-                    new OverdueAdjustment(scheduled.reviewId(), scheduled.lockVersion(), firstKey, "OVERDUE", "已登记延期"))));
+            verifyReleaseOfRegisteredPlan(query, scheduled, firstKey, secondKey, lateFindings);
             verifyOverdueFindings(query, lateFindings, scheduled.versionId());
             doReturn(5L).when(access).actor();
             var part=tx.execute(st->service.answer(new Answer(lateReport.reviewId(),scheduled.lockVersion(),
@@ -934,7 +945,7 @@ class QualityFlowTest {
                     .content(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(reminder)))
                     .andExpect(MockMvcResultMatchers.status().isOk());
             verify(publisher).publishEvent(new QualityReplyReminderEvent(
-                    1L, part.reviewId(), part.reportNo(), late.dueDate(), 2, List.of(5L, 6L)));
+                    1L, part.reviewId(), late.baseId(), part.reportNo(), late.dueDate(), 2, List.of(5L, 6L)));
             verifyNoMoreInteractions(publisher);
             doReturn(5L).when(access).actor();
             var complete=tx.execute(st->service.answer(new Answer(part.reviewId(),part.lockVersion(),
@@ -1329,7 +1340,7 @@ class QualityFlowTest {
         var notice = cmd(exempt, null);
         assertEquals(exempt, write("remind", notice));
         assertEquals(exempt, write("remind", notice));
-        verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(1L, exempt.reviewId(), exempt.reportNo(), 1L));
+        verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(1L, exempt.reviewId(), "24BAS0009", exempt.reportNo(), 1L));
         verifyNoMoreInteractions(publisher);
         clearInvocations(publisher);
         doReturn(false).when(access).can("review:confirm");
@@ -1349,7 +1360,7 @@ class QualityFlowTest {
         assertEquals(report, write("remind", command));
         assertEquals(report, write("remind", command));
         verify(publisher).publishEvent(new QualityReplyReminderEvent(
-                1L, report.reviewId(), report.reportNo(), "2020-02-10", 2, List.of(5L, 6L)));
+                1L, report.reviewId(), "24BAS00010", report.reportNo(), "2020-02-10", 2, List.of(5L, 6L)));
         verifyNoMoreInteractions(publisher);
         assertEquals(1, db.queryForObject("""
                 SELECT count(*) FROM quality_review_event WHERE tenant_id=1 AND review_id=?
@@ -1424,13 +1435,17 @@ class QualityFlowTest {
         }
     }
 
-    private void verifyOverdueCache(QualityReviewController controller, Result report,
+    private void verifyReplyTableCache(QualityReviewController controller, Result report,
                                     QualityReviewWordRenderer renderer, OfficeConverter converter) throws Exception {
-        // 以跨过截止日的两个旧索引模拟昨天下载过的文件。下次同时重建 Word、PDF，然后继续复用。
+        // 相同版本的回复表不随日期变化。旧分表规则的缓存则必须失效一次。
         controller.archiveFile(report.reviewId(), report.versionId(), "pdf", report.reportNo());
         assertEquals(2, db.update("UPDATE quality_review_file SET create_time='2020-02-10 23:59:59' WHERE version_id=?",
                 report.versionId()));
         clearInvocations(renderer, converter);
+        controller.archiveFile(report.reviewId(), report.versionId(), "pdf", report.reportNo());
+        verifyNoInteractions(renderer, converter);
+        assertEquals(2, db.update("UPDATE quality_review_file SET relative_path=replace(relative_path,'render-v2/','') WHERE version_id=?",
+                report.versionId()));
         for (int i = 0; i < 2; i++) {
             controller.archiveFile(report.reviewId(), report.versionId(), "pdf", report.reportNo());
         }
@@ -1446,7 +1461,7 @@ class QualityFlowTest {
         clearInvocations(publisher);
         var revised = write("update-confirmed", cmd(initial, findings));
         verify(publisher).publishEvent(new QualityReplyReminderEvent(
-                1L, revised.reviewId(), revised.reportNo(), ON_TIME_DUE, 2, List.of(1L)));
+                1L, revised.reviewId(), findings.baseId(), revised.reportNo(), ON_TIME_DUE, 2, List.of(1L)));
 
         // 同一次提交中如期回复第一条并提前登记第二条。此时未到期，不能计入逾期。
         var first = findings.findings().get(0).findingKey();
@@ -1477,7 +1492,7 @@ class QualityFlowTest {
 
         var removed = write("update-confirmed", cmd(answered, empty));
         verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(
-                1L, removed.reviewId(), removed.reportNo(), 1L));
+                1L, removed.reviewId(), empty.baseId(), removed.reportNo(), 1L));
         verifyNoMoreInteractions(publisher);
     }
 
@@ -1494,8 +1509,8 @@ class QualityFlowTest {
         var original = before.version().snapshot().form().findings().get(0);
 
         doReturn(1L).when(access).actor();
-        assertThrows(ServiceException.class, () -> tx.execute(st -> service.adjustOverdue(
-                new OverdueAdjustment(report.reviewId(), sent.lockVersion(), key, "OVERDUE", "线下补交"))));
+        assertThrows(ServiceException.class, () -> tx.execute(st -> service.allowNormalReply(
+                new AllowNormalReply(report.reviewId(), sent.lockVersion(), key, "线下补交"))));
         doReturn(6L).when(access).actor();
         String next = ReviewForm.today().plusDays(1).toString();
         var planned = tx.execute(st -> service.answer(new Answer(report.reviewId(), sent.lockVersion(),
@@ -1516,8 +1531,8 @@ class QualityFlowTest {
         assertEquals("待核实", deferred.get(0).get("overdueReason"));
         assertEquals(deferred.size(), query.exportData(details).findings().stream()
                 .filter(r -> report.reviewId().equals(r.get("reviewId"))).count());
-        assertThrows(ServiceException.class, () -> tx.execute(st -> service.adjustOverdue(
-                new OverdueAdjustment(report.reviewId(), planned.lockVersion(), key, "OVERDUE", "线下补交"))));
+        assertThrows(ServiceException.class, () -> tx.execute(st -> service.allowNormalReply(
+                new AllowNormalReply(report.reviewId(), planned.lockVersion(), key, "线下补交"))));
         doReturn(6L).when(access).actor();
         var filled = service.replyDetail(report.reviewId()).version().snapshot().form();
         var corrected = filled.findings().get(0);
@@ -1529,35 +1544,65 @@ class QualityFlowTest {
         assertEquals("待核实", corrected.overdueReason());
     }
 
-    private Result verifyOverdueAdjustment(QualityQuery query, Result report, UUID key, QualityQueryReqVO filter) {
-        var normal = new OverdueAdjustment(report.reviewId(), report.lockVersion(), key, "ON_TIME", "线下已按时交付");
+    private void verifyReleaseOfRegisteredPlan(QualityQuery query, Result scheduled, UUID firstKey,
+                                               UUID secondKey, QualityQueryReqVO lateFindings) {
+        tx.executeWithoutResult(st -> {
+            st.setRollbackOnly();
+            var released = service.allowNormalReply(new AllowNormalReply(scheduled.reviewId(), scheduled.lockVersion(), firstKey, "计划取消"));
+            var current = service.detail(scheduled.reviewId(), null, null);
+            assertTrue(current.getFindingTimings().get(firstKey).normalReplyAllowed());
+            assertTrue(current.getFindingTimings().get(secondKey).overdue());
+            assertFalse(current.version().snapshot().form().findings().get(0).deferred());
+            var original = service.detail(scheduled.reviewId(), scheduled.versionId(), null);
+            assertTrue(original.version().snapshot().form().findings().get(0).deferred());
+            assertEquals(0L, query.reviews(new QualityQueryReqVO().setBaseId("24BAS00010").setDeferred(true)).getTotal());
+            assertEquals(1L, query.details(lateFindings).getTotal());
+            doReturn(5L).when(access).actor();
+            assertThrows(ServiceException.class, () -> service.answer(new Answer(scheduled.reviewId(),
+                    scheduled.lockVersion(), List.of(new FindingReply(firstKey, "过期页面")))));
+            var answered = service.answer(new Answer(scheduled.reviewId(), released.lockVersion(),
+                    List.of(new FindingReply(firstKey, "正常提交"))));
+            var result = service.replyDetail(answered.reviewId());
+            assertFalse(result.getFindingTimings().get(firstKey).missingDelay());
+            assertFalse(result.version().snapshot().form().response().submitted());
+            doReturn(1L).when(access).actor();
+        });
+    }
+
+    private Result verifyNormalReplyPermission(QualityQuery query, Result report, UUID key, QualityQueryReqVO filter) {
+        var normal = new AllowNormalReply(report.reviewId(), report.lockVersion(), key, "线下已按时交付");
         doReturn(6L).when(access).actor();
         doReturn(false).when(access).can("review:adjust-overdue");
-        assertThrows(AccessDeniedException.class, () -> tx.execute(st -> service.adjustOverdue(normal)));
+        assertThrows(AccessDeniedException.class, () -> tx.execute(st -> service.allowNormalReply(normal)));
         doReturn(true).when(access).can("review:adjust-overdue");
         doReturn(false).when(access).all("review");
         // 指定回复人即使有按钮，也不能绕过当前报告的数据范围。
-        assertThrows(AccessDeniedException.class, () -> tx.execute(st -> service.adjustOverdue(normal)));
+        assertThrows(AccessDeniedException.class, () -> tx.execute(st -> service.allowNormalReply(normal)));
         doReturn(1L).when(access).actor();
-        assertThrows(ServiceException.class, () -> tx.execute(st -> service.adjustOverdue(
-                new OverdueAdjustment(report.reviewId(), report.lockVersion(), key, "ON_TIME", " "))));
-        var changed = tx.execute(st -> service.adjustOverdue(normal));
-        assertThrows(ServiceException.class, () -> tx.execute(st -> service.adjustOverdue(normal)));
-        var detail = service.detail(report.reviewId(), null, null);
-        assertFalse(detail.getFindingTimings().get(key).overdue());
-        assertTrue(detail.getFindingTimings().get(key).automaticOverdue());
-        assertFalse(detail.version().snapshot().form().response().submitted());
-        assertTrue(service.detail(report.reviewId(), report.versionId(), null).getFindingTimings().get(key).overdue());
-        assertTrue(service.diff(report.reviewId(), changed.versionId()).stream()
-                .anyMatch(c -> c.field().equals("逾期判定") && "正常".equals(c.after())));
-        filter.setOverdue(null).setOverdueType("PENDING").setPageSize(20);
-        assertEquals(1L, query.details(filter).getTotal());
-        var restored = tx.execute(st -> service.adjustOverdue(new OverdueAdjustment(report.reviewId(), changed.lockVersion(),
-                key, "AUTO", "恢复系统判断")));
+        assertThrows(ServiceException.class, () -> tx.execute(st -> service.allowNormalReply(
+                new AllowNormalReply(report.reviewId(), report.lockVersion(), key, " "))));
+        tx.executeWithoutResult(st -> {
+            st.setRollbackOnly();
+            var changed = service.allowNormalReply(normal);
+            assertThrows(ServiceException.class, () -> service.allowNormalReply(normal));
+            var detail = service.detail(report.reviewId(), null, null);
+            assertFalse(detail.getFindingTimings().get(key).overdue());
+            assertTrue(detail.getFindingTimings().get(key).normalReplyAllowed());
+            assertFalse(detail.version().snapshot().form().response().submitted());
+            assertTrue(service.detail(report.reviewId(), report.versionId(), null).getFindingTimings().get(key).overdue());
+            assertTrue(service.diff(report.reviewId(), changed.versionId()).stream()
+                    .anyMatch(c -> c.field().equals("允许改为正常回复") && "是".equals(c.after())));
+            filter.setOverdue(null).setOverdueType("OPEN").setPageSize(20);
+            assertEquals(1L, query.details(filter).getList().stream()
+                    .filter(row -> Boolean.TRUE.equals(row.get("normalReplyAllowed"))).count());
+            filter.setOverdueType("PENDING");
+            assertEquals(1L, query.details(filter).getTotal());
+            assertEquals(1, query.exportData(filter).findings().size());
+        });
         assertEquals(2L, query.details(filter).getTotal());
         assertEquals(2, query.exportData(filter).findings().size());
         filter.setOverdueType(null).setOverdue(true);
-        return restored;
+        return report;
     }
 
     private void verifyOverdueFindings(QualityQuery query, QualityQueryReqVO filter, long versionId) throws Exception {
@@ -1633,7 +1678,7 @@ class QualityFlowTest {
         filter.setOverdue(null).setOverdueType("DEFERRING");
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(exporter.export(filter)))) {
             var sheet = workbook.getSheet("发现项明细");
-            assertTrue(sheet.getRow(0).getCell(0).getStringCellValue().contains("延期回复中"));
+            assertTrue(sheet.getRow(0).getCell(0).getStringCellValue().contains("已延期，待回复"));
             assertEquals(3, sheet.getPhysicalNumberOfRows());
             assertEquals(1, sheet.getRow(2).getCell(9).getNumericCellValue());
             assertEquals("否", sheet.getRow(2).getCell(17).getStringCellValue());
@@ -1792,7 +1837,7 @@ class QualityFlowTest {
         doReturn(1L).when(access).actor();
         assertThrows(RuntimeException.class, () -> controller.archiveFile(ready.reviewId(), pending.versionId(), "pdf", ready.reportNo()));
         assertThrows(RuntimeException.class, () -> controller.download(ready.reviewId(),null,2,"docx", ready.reportNo()));
-        Path dir=root.resolve("1/2026年/免疫/24BAS0001");
+        Path dir=root.resolve("render-v2/1/2026年/免疫/24BAS0001");
         Path word=dir.resolve(item.filename()+".docx"), file=dir.resolve(item.filename()+".pdf");
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
         while (!Files.exists(file) && System.nanoTime()<deadline) Thread.sleep(20);

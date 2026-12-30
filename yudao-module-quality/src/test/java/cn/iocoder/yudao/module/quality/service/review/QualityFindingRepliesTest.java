@@ -36,7 +36,7 @@ class QualityFindingRepliesTest {
         assertFalse(waiting.response().submitted());
         assertFalse(planned.overdue(form.dueDate(), due));
         assertFalse(planned.overdue(form.dueDate(), due.plusDays(1)));
-        assertFalse(planned.timing(form.dueDate(), due.plusDays(1)).automaticOverdue());
+        assertFalse(planned.timing(form.dueDate(), due.plusDays(1)).normalReplyAllowed());
         var onTime = FindingReplies.apply(waiting, List.of(new FindingReply(key, "已核对")), 4, "乙", now);
         var replied = onTime.findings().get(0);
         assertTrue(replied.deferred());
@@ -77,36 +77,88 @@ class QualityFindingRepliesTest {
     }
 
     @Test
-    void onlyUnansweredFindingsWithoutAPlanCanBeOverdue() {
+    void deadlineBlocksDirectReplyUntilQcAllowsIt() {
         var asOf = due.plusDays(1);
+        String time = "2027-01-01 00:00:00";
+        var answer = List.of(new FindingReply(key, "已处理"));
         assertFalse(finding.overdue(form.dueDate(), due));
+        assertThrows(ServiceException.class, () -> FindingReplies.allowNormalReply(finding, form.dueDate(), due, "提前放开"));
         assertTrue(finding.overdue(form.dueDate(), asOf));
-        var force = new OverdueAdjustment(1, 1, key, "OVERDUE", "例外");
-        var forced = FindingReplies.adjust(finding, force);
-        assertTrue(forced.overdue(form.dueDate(), due));
-        var waiting = FindingReplies.apply(form.withFindings(List.of(forced)),
-                List.of(new FindingReply(key, null, "2027-01-02", "等待复核")), 3L, "甲", "2027-01-01 12:00:00");
+        assertThrows(ServiceException.class, () -> FindingReplies.apply(form, answer, 3, "甲", time));
+        for (var reason : List.of(" ", "字".repeat(301))) {
+            assertThrows(ServiceException.class, () -> FindingReplies.allowNormalReply(finding, form.dueDate(), asOf, reason));
+        }
+        var allowed = FindingReplies.allowNormalReply(finding, form.dueDate(), asOf, " 特殊情况 ");
+        assertEquals("特殊情况", allowed.adjustmentReason());
+        assertTrue(allowed.timing(form.dueDate(), asOf).normalReplyAllowed());
+        assertFalse(allowed.overdue(form.dueDate(), asOf));
+        assertThrows(ServiceException.class, () -> FindingReplies.allowNormalReply(allowed, form.dueDate(), asOf, "重复"));
+        var waived = form.withFindings(List.of(allowed));
+        var done = FindingReplies.apply(waived, answer, 3, "甲", time).findings().get(0);
+        assertTrue(done.answered());
+        assertFalse(done.deferred());
+        assertFalse(done.timing(form.dueDate(), asOf).missingDelay());
+        assertThrows(ServiceException.class, () -> FindingReplies.allowNormalReply(done, form.dueDate(), asOf, "已回复"));
+        var deferred = FindingReplies.apply(waived, List.of(new FindingReply(key, null, "2027-01-02", "等待复核")),
+                3, "甲", time).findings().get(0);
+        assertTrue(deferred.deferred());
+        assertFalse(deferred.normalReplyAllowed());
+        assertNull(deferred.adjustmentReason());
+        var legacy = findingWithReply(time).timing(form.dueDate(), asOf);
+        assertTrue(legacy.missingDelay());
+        assertFalse(legacy.overdue());
+    }
+
+    @Test
+    void qcCanReleaseARegisteredDelayBeforeOrAfterTheDeadline() {
+        var plan = new FindingReply(key, null, "2027-01-02", "等待复核");
+        var waiting = FindingReplies.apply(form, List.of(plan), 3, "甲", "2026-12-29 12:00:00");
         var planned = waiting.findings().get(0);
-        assertFalse(planned.overdue(form.dueDate(), asOf));
-        assertFalse(planned.overdue(form.dueDate(), due.plusDays(5)));
-        assertTrue(planned.timing(form.dueDate(), due.plusDays(5)).expectedDatePassed());
-        var reset = new OverdueAdjustment(1, 1, key, "AUTO", "改回自动");
-        assertThrows(ServiceException.class, () -> FindingReplies.adjust(planned, reset));
-        var legacy = findingWithReply("2027-01-01 12:00:00");
-        var timing = legacy.timing(form.dueDate(), asOf);
-        assertTrue(timing.missingDelay());
-        assertFalse(timing.overdue());
-        assertFalse(timing.automaticOverdue());
-        assertThrows(ServiceException.class, () -> FindingReplies.adjust(legacy, force));
+        assertThrows(ServiceException.class, () -> FindingReplies.apply(waiting,
+                List.of(new FindingReply(key, "已完成", "", "")), 4, "乙", "2026-12-30 12:00:00"));
+        for (var date : List.of(due.minusDays(1), due.plusDays(5))) {
+            var allowed = FindingReplies.allowNormalReply(planned, form.dueDate(), date, "已核实");
+            assertNull(allowed.expectedDate());
+            assertNull(allowed.overdueReason());
+            assertFalse(allowed.answered());
+            assertFalse(allowed.timing(form.dueDate(), date).expectedDatePassed());
+            assertTrue(planned.deferred());
+        }
     }
 
     @Test
     void ordinaryEditCannotInjectOrEraseAnOverride() {
-        var adjusted = FindingReplies.adjust(finding, new OverdueAdjustment(1, 1, key, "OVERDUE", "例外"));
+        var adjusted = FindingReplies.allowNormalReply(finding, form.dueDate(), due.plusDays(1), "例外");
         var snapshot = form.withFindings(List.of(adjusted));
         assertThrows(ServiceException.class, snapshot::validate);
-        assertEquals(adjusted, FindingReplies.retain(form, snapshot).findings().get(0));
+        var unchanged = FindingReplies.retain(form, snapshot);
+        assertFalse(unchanged.needsNotice());
+        assertEquals(adjusted, unchanged.form().findings().get(0));
         var replacement = new Finding(key, item.itemKey(), "DTS", "缺少记录");
-        assertEquals(replacement, FindingReplies.retain(form.withFindings(List.of(replacement)), snapshot).findings().get(0));
+        var changed = FindingReplies.retain(form.withFindings(List.of(replacement)), snapshot);
+        assertTrue(changed.needsNotice());
+        assertEquals(replacement, changed.form().findings().get(0));
+    }
+
+    @Test
+    void changingReviewedContentReopensAffectedFindingsButMovingDeadlineKeepsThePlan() {
+        var second = new Finding(UUID.randomUUID(), item.itemKey(), "DTS", "需补充原始记录");
+        var submitted = form.withFindings(List.of(finding, second));
+        var previous = FindingReplies.apply(submitted, List.of(new FindingReply(key, "已核对"),
+                new FindingReply(second.findingKey(), null, "2027-01-02", "待复核")), 3, "甲", "2026-12-30 12:00:00");
+        var revised = new ReviewForm(form.baseId(), form.platformCode(), 1L, 2L, form.reviewDate(), form.sentDate(),
+                "2027-01-05", null, null, null, null, null, null, true, form.items(),
+                submitted.findings(), form.response());
+        var datesOnly = FindingReplies.retain(revised, previous);
+        assertFalse(datesOnly.needsNotice());
+        assertEquals(previous.findings(), datesOnly.form().findings());
+
+        var newItem = new Item(item.itemKey(), "DTS", "更正后的核对表");
+        var edited = new ReviewForm(form.baseId(), form.platformCode(), 1L, 2L, form.reviewDate(), form.sentDate(),
+                form.dueDate(), null, null, null, null, null, null, true, List.of(newItem),
+                submitted.findings(), form.response());
+        var change = FindingReplies.retain(edited, previous);
+        assertTrue(change.needsNotice());
+        assertEquals(submitted.findings(), change.form().findings());
     }
 }

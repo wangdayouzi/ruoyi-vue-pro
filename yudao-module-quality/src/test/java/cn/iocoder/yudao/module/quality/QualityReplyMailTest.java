@@ -42,9 +42,9 @@ class QualityReplyMailTest {
     private final QualityResponderService responders = mock(QualityResponderService.class);
     private final AdminUserApi users = mock(AdminUserApi.class);
     private final QualityReplyReminderEvent event = new QualityReplyReminderEvent(
-            124L, 31L, "24BAS0001-QC-P003", "2026-12-31", 4, List.of(5L, 5L, 6L));
+            124L, 31L, "24BAS0001", "24BAS0001-QC-P003", "2026-12-31", 4, List.of(5L, 5L, 6L));
     private final QualityNoFindingNoticeEvent notice = new QualityNoFindingNoticeEvent(
-            123L, 32L, "SH<&>-QC-P001", 99L);
+            123L, 32L, "SH<&>", "SH<&>-QC-P001", 99L);
     private TransactionTemplate tx;
 
     @BeforeEach
@@ -110,7 +110,8 @@ class QualityReplyMailTest {
         assertTrue(TenantContextHolder.isIgnore());
         for (var request : sent) {
             assertEquals("quality_review_reply", request.getTemplateCode());
-            assertEquals(Map.of("reportNo", event.reportNo(), "dueDate", "2026-12-31", "findingCount", 4),
+            assertEquals(Map.of("projectNo", "24BAS0001", "reportNo", event.reportNo(),
+                            "dueDate", "2026-12-31", "findingCount", 4),
                     request.getTemplateParams());
             assertNull(request.getToMails());
             assertNull(request.getCcMails());
@@ -161,7 +162,7 @@ class QualityReplyMailTest {
         var req = sent.get(0);
         assertEquals(notice.sdUserId(), req.getUserId());
         assertEquals("quality_review_no_finding", req.getTemplateCode());
-        assertEquals(Map.of("reportNo", "SH&lt;&amp;&gt;-QC-P001"), req.getTemplateParams());
+        assertEquals(Map.of("projectNo", "SH&lt;&amp;&gt;", "reportNo", "SH&lt;&amp;&gt;-QC-P001"), req.getTemplateParams());
         assertNull(req.getToMails());
         assertNull(req.getCcMails());
         assertNull(req.getBccMails());
@@ -214,9 +215,11 @@ class QualityReplyMailTest {
 
     @Test
     void reportNumberIsPlainTextInTheSubjectAndEscapedInHtml() {
-        var reminder = new QualityReplyReminderEvent(124L, 32L, "B<&>\r\n-QC-P001", "2026-12-31", 1, List.of(7L));
+        var reminder = new QualityReplyReminderEvent(124L, 32L, "NB-B<&>",
+                "NB-B<&>\r\n-QC-P001", "2026-12-31", 1, List.of(7L));
         tx.executeWithoutResult(status -> context.publishEvent(reminder));
         verify(mail).sendSingleMailToAdmin(argThat(req ->
-                "B&lt;&amp;&gt;  -QC-P001".equals(req.getTemplateParams().get("reportNo"))));
+                "NB-B&lt;&amp;&gt;".equals(req.getTemplateParams().get("projectNo"))
+                        && "NB-B&lt;&amp;&gt;  -QC-P001".equals(req.getTemplateParams().get("reportNo"))));
     }
 }

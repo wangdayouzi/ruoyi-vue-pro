@@ -47,9 +47,9 @@ class QualityReportPathTest {
         var storage = new QualityFileStorage(index, root.toString());
         var projects = List.of("NB001", "nb001", "Nb001");
         var keys = projects.stream().map(project -> new QualityFileStorage.Key(124, projects.indexOf(project) + 1,
-                project + "-QC-P012", path(project), "docx", null)).toList();
+                project + "-QC-P012", path(project), "docx")).toList();
         assertEquals(3, keys.stream().map(key -> key.relative().toUpperCase(Locale.ROOT)).distinct().count());
-        assertEquals("124/2026年/免疫/NB001/NB001-QC-P012-V3.docx", keys.get(0).relative());
+        assertEquals("render-v2/124/2026年/免疫/NB001/NB001-QC-P012-V3.docx", keys.get(0).relative());
         for (var key : keys) {
             String expected = key.reportNo() + "-V3";
             assertEquals(expected, key.path().filename());
@@ -63,9 +63,9 @@ class QualityReportPathTest {
         // 不尝试带有大小写冲突风险的未加后缀旧缓存。
         var lower = keys.get(1);
         assertNull(storage.read(lower));
-        verify(index).selectIndex(124, lower.version(), "docx", lower.relative(), null);
+        verify(index).selectIndex(124, lower.version(), "docx", lower.relative());
         verify(index, never()).selectIndex(124, lower.version(), "docx",
-                "124/2026年/免疫/nb001/nb001-QC-P012-V3.docx", null);
+                "124/2026年/免疫/nb001/nb001-QC-P012-V3.docx");
     }
 
     @Test

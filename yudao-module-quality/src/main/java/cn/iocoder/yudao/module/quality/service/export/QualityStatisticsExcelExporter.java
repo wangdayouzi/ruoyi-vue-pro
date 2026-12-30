@@ -54,7 +54,7 @@ public class QualityStatisticsExcelExporter {
             case "OPEN" -> "FULL".equals(filter.getMode()) ? "未全部回复" : "未回复";
             case "ANSWERED" -> "已回复";
             case "DEFERRED" -> "已登记延期";
-            case "DEFERRING" -> "延期回复中";
+            case "DEFERRING" -> "已延期，待回复";
             case "PAST_EXPECTED" -> "超过预计完成日期仍未回复";
             case "PENDING" -> "仅逾期未回复";
             case "MISSING_DELAY" -> "待补延期信息";
@@ -126,7 +126,7 @@ public class QualityStatisticsExcelExporter {
         row(sheet, header, groupLabel, "审核报告数（份）", "有发现（份）", "无发现（份）", "发现项（条）", "项目数",
                 "DTS 涉及份数", "DTS 有发现份数", "DTS 条数", "报告类涉及份数", "报告类有发现份数", "报告类条数",
                 "其他涉及份数", "其他有发现份数", "其他条数", "待回复（份）", "已回复（份）", "无需回复（份）", "逾期未回复（份）", "部分回复（份）", "已登记延期（份）",
-                "未全部回复（份）", "延期回复中（份）", "超过预计完成日期未回复（份）");
+                "未全部回复（份）", "已延期，待回复（份）", "超过预计完成日期未回复（份）");
         metrics(sheet, subtotal, "全部", (Map<String, Object>) summary.get("totals"));
         sheet.setRowSumsBelow(false);
         for (var group : (List<Map<String, Object>>) summary.get("groups")) {
@@ -174,7 +174,7 @@ public class QualityStatisticsExcelExporter {
 
     private static String findingStatus(Map<String, Object> row) {
         if (row.get("firstAnsweredAt") != null) return "已回复";
-        if (Boolean.TRUE.equals(row.get("findingDeferred"))) return "延期回复中";
+        if (Boolean.TRUE.equals(row.get("findingDeferred"))) return "已延期，待回复";
         return Boolean.TRUE.equals(row.get("findingOverdue")) ? "逾期未回复" : "待回复";
     }
 
@@ -185,7 +185,7 @@ public class QualityStatisticsExcelExporter {
         row(sheet, header, "平台", "项目号", "报告编号", "版本", "SD", "QC", "审核日期", "发送日期", "涉及DTS",
                 "涉及报告", "涉及记录本", "涉及其他", "有发现", "DTS条数", "报告类条数", "其他条数", "发现项总数",
                 "指定回复人", "回复截止日期", "回复状态", "最近回复人", "最近回复时间", "回复进度", "已登记延期（条）",
-                "逾期未回复（条）", "延期回复中（条）", "超过预计完成日期未回复（条）");
+                "逾期未回复（条）", "已延期，待回复（条）", "超过预计完成日期未回复（条）");
         for (var r : reports) {
             long count = num(r, "findingCount");
             row(sheet, normal, r.get("platformName"), r.get("baseId"), r.get("reportNo"), r.get("versionNo"),

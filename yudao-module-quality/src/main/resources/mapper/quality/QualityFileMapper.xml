@@ -6,7 +6,6 @@
         SELECT byte_size, sha256
         FROM quality_review_file
         WHERE tenant_id = #{tenantId} AND version_id = #{versionId} AND format = #{format} AND relative_path = #{path}
-        <if test="validFrom != null">AND create_time >= #{validFrom}</if>
     </select>
 
     <!-- 后台排队中的旧编号任务不能在顺延后覆盖其他报告的同名文件。 -->

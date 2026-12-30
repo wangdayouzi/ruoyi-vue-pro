@@ -120,8 +120,8 @@ public final class ReviewDiff {
             data.put("首次回复时间", row.firstReplyTime());
             data.put("预计完成日期", row.expectedDate());
             data.put("延期原因", row.overdueReason());
-            data.put("逾期判定", FindingReplies.label(row.mode()));
-            data.put("判定调整原因", row.adjustmentReason());
+            data.put("允许改为正常回复", row.normalReplyAllowed() ? "是" : null);
+            data.put("QC 操作原因", row.adjustmentReason());
             rows.put("发现项:" + row.findingKey(), data);
         }
         return rows;

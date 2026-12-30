@@ -11,12 +11,15 @@ DECLARE
     checks text[][] := ARRAY[]::text[];
     init_file constant text := '2026-12-29-quality-init.sql';
     mail_file constant text := '2026-12-30-quality-mail.sql';
+    menu_file constant text := '2026-12-30-quality-reply-menu.sql';
+    rename_button boolean := false;
     old_scope boolean := to_regclass('public.infra_number_scope') IS NOT NULL;
     counter boolean := to_regclass('public.quality_project_counter') IS NOT NULL;
     reports boolean := to_regclass('public.quality_review') IS NOT NULL;
     needs_init boolean := false;
     first_install boolean;
     missing_mail boolean := false;
+    needs_project_no boolean := false;
     blocker text;
     action text;
     missing text;
@@ -119,17 +122,20 @@ BEGIN
     IF blocker IS NULL THEN
         FOR rec IN
             SELECT e.code,count(t.id) AS n,count(a.id) FILTER (WHERE t.status=0) AS active,
-                   min(t.account_id) AS account_id
+                   min(t.account_id) AS account_id,
+                   bool_and(strpos(t.content, '{projectNo}') > 0 AND t.params LIKE '%"projectNo"%') AS has_project_no
             FROM (VALUES ('quality_review_reply'), ('quality_review_no_finding')) e(code)
             LEFT JOIN system_mail_template t ON t.code=e.code AND t.deleted=0
             LEFT JOIN system_mail_account a ON a.id=t.account_id AND a.deleted=0 GROUP BY e.code ORDER BY e.code
         LOOP
             missing_mail := missing_mail OR rec.n=0;
+            needs_project_no := needs_project_no OR (rec.n=1 AND NOT rec.has_project_no);
             checks := checks || ARRAY[[rec.code,
-                CASE WHEN rec.n=0 THEN '缺项' WHEN rec.n<>1 OR rec.active<>1 THEN '需处理' ELSE '通过' END,
+                CASE WHEN rec.n=0 THEN '缺项' WHEN rec.n<>1 OR rec.active<>1 THEN '需处理' WHEN NOT rec.has_project_no THEN '待更新' ELSE '通过' END,
                 CASE WHEN rec.n=0 THEN '缺邮件模板' WHEN rec.n>1 THEN '同一编码有多条模板，请核对'
                      WHEN rec.active<>1 THEN '模板停用或账号无效，请到邮箱管理处理，补丁不会覆盖'
-                     ELSE '已启用，发件账号 ID ' || rec.account_id END]];
+                     WHEN NOT rec.has_project_no THEN '缺项目号正文或模板参数，先更新后端再执行邮件补丁'
+                     ELSE '已启用且含项目号，发件账号 ID ' || rec.account_id END]];
         END LOOP;
         IF missing_mail AND NOT EXISTS (SELECT FROM system_mail_account WHERE deleted=0) THEN
             blocker := '补邮件模板前请先配置发件账号';
@@ -178,6 +184,13 @@ BEGIN
                     '。初始化仅补缺少项，已有的停用、隐藏或冲突请手工处理']];
             ELSE
                 checks := checks || ARRAY[['菜单','通过','1 个目录、3 个页面、18 个按钮']];
+                SELECT EXISTS (
+                    SELECT FROM system_menu WHERE id=ANY(menu_ids) AND permission='quality:review:adjust-overdue'
+                      AND name IN ('QC项目审核·调整逾期判定','QC项目审核·允许正常回复')
+                ) INTO rename_button;
+                IF rename_button THEN
+                    checks := checks || ARRAY[['按钮名称','待更新','执行 ' || menu_file || '，保留原授权']];
+                END IF;
             END IF;
         END IF;
 
@@ -251,7 +264,9 @@ BEGIN
     IF blocker IS NOT NULL THEN
         action := '先停止，' || blocker;
     ELSIF NOT needs_init THEN
-        action := CASE WHEN missing_mail THEN '仅补邮件模板，执行 ' || mail_file
+        action := CASE WHEN missing_mail OR needs_project_no OR rename_button THEN '执行 ' || concat_ws(' 和 ',
+                           CASE WHEN missing_mail OR needs_project_no THEN mail_file END,
+                           CASE WHEN rename_button THEN menu_file END)
                        ELSE '未发现需补跑的 QC SQL，继续核对下方配置和人员授权' END;
     END IF;
     checks := ARRAY[['当前库 ' || current_database(), '脚本选择',action]] || checks;

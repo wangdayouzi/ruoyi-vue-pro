@@ -29,16 +29,14 @@
                    coalesce(nullif(btrim(signature.line ->> 'firstAnsweredAt'), ''),
                             nullif(btrim(signature.line ->> 'answeredAt'), '')) AS first_answer,
                    nullif(btrim(signature.line ->> 'expectedDate'), '') AS expected_date,
-                   nullif(btrim(signature.line ->> 'overdueReason'), '') AS overdue_reason
+                   nullif(btrim(signature.line ->> 'overdueReason'), '') AS overdue_reason,
+                   (signature.line ->> 'overdueMode') IS NOT DISTINCT FROM 'ON_TIME' AS normal_reply_allowed
         ) response
         CROSS JOIN LATERAL (
             SELECT r.status = 'CONFIRMED' AND v.status = 'EFFECTIVE' AND signature.line IS NOT NULL
-                AND CASE signature.line ->> 'overdueMode'
-                    WHEN 'OVERDUE' THEN true
-                    WHEN 'ON_TIME' THEN false
-                    ELSE coalesce(nullif(v.data #>> '{form,dueDate}', '') &lt;
-                        CASE WHEN response.answered THEN left(response.first_answer, 10) ELSE #{q.today} END, false)
-                END AS past_due,
+                AND NOT response.normal_reply_allowed
+                AND coalesce(nullif(v.data #>> '{form,dueDate}', '') &lt;
+                    CASE WHEN response.answered THEN left(response.first_answer, 10) ELSE #{q.today} END, false) AS past_due,
                    r.status = 'CONFIRMED' AND v.status = 'EFFECTIVE'
                    AND response.expected_date IS NOT NULL AND response.overdue_reason IS NOT NULL AS deferred
         ) deadline
@@ -269,7 +267,7 @@
 
     <sql id="findingFilters">
         <include refid="reportFilters"/>
-        <!-- 一份报告可同时含逾期未回复和延期回复中的发现项，明细只取命中的行。 -->
+        <!-- 一份报告可同时含「逾期未回复」和「已延期，待回复」的发现项，明细只取命中的行。 -->
         <choose>
             <when test="q.findingOverdueType == 'OPEN'">AND timing.is_open</when>
             <when test="q.findingOverdueType == 'ANSWERED'">AND response.answered</when>
@@ -301,6 +299,7 @@
         <include refid="snapshotColumns"/>,
         f.finding_no AS "findingNo", f.finding_type AS "findingType", f.description, f.reply, i.content,
         timing.is_late AS "findingOverdue",
+        timing.is_open AND NOT timing.deferred AND response.normal_reply_allowed AS "normalReplyAllowed",
         CASE WHEN response.answered THEN response.first_answer END AS "firstAnsweredAt",
         timing.deferred AS "findingDeferred",
         response.expected_date AS "expectedDate", response.overdue_reason AS "overdueReason",

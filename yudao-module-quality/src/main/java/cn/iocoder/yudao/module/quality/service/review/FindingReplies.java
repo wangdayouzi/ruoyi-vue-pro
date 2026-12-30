@@ -15,8 +15,12 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 final class FindingReplies {
     private FindingReplies() {}
 
-    static ReviewForm retain(ReviewForm edited, ReviewForm previous) {
-        if (edited.findings().isEmpty() || previous.findings().isEmpty()) return edited;
+    record Revision(ReviewForm form, boolean needsNotice) {}
+
+    static Revision retain(ReviewForm edited, ReviewForm previous) {
+        if (edited.findings().isEmpty() || previous.findings().isEmpty()) {
+            return new Revision(edited, !Objects.equals(edited.hasFinding(), previous.hasFinding()));
+        }
         Map<UUID, Item> oldItems = new HashMap<>();
         for (var item : previous.items()) oldItems.put(item.itemKey(), item);
         Set<UUID> unchangedItems = new HashSet<>();
@@ -25,24 +29,29 @@ final class FindingReplies {
         }
         Map<UUID, Finding> oldReplies = new HashMap<>();
         for (var row : previous.findings()) {
-            // 尚未回复的发现项也可能已经由 QC 判定，或者已登记延期。
+            // 尚未回复的发现项也可能已有正常回复许可或延期计划。
             oldReplies.put(row.findingKey(), row);
         }
-        var rows = edited.findings().stream().map(row -> {
+        // 复用回复的条件也是通知的边界。新增或实质修改一条或多条，整个版本只提醒一次。
+        boolean needsNotice = false;
+        List<Finding> rows = new ArrayList<>(edited.findings().size());
+        for (var row : edited.findings()) {
             var old = oldReplies.get(row.findingKey());
             if (old != null && unchangedItems.contains(row.itemKey()) && row.itemKey().equals(old.itemKey())
                     && row.findingType().equals(old.findingType()) && row.description().equals(old.description())) {
                 checkTimingChange(old, previous.dueDate(), old, edited.dueDate(), ReviewForm.today());
-                return old;
+                rows.add(old);
+            } else {
+                rows.add(row);
+                needsNotice = true;
             }
-            return row;
-        }).toList();
+        }
         var last = previous.response();
         var latest = rows.stream().filter(Finding::answered)
                 .max(Comparator.comparing(Finding::answeredAt)
                         .thenComparing(row -> last != null && Objects.equals(last.authorId(), row.replyAuthorId())))
                 .orElse(null);
-        return summarize(edited, rows, latest);
+        return new Revision(summarize(edited, rows, latest), needsNotice);
     }
 
     static ReviewForm apply(ReviewForm form, List<FindingReply> changes, long actor, String name, String time) {
@@ -67,14 +76,14 @@ final class FindingReplies {
             check(text != null || !row.answered(), "已提交的回复不能清空");
             String expected = row.expectedDate();
             String reason = row.overdueReason();
-            boolean late = row.pastReplyDeadline(form.dueDate(), today);
+            boolean delayRequired = row.deferred() || row.deadlineRequiresDelay(form.dueDate(), today);
             // 两个字段成对登记，已保存的计划随最终回复保留；跨日以服务端业务日期重新判定。
-            if (late || row.deferred() || change.expectedDate() != null || change.overdueReason() != null) {
+            if (delayRequired || change.expectedDate() != null || change.overdueReason() != null) {
                 expected = Objects.requireNonNullElse(change.expectedDate(), Objects.toString(expected, ""));
                 reason = Objects.requireNonNullElse(change.overdueReason(), Objects.toString(reason, ""));
                 check(filled(expected) && filled(reason), "延期回复须填写预计完成日期和延期原因");
                 validateExpectedDate(expected, row.expectedDate(), today);
-                if (!late && !expected.equals(row.expectedDate()) && filled(form.dueDate())) {
+                if (!expected.equals(row.expectedDate()) && filled(form.dueDate())) {
                     check(expected.compareTo(form.dueDate()) > 0, "提前登记的预计完成日期须晚于回复截止日期");
                 }
             } else {
@@ -86,10 +95,13 @@ final class FindingReplies {
                 continue;
             }
             // 只登记延期不产生回复人或回复时间。补充延期信息也不覆盖原回复的署名。
+            // 重新选择延期后按新计划处理，之前的许可原因保留在历史版本。
+            boolean registeringDelay = !row.deferred() && filled(expected) && filled(reason);
             var next = new Finding(row.findingKey(), row.itemKey(), row.findingType(), row.description(),
                     text, replyChanged ? Long.valueOf(actor) : row.replyAuthorId(), replyChanged ? name : row.replyAuthor(),
                     replyChanged ? time : row.answeredAt(), expected, reason,
-                    replyChanged && !row.answered() ? time : row.firstReplyTime(), row.overdueMode(), row.adjustmentReason());
+                    replyChanged && !row.answered() ? time : row.firstReplyTime(),
+                    registeringDelay ? null : row.overdueMode(), registeringDelay ? null : row.adjustmentReason());
             rows.add(next);
             if (replyChanged) latest = next;
         }
@@ -108,7 +120,7 @@ final class FindingReplies {
         }
     }
 
-    // 保留旧数据的修复入口，禁止改判或修改截止日新产生“已回复但缺少延期信息”的记录。
+    // 保留旧数据的修复入口，禁止修改截止日新产生“已回复但缺少延期信息”的记录。
     static void checkTimingChange(Finding before, String previousDue, Finding after, String due, LocalDate today) {
         if (after.missingDelay(due, today) && !before.missingDelay(previousDue, today)) {
             throw invalidParamException("新的截止日期早于首次回复日期，请先由指定回复人登记预计完成日期和延期原因");
@@ -124,23 +136,15 @@ final class FindingReplies {
         return "登记或更新延期信息";
     }
 
-    static String label(String mode) {
-        return switch (mode) {
-            case "OVERDUE" -> "逾期";
-            case "ON_TIME" -> "正常";
-            default -> "自动判断";
-        };
-    }
-
-    static Finding adjust(Finding row, OverdueAdjustment command) {
-        check(row.awaitingAction(), "已回复或已登记延期的发现项无需调整逾期判定");
-        check(command.mode() != null && Set.of("AUTO", "ON_TIME", "OVERDUE").contains(command.mode()), "请选择逾期判定");
-        check(!row.mode().equals(command.mode()), "逾期判定未变化");
-        check(filled(command.reason()) && command.reason().strip().length() <= 300, "请填写 1 至 300 字的调整原因");
-        ReviewForm.checkDocumentText(command.reason(), "调整原因");
+    static Finding allowNormalReply(Finding row, String dueDate, LocalDate today, String reason) {
+        check(!row.answered(), "已回复的发现项不能更改回复方式");
+        check(row.deferred() || row.overdue(dueDate, today), "仅逾期未回复或已登记延期且未回复的发现项可使用「允许改为正常回复」");
+        check(filled(reason) && reason.strip().length() <= 300, "请填写 1 至 300 字的操作原因");
+        ReviewForm.checkDocumentText(reason, "操作原因");
+        // 当前版本解除延期要求，原版本保留预计完成日期和原因。项目组仍须自行选择并提交回复。
         return new Finding(row.findingKey(), row.itemKey(), row.findingType(), row.description(),
-                row.reply(), row.replyAuthorId(), row.replyAuthor(), row.answeredAt(), row.expectedDate(),
-                row.overdueReason(), row.firstReplyTime(), command.mode(), command.reason().strip());
+                row.reply(), row.replyAuthorId(), row.replyAuthor(), row.answeredAt(), null, null,
+                row.firstReplyTime(), "ON_TIME", reason.strip());
     }
 
     private static ReviewForm summarize(ReviewForm form, List<Finding> rows, Finding latest) {
