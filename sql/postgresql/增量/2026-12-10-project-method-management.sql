@@ -152,8 +152,8 @@ BEGIN
         PERFORM setval('system_notify_template_seq', greatest((SELECT max(id) FROM system_notify_template),
                                                              (SELECT last_value FROM system_notify_template_seq)));
         INSERT INTO system_notify_template (id, name, code, nickname, content, type, params, status)
-        VALUES (nextval('system_notify_template_seq'), 'BAS 变更通知', 'bas-sop-change', 'BAS 号申请',
-                '项目 {basNo}：{action}。请进入「BAS 号申请 → SOP 协调待办」处理。',
+        VALUES (nextval('system_notify_template_seq'), 'BAS 变更通知', 'bas-sop-change', '申请项目号',
+                '项目 {basNo}：{action}。请进入「申请项目号」，待审批的变更在「SOP 协调待办」处理，已生效的变更可在「历史变更」查看。',
                 1, '["basNo","action"]', 0);
     END IF;
 END $$;
@@ -214,6 +214,12 @@ SET nickname = CASE WHEN nickname IN ('BAS 号申请', '申请项目BAS号') THE
 WHERE deleted = 0 AND code = 'bas-sop-change'
   AND (nickname IN ('BAS 号申请', '申请项目BAS号') OR content LIKE '%BAS 号申请 → SOP 协调待办%'
        OR content LIKE '%申请项目BAS号 → SOP 协调待办%');
+
+UPDATE system_notify_template
+SET content = '项目 {basNo}：{action}。请进入「申请项目号」，待审批的变更在「SOP 协调待办」处理，已生效的变更可在「历史变更」查看。',
+    update_time = CURRENT_TIMESTAMP
+WHERE deleted = 0 AND code = 'bas-sop-change'
+  AND content = '项目 {basNo}：{action}。请进入「申请项目号 → SOP 协调待办」处理。';
 
 -- 单据显示序号及方法号申请
 LOCK TABLE form_bas_application IN SHARE ROW EXCLUSIVE MODE;
@@ -509,13 +515,13 @@ BEGIN
             INSERT INTO system_mail_template(id,name,code,account_id,nickname,title,content,params,status,remark)
             VALUES(nextval('system_mail_template_seq'),template.site || '项目 BAS 变更通知',template.code,sender_id,
                    '项目方法管理','{tenantName} 项目 {basNo}：{action}',
-                   '<p>您好：</p><p>{tenantName}项目 BAS 登记有变更，请 SOP 协调员处理。</p>'
+                   '<p>您好：</p><p>{tenantName}项目 BAS 登记有变更。</p>'
                    || '<table border="1" cellpadding="8" cellspacing="0">'
                    || '<tr><th>单据 ID</th><td>{documentId}</td></tr>'
                    || '<tr><th>BAS 项目号</th><td>{basNo}</td></tr>'
                    || '<tr><th>变更事项</th><td>{action}</td></tr></table>'
-                   || '<p>请登录芋道，进入“项目方法管理 → 申请项目号 → SOP 协调待办”查看详情。</p>'
-                   || '<p>涉盲变更需先由协调员确认，通过后生效并更新任命书。</p>',
+                   || '<p>请登录芋道，进入“项目方法管理 → 申请项目号”。已生效的变更可在“历史变更”中查看。</p>'
+                   || '<p>修改申办方项目号、变更涉盲状态或批量更换负责人时，请在“SOP 协调待办”中审批。通过后变更生效并更新任命书。</p>',
                    '["documentId","basNo","action","tenantName"]',0,
                    '项目方法管理内置模板；收件人按租户在 BAS 邮件通知设置中维护');
         END IF;
@@ -534,5 +540,18 @@ SET content = replace(content, '申请项目BAS号 → SOP 协调待办', '申�
     update_time = CURRENT_TIMESTAMP
 WHERE deleted = 0 AND code IN ('bas_project_change_sh', 'bas_project_change_nb', 'bas_project_change')
   AND content LIKE '%申请项目BAS号 → SOP 协调待办%';
+
+-- 仅替换原内置通知文案，不改收件人、发件账号及自定义段落。
+UPDATE system_mail_template
+SET content = replace(replace(content,
+        '<p>{tenantName}项目 BAS 登记有变更，请 SOP 协调员处理。</p>',
+        '<p>{tenantName}项目 BAS 登记有变更。</p>'),
+        '<p>请登录芋道，进入“项目方法管理 → 申请项目号 → SOP 协调待办”查看详情。</p>'
+        || '<p>涉盲变更需先由协调员确认，通过后生效并更新任命书。</p>',
+        '<p>请登录芋道，进入“项目方法管理 → 申请项目号”。已生效的变更可在“历史变更”中查看。</p>'
+        || '<p>修改申办方项目号、变更涉盲状态或批量更换负责人时，请在“SOP 协调待办”中审批。通过后变更生效并更新任命书。</p>'),
+    update_time = CURRENT_TIMESTAMP
+WHERE deleted = 0 AND code IN ('bas_project_change_sh', 'bas_project_change_nb', 'bas_project_change')
+  AND content LIKE '%<p>请登录芋道，进入“项目方法管理 → 申请项目号 → SOP 协调待办”查看详情。</p><p>涉盲变更需先由协调员确认，通过后生效并更新任命书。</p>%';
 
 COMMIT;

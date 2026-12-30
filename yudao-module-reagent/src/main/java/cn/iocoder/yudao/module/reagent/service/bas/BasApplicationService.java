@@ -144,12 +144,9 @@ public class BasApplicationService {
         BasApplicationChangeDO change = requireChange(tenant, request.id());
         applications.lockApplication(tenant, change.getApplicationId());
         change = requireChange(tenant, request.id());
-        if (!Boolean.TRUE.equals(change.getNotifyCoordinator()) || change.getHandledAt() != null) {
+        if (!"PENDING".equals(change.getDecision()) || !Boolean.TRUE.equals(change.getNotifyCoordinator())
+                || change.getHandledAt() != null) {
             throw exception(PROJECT_METHOD_CONFLICT, "这条变更无需处理或已经处理");
-        }
-        boolean pending = "PENDING".equals(change.getDecision());
-        if (pending == "ACK".equals(request.action())) {
-            throw exception(PROJECT_METHOD_INVALID_REQUEST, "请选择适用的处理方式");
         }
         if ("APPROVE".equals(request.action())) {
             BasApplicationDO current = requireRecord(tenant, change.getApplicationId());
@@ -168,6 +165,8 @@ public class BasApplicationService {
                 throw exception(PROJECT_METHOD_INVALID_REQUEST, "请填写拒绝原因");
             }
             change.setDecision("REJECTED");
+        } else {
+            throw exception(PROJECT_METHOD_INVALID_REQUEST, "请选择同意或拒绝");
         }
         change.setHandledBy(coordinator);
         change.setHandledAt(OffsetDateTime.now(TIME_ZONE));
@@ -183,14 +182,14 @@ public class BasApplicationService {
     @Transactional(rollbackFor = Exception.class)
     public DesignationFile designation(long tenant, long user, UUID id) throws IOException {
         checkTenant(tenant);
-        // 下载和变更使用同一把行锁，防止检查后又产生待确认变更。
+        // 下载和变更使用同一把行锁，防止检查后又产生待审批变更。
         applications.lockApplication(tenant, id.toString());
         BasApplicationDO row = requireVisible(tenant, user, id.toString());
         if (Boolean.TRUE.equals(row.getPendingChange())) {
-            throw exception(PROJECT_METHOD_CONFLICT, "变更待确认，暂不能下载任命书");
+            throw exception(PROJECT_METHOD_CONFLICT, "变更待审批，暂不能下载任命书");
         }
-        BasApplicationDetailsVO details = readDetails(
-                row.getDesignationDetails() == null ? row.getDetails() : row.getDesignationDetails());
+        // 旧版 SA 单独修改申办方项目号时未刷新任命书快照，下载统一读取已生效的登记信息。
+        BasApplicationDetailsVO details = readDetails(row.getDetails());
         String sponsorNo = "SA".equals(details.studyType()) ? details.sponsorStudyNo().strip() : "NA";
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
@@ -213,25 +212,22 @@ public class BasApplicationService {
     private void changeLocked(long tenant, long actor, BasApplicationDO current, int revision,
                               BasApplicationDetailsVO details, boolean batchDirectorChange) {
         if (Boolean.TRUE.equals(current.getPendingChange()) || current.getRevision() != revision) {
-            throw exception(PROJECT_METHOD_CONFLICT, "记录已变化或已有变更待确认，请刷新后再操作");
+            throw exception(PROJECT_METHOD_CONFLICT, "记录已变化或已有变更待审批，请刷新后再操作");
         }
         BasApplicationDetailsVO before = readDetails(current.getDetails());
         if (before.equals(details)) {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "请至少修改一项登记信息");
         }
-        boolean blindChange = !before.blind().equals(details.blind());
-        boolean pending = blindChange || batchDirectorChange;
         requireSamePlatform(before, details);
+        boolean blindChange = !before.blind().equals(details.blind());
         boolean sponsorChange = !Objects.equals(before.sponsorStudyNo(), details.sponsorStudyNo());
+        boolean pending = blindChange || sponsorChange || batchDirectorChange;
         boolean directorChange = !before.studyDirector().equals(details.studyDirector())
                 || !Objects.equals(before.studyDirectorId(), details.studyDirectorId());
         if (directorChange && !batchDirectorChange) {
             validateDirector(tenant, details);
         }
-        boolean regenerate = blindChange || !before.studyType().equals(details.studyType())
-                || directorChange
-                || (sponsorChange && !"SA".equals(before.studyType()));
-        boolean notify = regenerate || sponsorChange;
+        boolean regenerate = pending || !before.studyType().equals(details.studyType()) || directorChange;
         String number = current.getBasNo().replaceFirst("-Blind$", "");
         if (details.blind()) {
             number += "-Blind";
@@ -246,7 +242,7 @@ public class BasApplicationService {
         change.setBeforeDetails(current.getDetails());
         change.setAfterDetails(JsonUtils.toJsonString(details));
         change.setDecision(pending ? "PENDING" : "APPLIED");
-        change.setNotifyCoordinator(notify);
+        change.setNotifyCoordinator(regenerate);
         change.setRegenerate(regenerate);
         change.setDesignationVersion(version);
         changes.insertChange(change);
@@ -254,15 +250,24 @@ public class BasApplicationService {
         if (!pending) {
             applyChange(current, number, details, version);
         }
-        if (notify) {
-            String action = batchDirectorChange ? "批量更换负责人待确认"
-                    : blindChange ? "涉盲变更待确认" : "BAS 登记信息有变更";
+        if (regenerate) {
+            String action = changeNotice(batchDirectorChange, blindChange, sponsorChange);
             for (Long recipient : users.coordinatorIds(tenant)) {
                 notifications.sendSingleMessageToAdmin(new NotifySendSingleToUserReqDTO().setUserId(recipient)
                         .setTemplateCode("bas-sop-change").setTemplateParams(Map.of("basNo", beforeNo, "action", action)));
             }
             events.publishEvent(new BasMailNotificationService.ChangeNotice(tenant, current.getDocumentNo(), beforeNo, action));
         }
+    }
+
+    private static String changeNotice(boolean batchDirectorChange, boolean blindChange, boolean sponsorChange) {
+        if (batchDirectorChange) {
+            return "批量更换负责人待审批";
+        }
+        if (sponsorChange) {
+            return blindChange ? "申办方项目号及涉盲变更待审批" : "申办方项目号变更待审批";
+        }
+        return blindChange ? "涉盲变更待审批" : "BAS 登记信息已更新";
     }
 
     private void applyChange(BasApplicationDO row, String number, BasApplicationDetailsVO details, Integer version) {

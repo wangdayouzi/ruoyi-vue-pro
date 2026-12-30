@@ -4,7 +4,9 @@
     <sql id="columns">c.*, a.document_no</sql>
     <sql id="from">FROM form_bas_change c JOIN form_bas_application a
         ON a.id=c.application_id AND a.tenant_id=c.tenant_id</sql>
-    <sql id="inbox">WHERE c.tenant_id=#{tenantId} AND c.notify_coordinator AND c.handled_at IS NULL</sql>
+    <sql id="inbox">
+        WHERE c.tenant_id=#{tenantId} AND c.notify_coordinator AND c.decision='PENDING' AND c.handled_at IS NULL
+    </sql>
     <select id="selectChange" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.BasApplicationChangeDO">
         SELECT <include refid="columns"/> <include refid="from"/> WHERE c.tenant_id=#{tenantId} AND c.id=#{id}
     </select>
@@ -18,7 +20,7 @@
     </select>
     <select id="selectInbox" resultType="cn.iocoder.yudao.module.reagent.dal.dataobject.BasApplicationChangeDO">
         SELECT <include refid="columns"/> <include refid="from"/> <include refid="inbox"/>
-        ORDER BY (c.decision='PENDING') DESC,c.id DESC LIMIT #{limit} OFFSET #{offset}
+        ORDER BY c.id DESC LIMIT #{limit} OFFSET #{offset}
     </select>
     <select id="countInbox" resultType="long">
         SELECT count(*) FROM form_bas_change c <include refid="inbox"/>
@@ -33,6 +35,6 @@
     <update id="handleChange">
         UPDATE form_bas_change SET decision=#{decision},designation_version=#{designationVersion},
             handled_by=#{handledBy},handled_at=#{handledAt},handling_note=#{handlingNote}
-        WHERE tenant_id=#{tenantId} AND id=#{id} AND handled_at IS NULL
+        WHERE tenant_id=#{tenantId} AND id=#{id} AND decision='PENDING' AND handled_at IS NULL
     </update>
 </mapper>
