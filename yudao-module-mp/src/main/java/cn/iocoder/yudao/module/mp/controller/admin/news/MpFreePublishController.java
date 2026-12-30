@@ -19,9 +19,15 @@ import me.chanjar.weixin.mp.bean.freepublish.WxMpFreePublishItem;
 import me.chanjar.weixin.mp.bean.freepublish.WxMpFreePublishList;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.annotation.Resource;
+import jakarta.validation.Valid;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +53,7 @@ public class MpFreePublishController {
     @GetMapping("/page")
     @Operation(summary = "查询已发布的图文分页")
     @PreAuthorize("@ss.hasPermission('mp:free-publish:query')")
-    public CommonResult<PageResult<WxMpFreePublishItem>> getFreePublishPage(MpFreePublishPageReqVO pageReqVO) {
+    public CommonResult<PageResult<WxMpFreePublishItem>> getFreePublishPage(@Valid MpFreePublishPageReqVO pageReqVO) {
         // 从公众号查询已发布的图文列表
         WxMpService mpService = mpServiceFactory.getRequiredMpService(pageReqVO.getAccountId());
         WxMpFreePublishList publicationRecords;

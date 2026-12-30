@@ -12,10 +12,13 @@ import cn.iocoder.yudao.module.iot.dal.dataobject.product.IotProductDO;
 import cn.iocoder.yudao.module.iot.dal.mysql.device.IotDeviceModbusConfigMapper;
 import cn.iocoder.yudao.module.iot.service.product.IotProductService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
 
 /**
  * IoT 设备 Modbus 连接配置 Service 实现类
@@ -76,19 +79,32 @@ public class IotDeviceModbusConfigServiceImpl implements IotDeviceModbusConfigSe
      * @param saveReqVO    连接配置
      * @param protocolType 产品的协议类型
      */
-    private void validateModbusConfigByProtocolType(IotDeviceModbusConfigSaveReqVO saveReqVO, String protocolType) {
+    @VisibleForTesting
+    void validateModbusConfigByProtocolType(IotDeviceModbusConfigSaveReqVO saveReqVO, String protocolType) {
         IotProtocolTypeEnum protocolTypeEnum = IotProtocolTypeEnum.of(protocolType);
         if (protocolTypeEnum == null) {
             return;
         }
         if (protocolTypeEnum == IotProtocolTypeEnum.MODBUS_TCP_CLIENT) {
-            Assert.isTrue(StrUtil.isNotEmpty(saveReqVO.getIp()), "Client 模式下，IP 地址不能为空");
-            Assert.notNull(saveReqVO.getPort(), "Client 模式下，端口不能为空");
-            Assert.notNull(saveReqVO.getTimeout(), "Client 模式下，连接超时时间不能为空");
-            Assert.notNull(saveReqVO.getRetryInterval(), "Client 模式下，重试间隔不能为空");
+            if (StrUtil.isEmpty(saveReqVO.getIp())) {
+                throw invalidParamException("Client 模式下，IP 地址不能为空");
+            }
+            if (saveReqVO.getPort() == null) {
+                throw invalidParamException("Client 模式下，端口不能为空");
+            }
+            if (saveReqVO.getTimeout() == null) {
+                throw invalidParamException("Client 模式下，连接超时时间不能为空");
+            }
+            if (saveReqVO.getRetryInterval() == null) {
+                throw invalidParamException("Client 模式下，重试间隔不能为空");
+            }
         } else if (protocolTypeEnum == IotProtocolTypeEnum.MODBUS_TCP_SERVER) {
-            Assert.notNull(saveReqVO.getMode(), "Server 模式下，工作模式不能为空");
-            Assert.notNull(saveReqVO.getFrameFormat(), "Server 模式下，数据帧格式不能为空");
+            if (saveReqVO.getMode() == null) {
+                throw invalidParamException("Server 模式下，工作模式不能为空");
+            }
+            if (saveReqVO.getFrameFormat() == null) {
+                throw invalidParamException("Server 模式下，数据帧格式不能为空");
+            }
         }
     }
 

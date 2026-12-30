@@ -81,7 +81,13 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class AiModelFactoryImplChatModelTest {
 
+    /**
+     * JSON 解析器
+     */
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    /**
+     * 测试用的对话消息
+     */
     private static final List<ChatMessage> MESSAGES = ImmutableList.of(UserMessage.from("你好"));
     /**
      * 固定使用官方地址的平台：传入该地址时应被忽略
@@ -207,10 +213,10 @@ public class AiModelFactoryImplChatModelTest {
         StreamingChatModel azure = modelFactory.getOrCreateChatModel(AiPlatformEnum.AZURE, fakeApiKey(),
                 "https://demo.openai.azure.com/openai/v1", null, null);
         // 断言：请求没有型号时使用平台默认型号；Azure 的部署名必须由请求指定，不设默认型号
-        assertEquals("gpt-5-mini", openAi.defaultRequestParameters().modelName());
-        assertEquals("qwen-plus", alibaba.defaultRequestParameters().modelName());
-        assertEquals("deepseek-v4-flash", deepSeek.defaultRequestParameters().modelName());
-        assertEquals("claude-haiku-4-5", anthropic.defaultRequestParameters().modelName());
+        assertEquals("gpt-6-luna", openAi.defaultRequestParameters().modelName());
+        assertEquals("qwen3.8-flash", alibaba.defaultRequestParameters().modelName());
+        assertEquals("deepseek-flash", deepSeek.defaultRequestParameters().modelName());
+        assertEquals("claude-haiku-5-5", anthropic.defaultRequestParameters().modelName());
         assertNull(azure.defaultRequestParameters().modelName());
         // 断言：OpenAI 官方端点、Azure v1 接口地址走 Responses，包装委托供应商标识
         assertInstanceOf(OpenAiResponsesDelegateStreamingChatModel.class, openAi);
@@ -349,12 +355,10 @@ public class AiModelFactoryImplChatModelTest {
 
     @Test
     public void testGetOrCreateChatModel_headersNotSupported() {
-        // 调用，并断言：不支持自定义 Header 的平台仍直接拒绝
+        // 调用，并断言异常：不支持自定义 Header 的平台仍直接拒绝
         assertThrows(RuntimeException.class, () -> modelFactory.getOrCreateChatModel(AiPlatformEnum.ZHIPU,
                 fakeApiKey(), null, ImmutableMap.of("X-Trace", "trace"), null));
     }
-
-    // ========== Azure OpenAI ==========
 
     @Test
     public void testGetOrCreateChatModel_azureRootUrl() throws Exception {
@@ -461,6 +465,7 @@ public class AiModelFactoryImplChatModelTest {
         assertEquals("http://openai:8080", AiModelFactoryImpl.buildAzureRootUrl("http://openai:8080"));
         assertFalse(AiModelFactoryImpl.isAzureOpenAiV1Endpoint("http://openai/v1"));
         assertEquals("http://openai/v1", AiModelFactoryImpl.buildAzureRootUrl("http://openai/v1"));
+
         // 调用，并断言：路径以 /openai、/openai/v1 结尾时照常识别，可经网关前缀
         assertEquals("http://openai", AiModelFactoryImpl.buildAzureRootUrl("http://openai/openai"));
         assertEquals("https://gw.example.com/azure", AiModelFactoryImpl.buildAzureRootUrl("https://gw.example.com/azure/OpenAI/"));
@@ -469,14 +474,17 @@ public class AiModelFactoryImplChatModelTest {
 
     @Test
     public void testGetOrCreateChatModel_azureInvalid() {
-        // 调用，并断言：endpoint 为空、带查询参数时直接拒绝，不回落到 OpenAI 官方地址
+        // 调用，并断言异常：endpoint 为空、带查询参数时直接拒绝，不回落到 OpenAI 官方地址
         assertThrows(IllegalArgumentException.class, () -> modelFactory.getOrCreateChatModel(AiPlatformEnum.AZURE,
                 fakeApiKey(), null, null, null));
         assertThrows(IllegalArgumentException.class, () -> modelFactory.getOrCreateChatModel(AiPlatformEnum.AZURE,
                 fakeApiKey(), "https://demo.openai.azure.com?api-version=2024-10-21", null, null));
+
         // 调用，并断言：根地址的请求没有部署名时拒绝，不发出请求
         StreamingChatModel model = modelFactory.getOrCreateChatModel(AiPlatformEnum.AZURE, fakeApiKey(),
                 "http://127.0.0.1:1", null, null);
+
+        // 调用，并断言异常
         assertThrows(IllegalArgumentException.class, () -> AiChatUtils.call(model, MESSAGES, null));
         assertThrows(IllegalArgumentException.class, () -> AiChatUtils.call(model, MESSAGES,
                 DefaultChatRequestParameters.builder().modelName("..").build()));
@@ -582,8 +590,6 @@ public class AiModelFactoryImplChatModelTest {
         assertThrows(IllegalArgumentException.class, () -> modelFactory.getOrCreateEmbeddingModel(AiPlatformEnum.AZURE,
                 apiKey, url + "?api-version=2024-10-21", null, "emb-a"));
     }
-
-    // ========== Anthropic ==========
 
     @Test
     public void testBuildChatRequestParameters_anthropicReasoning() {
@@ -730,8 +736,6 @@ public class AiModelFactoryImplChatModelTest {
         }
     }
 
-    // ========== 工具方法 ==========
-
     /**
      * 构建 Anthropic 的思考参数
      *
@@ -872,9 +876,21 @@ public class AiModelFactoryImplChatModelTest {
     @Accessors(fluent = true)
     private static class ProviderCase {
 
+        /**
+         * 模型平台
+         */
         AiPlatformEnum platform;
+        /**
+         * 平台的接口地址
+         */
         String url;
+        /**
+         * 预期创建的模型类型
+         */
         Class<? extends StreamingChatModel> modelClass;
+        /**
+         * 模型标识
+         */
         String model;
 
     }
@@ -891,9 +907,21 @@ public class AiModelFactoryImplChatModelTest {
     @Accessors(fluent = true)
     private static class RecordedRequest {
 
+        /**
+         * 请求路径
+         */
         String path;
+        /**
+         * 查询参数
+         */
         String query;
+        /**
+         * 请求头
+         */
         Map<String, String> headers;
+        /**
+         * 请求内容
+         */
         JsonNode body;
 
         String header(String name) {
@@ -907,6 +935,9 @@ public class AiModelFactoryImplChatModelTest {
      */
     private static class RecordingStreamingChatModel implements StreamingChatModel {
 
+        /**
+         * 收到的对话请求
+         */
         private final List<ChatRequest> requests = new ArrayList<>();
         /**
          * 默认请求参数，为空时使用接口的默认值

@@ -38,29 +38,78 @@ import java.util.regex.Pattern;
  * @see <a href="https://platform.minimax.io/docs/api-reference/video-generation-v2-create">创建视频生成任务</a>
  * @see <a href="https://platform.minimax.io/docs/api-reference/video-generation-v2-query">查询视频生成任务</a>
  * @see <a href="https://platform.minimax.cn/docs/api-reference/video-generation-v2-create">国内站：创建视频生成任务</a>
+ *
  * @author 芋道源码
  */
 @Slf4j
 public class MiniMaxH3VideoApi {
 
+    /**
+     * 平台标识
+     */
     public static final String PLATFORM = "minimax-v2";
+    /**
+     * 默认的接口地址
+     */
     public static final String DEFAULT_BASE_URL = "https://api.minimax.cn";
+    /**
+     * 国际版的接口地址
+     */
     public static final String INTERNATIONAL_BASE_URL = "https://api.minimax.io";
 
+    /**
+     * 模型标识：H3
+     */
     public static final String MODEL_H3 = "MiniMax-H3";
+    /**
+     * 模型标识：H3 Highspeed
+     */
     public static final String MODEL_H3_HIGHSPEED = "MiniMax-H3-Highspeed";
+    /**
+     * 模型标识：H3 Lite
+     */
     public static final String MODEL_H3_LITE = "MiniMax-H3-Lite";
+    /**
+     * 模型标识：H3 Max
+     */
     public static final String MODEL_H3_MAX = "MiniMax-H3-Max";
+    /**
+     * 支持的模型
+     */
     public static final List<String> MODELS = ListUtil.of(MODEL_H3, MODEL_H3_HIGHSPEED, MODEL_H3_LITE, MODEL_H3_MAX);
 
+    /**
+     * 宽高比：自适应
+     */
     public static final String RATIO_ADAPTIVE = "adaptive";
+    /**
+     * 支持的宽高比
+     */
     public static final List<String> RATIOS = ListUtil.of(RATIO_ADAPTIVE, "21:9", "16:9", "4:3", "1:1", "3:4", "9:16");
+    /**
+     * 支持的提示词扩写模式
+     */
     public static final List<String> PROMPT_EXPANSION_MODES = ListUtil.of("disabled", "balanced", "quality");
 
+    /**
+     * 提示词的最大长度
+     */
     private static final int MAX_PROMPT_LENGTH = 7000;
+    /**
+     * 最多参考图数量
+     */
     private static final int MAX_REFERENCE_IMAGES = 9;
+    /**
+     * 最多参考视频数量
+     */
     private static final int MAX_REFERENCE_VIDEOS = 3;
+    /**
+     * 最多参考音频数量
+     */
     private static final int MAX_REFERENCE_AUDIOS = 3;
+    /**
+     * 素材地址额外允许的协议
+     */
     private static final String[] MEDIA_SCHEMES = {"mm_file"};
     /**
      * 错误信息中的内部错误码，例如 "insufficient balance (1008)"
@@ -275,7 +324,7 @@ public class MiniMaxH3VideoApi {
         String code = matcher.find() ? matcher.group(1) : type;
         // 5xx、格式不正确的响应：创建任务是否成功未知
         boolean unknown = submit && (result.getStatus() >= 500 || root == null);
-        log.warn("[MiniMaxH3][{}失败，HTTP {}，type {}，code {}，requestId {}]", submit ? "提交" : "查询",
+        log.warn("[buildException][操作({}) 失败，HTTP({}) type({}) code({}) requestId({})]", submit ? "提交" : "查询",
                 result.getStatus(), type, code, requestId);
         return new AiVideoException(
                 StrUtil.format("MiniMax-H3 视频任务{}失败（HTTP {}，{}）：{}{}", submit ? "提交" : "查询", result.getStatus(),

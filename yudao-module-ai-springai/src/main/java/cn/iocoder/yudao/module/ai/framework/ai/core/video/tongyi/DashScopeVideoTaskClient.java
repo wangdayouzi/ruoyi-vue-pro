@@ -62,20 +62,39 @@ import java.util.Collections;
  *
  * @see <a href="https://help.aliyun.com/zh/model-studio/happyhorse-text-to-video-api-reference">HappyHorse 文生视频</a>
  * @see <a href="https://help.aliyun.com/zh/model-studio/text-to-video-api-reference">万相文生视频</a>
+ *
  * @author 芋道源码
  */
 @Slf4j
 public class DashScopeVideoTaskClient {
 
+    /**
+     * 默认的接口地址
+     */
     public static final String DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com";
+    /**
+     * 接口路径前缀
+     */
     public static final String API_PATH = "/api/v1";
     /**
      * 与 SDK VideoSynthesis 相同的服务路径：/services/aigc/video-generation/video-synthesis
      */
     private static final String TASK_GROUP = "aigc";
+    /**
+     * 任务类型：视频生成
+     */
     private static final String TASK = "video-generation";
+    /**
+     * 功能：视频合成
+     */
     private static final String FUNCTION = "video-synthesis";
+    /**
+     * 请求头：是否解析 OSS 临时资源
+     */
     private static final String OSS_RESOURCE_RESOLVE_HEADER = "X-DashScope-OssResourceResolve";
+    /**
+     * 连接超时时间
+     */
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
 
     private final String platform;
@@ -154,7 +173,7 @@ public class DashScopeVideoTaskClient {
         if (StrUtil.isBlank(taskId)) {
             throw new AiVideoException(action + "后未返回 task_id，任务是否已创建未知，请勿自动重新提交", true);
         }
-        log.info("[submit][{} 已提交，model({}) taskId({})]", platform, param.getModel(), taskId);
+        log.info("[submit][platform({}) 已提交，model({}) taskId({})]", platform, param.getModel(), taskId);
         return new AiVideoTaskRef(platform, param.getModel(), taskId, null, result.getRequestId());
     }
 
@@ -261,7 +280,7 @@ public class DashScopeVideoTaskClient {
             }
             String requestId = StrUtil.emptyToNull(status.getRequestId());
             boolean unknown = submit && (httpStatus >= 500 || code == null);
-            log.warn("[{}][{}失败，HTTP {}，code {}，requestId {}]", platform, action, httpStatus, code, requestId);
+            log.warn("[convertException][platform({}) 操作({}) 失败，HTTP({}) code({}) requestId({})]", platform, action, httpStatus, code, requestId);
             return new AiVideoException(
                     StrUtil.format("{}失败（HTTP {}，{}）：{}{}", action, httpStatus, StrUtil.blankToDefault(code, "-"),
                             AiVideoUtils.sanitize(StrUtil.blankToDefault(status.getMessage(), "返回格式不正确"), apiKey),

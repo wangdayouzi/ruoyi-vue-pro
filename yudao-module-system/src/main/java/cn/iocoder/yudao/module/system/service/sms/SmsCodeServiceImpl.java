@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.system.dal.mysql.sms.SmsCodeMapper;
 import cn.iocoder.yudao.module.system.dal.redis.sms.SmsCodeRedisDAO;
 import cn.iocoder.yudao.module.system.enums.sms.SmsSceneEnum;
 import cn.iocoder.yudao.module.system.framework.sms.config.SmsCodeProperties;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -73,16 +74,9 @@ public class SmsCodeServiceImpl implements SmsCodeService {
         if (lastSmsCode != null && ObjUtil.notEqual(lastSmsCode.getScene(), scene)) { // 最后一条是其它场景，才需要单独查询本场景
             lastSceneSmsCode = smsCodeMapper.selectLastByMobile(mobile, null, scene);
         }
-        if (lastSceneSmsCode != null
-                && LocalDateTimeUtil.between(lastSceneSmsCode.getCreateTime(), LocalDateTime.now()).toMillis()
-                        < smsCodeProperties.getSendFrequency().toMillis()) { // 发送过于频繁
-            throw exception(SMS_CODE_SEND_TOO_FAST);
-        }
+        validateSendFrequency(lastSceneSmsCode);
         // 2. 校验当天发送上限：按手机号计数，不区分场景，避免切换场景绕过
-        if (lastSmsCode != null && isToday(lastSmsCode.getCreateTime()) // 必须是今天，才能计算超过当天的上限
-                && lastSmsCode.getTodayIndex() >= smsCodeProperties.getSendMaximumQuantityPerDay()) { // 超过当天发送的上限。
-            throw exception(SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_DAY);
-        }
+        validateSendMaximumQuantityPerDay(lastSmsCode);
         // 3. 校验 IP 跨手机号的发送数量，手机号校验通过后才占用额度：先占当日额度，再占当前小时额度
         LocalDateTime now = LocalDateTime.now();
         if (!smsCodeRedisDAO.tryReserveSendIpDayCount(ip, now, smsCodeProperties.getSendMaximumQuantityPerIpPerDay())) {
@@ -102,6 +96,33 @@ public class SmsCodeServiceImpl implements SmsCodeService {
                 .createIp(ip).used(false).build();
         smsCodeMapper.insert(newSmsCode);
         return code;
+    }
+
+    /**
+     * 校验同手机号、同场景的发送间隔
+     *
+     * @param lastSceneSmsCode 本场景的最后一条验证码，为空表示未发送过
+     */
+    @VisibleForTesting
+    void validateSendFrequency(SmsCodeDO lastSceneSmsCode) {
+        if (lastSceneSmsCode != null
+                && LocalDateTimeUtil.between(lastSceneSmsCode.getCreateTime(), LocalDateTime.now()).toMillis()
+                        < smsCodeProperties.getSendFrequency().toMillis()) { // 发送过于频繁
+            throw exception(SMS_CODE_SEND_TOO_FAST);
+        }
+    }
+
+    /**
+     * 校验同手机号当天的发送上限
+     *
+     * @param lastSmsCode 不区分场景的最后一条验证码，为空表示未发送过
+     */
+    @VisibleForTesting
+    void validateSendMaximumQuantityPerDay(SmsCodeDO lastSmsCode) {
+        if (lastSmsCode != null && isToday(lastSmsCode.getCreateTime()) // 必须是今天，才能计算超过当天的上限
+                && lastSmsCode.getTodayIndex() >= smsCodeProperties.getSendMaximumQuantityPerDay()) { // 超过当天发送的上限。
+            throw exception(SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_DAY);
+        }
     }
 
     @Override
@@ -131,7 +152,8 @@ public class SmsCodeServiceImpl implements SmsCodeService {
      * @param scene 发送场景
      * @return 校验通过的验证码记录
      */
-    private SmsCodeDO validateSmsCode0(String mobile, String code, Integer scene) {
+    @VisibleForTesting
+    SmsCodeDO validateSmsCode0(String mobile, String code, Integer scene) {
         // 1. 获得最后一个验证码，只有最后一个验证码有效，避免错误次数分散到历史验证码上
         SmsCodeDO lastSmsCode = smsCodeMapper.selectLastByMobile(mobile, null, scene);
         // 2.1 若验证码不存在，抛出异常

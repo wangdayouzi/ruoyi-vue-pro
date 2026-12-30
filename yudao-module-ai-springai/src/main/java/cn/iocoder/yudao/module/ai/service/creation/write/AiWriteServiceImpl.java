@@ -27,6 +27,7 @@ import cn.iocoder.yudao.module.ai.service.requestlog.advisor.AiRequestLogAdvisor
 import cn.iocoder.yudao.module.ai.service.requestlog.dto.AiRequestLogCreateReqDTO;
 import cn.iocoder.yudao.module.ai.util.AiChatUtils;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -36,6 +37,7 @@ import org.springframework.ai.chat.model.StreamingChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
@@ -53,16 +55,17 @@ import static cn.iocoder.yudao.module.ai.enums.ErrorCodeConstants.*;
  * @author xiaoxin
  */
 @Service
+@Validated
 @Slf4j
 public class AiWriteServiceImpl implements AiWriteService {
+
+    @Resource
+    private AiWriteMapper writeMapper;
 
     @Resource
     private AiModelService modalService;
     @Resource
     private AiRequestLogService requestLogService;
-
-    @Resource
-    private AiWriteMapper writeMapper;
 
     @Override
     public Flux<CommonResult<AiWriteGenerateRespVO>> generateWriteContent(AiWriteGenerateReqVO generateReqVO,
@@ -129,7 +132,8 @@ public class AiWriteServiceImpl implements AiWriteService {
      * @param modelId 模型编号
      * @return 模型
      */
-    private AiModelDO validateChatModel(Long modelId) {
+    @VisibleForTesting
+    AiModelDO validateChatModel(Long modelId) {
         AiModelDO model = modalService.validateModel(modelId);
         if (ObjUtil.notEqual(model.getType(), AiModelTypeEnum.CHAT.getType())) {
             throw exception(MODEL_USE_TYPE_ERROR);
@@ -290,7 +294,8 @@ public class AiWriteServiceImpl implements AiWriteService {
     /**
      * 校验写作记录存在
      */
-    private void validateWriteExists(Long id) {
+    @VisibleForTesting
+    void validateWriteExists(Long id) {
         if (writeMapper.selectById(id) == null) {
             throw exception(WRITE_NOT_EXISTS);
         }

@@ -2,7 +2,6 @@ package cn.iocoder.yudao.module.crm.service.contract;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.collection.ListUtil;
-import cn.hutool.core.lang.Assert;
 import cn.hutool.core.util.ObjUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.number.MoneyUtils;
@@ -32,6 +31,7 @@ import cn.iocoder.yudao.module.crm.service.permission.bo.CrmPermissionTransferRe
 import cn.iocoder.yudao.module.crm.service.product.CrmProductService;
 import cn.iocoder.yudao.module.crm.service.receivable.CrmReceivableService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
 import com.mzt.logapi.service.impl.DiffParseFunction;
 import com.mzt.logapi.starter.annotation.LogRecord;
@@ -138,7 +138,6 @@ public class CrmContractServiceImpl implements CrmContractService {
             success = CRM_CONTRACT_UPDATE_SUCCESS)
     @CrmPermission(bizType = CrmBizTypeEnum.CRM_CONTRACT, bizId = "#updateReqVO.id", level = CrmPermissionLevelEnum.WRITE)
     public void updateContract(CrmContractSaveReqVO updateReqVO) {
-        Assert.notNull(updateReqVO.getId(), "合同编号不能为空");
         updateReqVO.setOwnerUserId(null); // 不允许更新的字段
         // 1.1 校验存在
         CrmContractDO oldContract = validateContractExists(updateReqVO.getId());
@@ -192,7 +191,8 @@ public class CrmContractServiceImpl implements CrmContractService {
      *
      * @param reqVO 请求
      */
-    private void validateRelationDataExists(CrmContractSaveReqVO reqVO) {
+    @VisibleForTesting
+    void validateRelationDataExists(CrmContractSaveReqVO reqVO) {
         // 1. 校验客户
         if (reqVO.getCustomerId() != null) {
             customerService.validateCustomer(reqVO.getCustomerId());
@@ -220,7 +220,8 @@ public class CrmContractServiceImpl implements CrmContractService {
      * @param list 产品项
      * @return 合同产品列表，已计算每项的总计价格
      */
-    private List<CrmContractProductDO> validateContractProducts(List<CrmContractSaveReqVO.Product> list) {
+    @VisibleForTesting
+    List<CrmContractProductDO> validateContractProducts(List<CrmContractSaveReqVO.Product> list) {
         // 1. 校验产品存在
         productService.validateProductList(convertSet(list, CrmContractSaveReqVO.Product::getProductId));
         // 2. 转化为 CrmContractProductDO 列表
@@ -276,7 +277,8 @@ public class CrmContractServiceImpl implements CrmContractService {
      * @param id 合同编号
      * @return 合同
      */
-    private CrmContractDO validateContractExists(Long id) {
+    @VisibleForTesting
+    CrmContractDO validateContractExists(Long id) {
         CrmContractDO contract = contractMapper.selectById(id);
         if (contract == null) {
             throw exception(CONTRACT_NOT_EXISTS);

@@ -27,7 +27,7 @@ import cn.iocoder.yudao.module.ai.service.safety.AiSensitiveWordConfigService;
 import cn.iocoder.yudao.module.ai.service.sandbox.AiSandboxInstanceService;
 import cn.iocoder.yudao.module.ai.service.session.AiSessionMessageService;
 import cn.iocoder.yudao.module.ai.service.session.AiSessionService;
-import cn.iocoder.yudao.module.ai.service.session.bo.AiSessionSubAgentChainBO;
+import cn.iocoder.yudao.module.ai.service.session.bo.AiSessionSubAgentChainRespBO;
 import cn.iocoder.yudao.module.ai.service.session.runtime.AiSessionStreamContractScenario.Actual;
 import cn.iocoder.yudao.module.ai.service.session.runtime.AiSessionStreamContractScenario.RequestMessage;
 import cn.iocoder.yudao.module.ai.service.session.runtime.AiSessionStreamContractScenario.RequestToolCall;
@@ -99,11 +99,29 @@ import static org.mockito.Mockito.when;
  */
 public class AiSessionStreamContractTest extends BaseMockitoUnitTest {
 
+    /**
+     * 租户编号
+     */
     private static final Long TENANT_ID = 1L;
+    /**
+     * 消息编号
+     */
     private static final Long MESSAGE_ID = 1024L;
+    /**
+     * Agent 编号
+     */
     private static final Long AGENT_ID = 1L;
+    /**
+     * 会话编号
+     */
     private static final Long SESSION_ID = 10L;
+    /**
+     * 用户编号
+     */
     private static final Long USER_ID = 100L;
+    /**
+     * 结果流的记录编号
+     */
     private static final StreamMessageId RECORD_ID = new StreamMessageId(1, 0);
 
     @InjectMocks
@@ -165,7 +183,7 @@ public class AiSessionStreamContractTest extends BaseMockitoUnitTest {
                 .setId(MESSAGE_ID).setRole(AiSessionMessageRoleEnum.ASSISTANT.getRole())
                 .setStatus(AiSessionMessageStatusEnum.GENERATING.getStatus()));
         lenient().when(sessionMessageService.updateGeneratingAssistantMessage(any())).thenReturn(true);
-        lenient().when(sessionService.getSubAgentChain(any())).thenReturn(new AiSessionSubAgentChainBO().setDepth(0).setRootSessionId(SESSION_ID));
+        lenient().when(sessionService.getSubAgentChain(any())).thenReturn(new AiSessionSubAgentChainRespBO().setDepth(0).setRootSessionId(SESSION_ID));
         lenient().when(sessionService.consumeSubAgentNoticeList(any(), any())).thenReturn(Collections.emptyList());
         // 上下文压缩使用真实组件
         AiSessionCompactor sessionCompactor = new AiSessionCompactor();
@@ -229,8 +247,6 @@ public class AiSessionStreamContractTest extends BaseMockitoUnitTest {
                 AiSessionStreamContractScenario.toPrettyString(normalized));
     }
 
-    // ========== 引擎适配：工具、假模型、请求规整 ==========
-
     private List<AiToolProvider> buildToolProviders(AiSessionStreamContractScenario scenario, Actual actual) {
         List<AiToolProvider> providers = new ArrayList<>();
         if (CollUtil.isNotEmpty(scenario.getTools())) {
@@ -277,8 +293,17 @@ public class AiSessionStreamContractTest extends BaseMockitoUnitTest {
      */
     private static class ScriptedModel implements StreamingChatModel {
 
+        /**
+         * 契约场景
+         */
         private final AiSessionStreamContractScenario scenario;
+        /**
+         * 实际产生的结果
+         */
         private final Actual actual;
+        /**
+         * 当前的请求序号
+         */
         private final AtomicInteger requestIndex = new AtomicInteger();
 
         private ScriptedModel(AiSessionStreamContractScenario scenario, Actual actual) {
@@ -374,8 +399,6 @@ public class AiSessionStreamContractTest extends BaseMockitoUnitTest {
         Collections.sort(names);
         return names;
     }
-
-    // ========== 结果采集：与引擎无关 ==========
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void collectEvents(Actual actual) {

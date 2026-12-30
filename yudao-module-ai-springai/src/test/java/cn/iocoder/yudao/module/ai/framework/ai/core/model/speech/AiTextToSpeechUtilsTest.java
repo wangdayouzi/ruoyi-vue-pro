@@ -30,7 +30,13 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class AiTextToSpeechUtilsTest {
 
+    /**
+     * 测试用的最小语速
+     */
     private static final BigDecimal MIN = new BigDecimal("0.5");
+    /**
+     * 测试用的最大语速
+     */
     private static final BigDecimal MAX = new BigDecimal("2");
 
     @Test
@@ -153,8 +159,6 @@ public class AiTextToSpeechUtilsTest {
         assertThrows(IllegalStateException.class, () -> AiTextToSpeechUtils.download("ftp://example.com/a.wav", "wav", Duration.ofSeconds(1), 1024));
     }
 
-    // ========== 传输层 ==========
-
     @Test
     public void testBuildWebClient_activeConnectorNoRetryNoRedirect() {
         // 检查 WebClient 实际使用的连接器：Reactor Netty，且关闭了"TCP 中断后重发一次"、不跟随重定向
@@ -184,7 +188,7 @@ public class AiTextToSpeechUtilsTest {
         }
     }
 
-    // ========== live 冒烟的本地保护（不发起任何付费调用） ==========
+    // live 冒烟的本地保护（不发起任何付费调用）
 
     @Test
     public void testLiveSmoke_prepareOutputDir(@TempDir Path temp) throws Exception {

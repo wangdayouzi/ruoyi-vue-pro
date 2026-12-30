@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.common.validation.InEnum;
 import cn.iocoder.yudao.module.bpm.enums.task.BpmProcessInstanceStatusEnum;
 import cn.iocoder.yudao.module.oa.enums.vehicle.OaVehicleReturnStatusEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -22,11 +23,11 @@ public class OaVehicleApplyPageReqVO extends PageParam {
     @Schema(description = "车牌号", example = "沪A12345")
     private String vehicleNo;
 
-    @Schema(description = "审批状态", example = "-1")
+    @Schema(description = "审批状态，参见 BpmProcessInstanceStatusEnum 枚举", example = "-1")
     @InEnum(value = BpmProcessInstanceStatusEnum.class, message = "审批状态必须是 {value}")
     private Integer status;
 
-    @Schema(description = "还车状态", example = "0")
+    @Schema(description = "还车状态，参见 OaVehicleReturnStatusEnum 枚举", example = "0")
     @InEnum(value = OaVehicleReturnStatusEnum.class, message = "还车状态必须是 {value}")
     private Integer returnStatus;
 
@@ -35,6 +36,7 @@ public class OaVehicleApplyPageReqVO extends PageParam {
 
     @Schema(description = "创建时间", example = "[\"2026-09-14 00:00:00\", \"2026-09-14 23:59:59\"]")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "创建时间范围格式不正确")
     private LocalDateTime[] createTime;
 
 }

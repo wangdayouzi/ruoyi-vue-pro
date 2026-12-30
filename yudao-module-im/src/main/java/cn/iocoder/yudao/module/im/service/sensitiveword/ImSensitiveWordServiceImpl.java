@@ -15,14 +15,15 @@ import cn.iocoder.yudao.module.im.dal.dataobject.sensitiveword.ImSensitiveWordDO
 import cn.iocoder.yudao.module.im.dal.mysql.sensitiveword.ImSensitiveWordMapper;
 import com.github.houbb.sensitive.word.bs.SensitiveWordBs;
 import com.github.houbb.sensitive.word.support.allow.WordAllows;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import lombok.AllArgsConstructor;
 import lombok.Data;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -52,8 +53,10 @@ public class ImSensitiveWordServiceImpl implements ImSensitiveWordService {
      */
     private static final Long SINGLE_TENANT_CACHE_KEY = 0L;
 
-    @Value("${yudao.tenant.enable:true}")
-    private boolean tenantEnable = true;
+    /**
+     * 是否开启多租户，由 {@link #init()} 初始化，业务线程和缓存的异步刷新线程共用
+     */
+    private boolean tenantEnable;
 
     @Resource
     private ImSensitiveWordMapper sensitiveWordMapper;
@@ -107,6 +110,11 @@ public class ImSensitiveWordServiceImpl implements ImSensitiveWordService {
                 }
 
             });
+
+    @PostConstruct
+    public void init() {
+        tenantEnable = TenantUtils.isTenantEnable();
+    }
 
     @Override
     public void validateText(String text) {
@@ -223,7 +231,8 @@ public class ImSensitiveWordServiceImpl implements ImSensitiveWordService {
     /**
      * 校验敏感词存在
      */
-    private void validateSensitiveWordExists(Long id) {
+    @VisibleForTesting
+    void validateSensitiveWordExists(Long id) {
         if (sensitiveWordMapper.selectById(id) == null) {
             throw exception(SENSITIVE_WORD_NOT_EXISTS);
         }
@@ -232,7 +241,8 @@ public class ImSensitiveWordServiceImpl implements ImSensitiveWordService {
     /**
      * 校验敏感词唯一（修改时排除自身）
      */
-    private void validateSensitiveWordUnique(Long id, String word) {
+    @VisibleForTesting
+    void validateSensitiveWordUnique(Long id, String word) {
         ImSensitiveWordDO sensitiveWord = sensitiveWordMapper.selectByWord(word);
         if (sensitiveWord == null) {
             return;

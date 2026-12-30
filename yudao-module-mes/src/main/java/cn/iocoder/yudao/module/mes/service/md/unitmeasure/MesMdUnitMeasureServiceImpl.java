@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.mes.service.md.unitmeasure;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.mes.controller.admin.md.unitmeasure.vo.MesMdUnitMeasurePageReqVO;
@@ -15,6 +16,7 @@ import cn.iocoder.yudao.module.mes.service.qc.iqc.MesQcIqcLineService;
 import cn.iocoder.yudao.module.mes.service.qc.oqc.MesQcOqcLineService;
 import cn.iocoder.yudao.module.mes.service.qc.rqc.MesQcRqcLineService;
 import cn.iocoder.yudao.module.mes.service.qc.template.MesQcTemplateIndicatorService;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -46,19 +48,14 @@ public class MesMdUnitMeasureServiceImpl implements MesMdUnitMeasureService {
     @Lazy // 延迟加载，避免循环依赖
     private MesProTaskIssueService taskIssueService;
     @Resource
-    @Lazy
     private MesQcTemplateIndicatorService templateIndicatorService;
     @Resource
-    @Lazy
     private MesQcIqcLineService iqcLineService;
     @Resource
-    @Lazy
     private MesQcOqcLineService oqcLineService;
     @Resource
-    @Lazy
     private MesQcIpqcLineService ipqcLineService;
     @Resource
-    @Lazy
     private MesQcRqcLineService rqcLineService;
 
     @Override
@@ -116,19 +113,29 @@ public class MesMdUnitMeasureServiceImpl implements MesMdUnitMeasureService {
         unitMeasureMapper.deleteById(id);
     }
 
-    /**
-     * 校验计量单位存在
-     */
-    private void validateUnitMeasureExists(Long id) {
+    @Override
+    public void validateUnitMeasureExists(Long id) {
         if (unitMeasureMapper.selectById(id) == null) {
             throw exception(MD_UNIT_MEASURE_NOT_EXISTS);
+        }
+    }
+
+    @Override
+    public void validateUnitMeasureExistsAndEnable(Long id) {
+        MesMdUnitMeasureDO unitMeasure = unitMeasureMapper.selectById(id);
+        if (unitMeasure == null) {
+            throw exception(MD_UNIT_MEASURE_NOT_EXISTS);
+        }
+        if (CommonStatusEnum.isDisable(unitMeasure.getStatus())) {
+            throw exception(MD_UNIT_MEASURE_IS_DISABLE);
         }
     }
 
     /**
      * 校验计量单位编码唯一
      */
-    private void validateUnitMeasureCodeUnique(Long id, String code) {
+    @VisibleForTesting
+    void validateUnitMeasureCodeUnique(Long id, String code) {
         MesMdUnitMeasureDO unitMeasure = unitMeasureMapper.selectByCode(code);
         if (unitMeasure == null) {
             return;
@@ -150,7 +157,7 @@ public class MesMdUnitMeasureServiceImpl implements MesMdUnitMeasureService {
 
     @Override
     public List<MesMdUnitMeasureDO> getUnitMeasureListByStatus(Integer status) {
-        return unitMeasureMapper.selectListByStatus(status);
+        return status == null ? unitMeasureMapper.selectList() : unitMeasureMapper.selectListByStatus(status);
     }
 
     @Override

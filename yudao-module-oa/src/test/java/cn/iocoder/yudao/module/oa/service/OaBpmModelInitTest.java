@@ -28,8 +28,17 @@ import static org.junit.jupiter.api.Assertions.*;
 @Slf4j
 public class OaBpmModelInitTest {
 
+    /**
+     * 本地后端管理接口地址
+     */
     private static final String BASE_URL = "http://127.0.0.1:48080/admin-api";
+    /**
+     * 租户编号
+     */
     private static final Long TENANT_ID = 1L;
+    /**
+     * 用户编号
+     */
     private static final Long USER_ID = 1L;
 
     private static final String TOKEN = "test" + USER_ID; // 本地默认 mockSecret 为 test，后缀为模拟用户编号，不是真实登录令牌
@@ -203,11 +212,11 @@ public class OaBpmModelInitTest {
                 assertNotNull(definition, "未找到生效的流程定义，请检查模型是否已发布或被挂起");
                 assertEquals(model.getStr("key"), definition.getStr("key"));
                 assertNotNull(definition.getStr("id"));
-                log.info("[initModel][流程初始化成功，文件：{}，模型编号：{}，流程定义编号：{}]",
+                log.info("[initModel][流程初始化成功，文件({})，模型编号({})，流程定义编号({})]",
                         fileName, modelId, definition.getStr("id"));
             }
         } catch (RuntimeException | AssertionError ex) {
-            log.error("[initModel][流程初始化失败，文件：{}]", fileName, ex);
+            log.error("[initModel][流程初始化失败，文件({})]", fileName, ex);
             throw ex;
         }
     }

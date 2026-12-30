@@ -16,6 +16,7 @@ import cn.iocoder.yudao.module.infra.framework.file.core.client.FileClient;
 import cn.iocoder.yudao.module.infra.framework.file.core.client.FileClientConfig;
 import cn.iocoder.yudao.module.infra.framework.file.core.client.FileClientFactory;
 import cn.iocoder.yudao.module.infra.framework.file.core.enums.FileStorageEnum;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import jakarta.annotation.Resource;
@@ -44,6 +45,9 @@ import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_CONFIG
 @Validated
 public class FileConfigServiceImpl implements FileConfigService {
 
+    /**
+     * 主配置在 {@link #clientCache} 中的缓存编号
+     */
     private static final Long CACHE_MASTER_ID = 0L;
 
     /**
@@ -192,7 +196,8 @@ public class FileConfigServiceImpl implements FileConfigService {
      * @param id 配置编号
      * @return 文件配置
      */
-    private FileConfigDO validateFileConfigExists(Long id) {
+    @VisibleForTesting
+    FileConfigDO validateFileConfigExists(Long id) {
         FileConfigDO config = fileConfigMapper.selectById(id);
         if (config == null) {
             throw exception(FILE_CONFIG_NOT_EXISTS);

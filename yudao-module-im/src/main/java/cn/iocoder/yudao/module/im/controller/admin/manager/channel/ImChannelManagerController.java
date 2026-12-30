@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.common.validation.InEnum;
 import cn.iocoder.yudao.module.im.controller.admin.manager.channel.vo.channel.ImChannelPageReqVO;
 import cn.iocoder.yudao.module.im.controller.admin.manager.channel.vo.channel.ImChannelRespVO;
 import cn.iocoder.yudao.module.im.controller.admin.manager.channel.vo.channel.ImChannelSaveReqVO;
@@ -16,7 +17,14 @@ import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
@@ -73,9 +81,12 @@ public class ImChannelManagerController {
     }
 
     @GetMapping("/simple-list")
-    @Operation(summary = "查询频道精简列表")
-    public CommonResult<List<ImChannelRespVO>> getSimpleChannelList() {
-        List<ImChannelDO> list = channelService.getChannelListByStatus(CommonStatusEnum.ENABLE.getStatus());
+    @Operation(summary = "查询频道精简列表", description = "默认包含启用和停用的频道，可按状态筛选，主要用于前端的下拉选项")
+    @Parameter(name = "status", description = "状态，参见 CommonStatusEnum 枚举", example = "0")
+    public CommonResult<List<ImChannelRespVO>> getSimpleChannelList(
+            @RequestParam(value = "status", required = false) @InEnum(CommonStatusEnum.class) Integer status) {
+        List<ImChannelDO> list = status != null ? channelService.getChannelListByStatus(status)
+                : channelService.getChannelList();
         return success(BeanUtils.toBean(list, ImChannelRespVO.class));
     }
 

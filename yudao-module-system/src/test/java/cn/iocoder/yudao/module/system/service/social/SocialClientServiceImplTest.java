@@ -24,6 +24,8 @@ import com.binarywang.spring.starter.wxjava.miniapp.properties.WxMaProperties;
 import com.binarywang.spring.starter.wxjava.mp.properties.WxMpProperties;
 import com.xkcoding.justauth.autoconfigure.JustAuthProperties;
 import jakarta.annotation.Resource;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Validation;
 import me.chanjar.weixin.common.bean.WxJsapiSignature;
 import me.chanjar.weixin.common.error.WxError;
 import me.chanjar.weixin.common.error.WxErrorException;
@@ -46,6 +48,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.validation.beanvalidation.MethodValidationPostProcessor;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -316,7 +319,8 @@ public class SocialClientServiceImplTest extends BaseDbUnitTest {
             assertAuthFailure(() -> socialClientService.getAuthorizeUrl(qq, userType, redirectUri));
             assertAuthFailure(() -> socialClientService.getAuthUser(qq, userType, "C1", "S1", redirectUri));
         }
-        // 调用并断言：正常回调地址不受影响
+
+        // 调用，并断言：正常回调地址不受影响
         assertEquals(REDIRECT_URI, getQueryParam(socialClientService.getAuthorizeUrl(qq, userType, REDIRECT_URI),
                 "redirect_uri"));
     }
@@ -332,8 +336,9 @@ public class SocialClientServiceImplTest extends BaseDbUnitTest {
         Object factory = ReflectUtil.getFieldValue(socialClientService, "authRequestFactory");
         ReflectUtil.setFieldValue(socialClientService, "authRequestFactory", null);
         try {
-            // 调用并断言
+            // 调用，并断言：没有可用的社交类型
             assertTrue(socialClientService.getAvailableSocialTypeList(UserTypeEnum.MEMBER.getValue()).isEmpty());
+            // 调用，并断言异常：构建授权请求时提示社交登录未启用
             assertServiceException(() -> socialClientService.buildAuthRequest(SocialTypeEnum.QQ.getType(),
                     UserTypeEnum.MEMBER.getValue(), null), SOCIAL_USER_AUTH_FAILURE, "社交登录未启用");
         } finally {
@@ -399,8 +404,6 @@ public class SocialClientServiceImplTest extends BaseDbUnitTest {
                 .setPublicKey(publicKey ? "db-public-key" : ""));
     }
 
-    // =================== 微信公众号独有 ===================
-
     @Test
     public void testCreateWxMpJsapiSignature() throws WxErrorException {
         // 准备参数
@@ -461,8 +464,6 @@ public class SocialClientServiceImplTest extends BaseDbUnitTest {
         assertEquals(client.getClientId(), result.getWxMpConfigStorage().getAppId());
         assertEquals(client.getClientSecret(), result.getWxMpConfigStorage().getSecret());
     }
-
-    // =================== 微信小程序独有 ===================
 
     @Test
     public void testGetWxMaPhoneNumberInfo_success() throws WxErrorException {
@@ -543,8 +544,6 @@ public class SocialClientServiceImplTest extends BaseDbUnitTest {
         assertEquals(client.getClientSecret(), result.getWxMaConfig().getSecret());
     }
 
-    // =================== 客户端管理 ===================
-
     @Test
     public void testCreateSocialClient_success() {
         // 准备参数
@@ -561,6 +560,23 @@ public class SocialClientServiceImplTest extends BaseDbUnitTest {
         // 校验记录的属性是否正确
         SocialClientDO socialClient = socialClientMapper.selectById(socialClientId);
         assertPojoEquals(reqVO, socialClient, "id");
+    }
+
+    @Test
+    public void testCreateSocialClient_validateFail() {
+        // 准备参数：必填字段为空
+        SocialClientSaveReqVO reqVO = new SocialClientSaveReqVO();
+        // mock 方法：参数校验由 Spring 代理触发
+        MethodValidationPostProcessor processor = new MethodValidationPostProcessor();
+        processor.setValidator(Validation.buildDefaultValidatorFactory().getValidator());
+        processor.afterPropertiesSet();
+        SocialClientService proxyService = (SocialClientService) processor.postProcessAfterInitialization(
+                new SocialClientServiceImpl(), "socialClientService");
+
+        // 调用，并断言异常
+        assertThrows(ConstraintViolationException.class, () -> proxyService.createSocialClient(reqVO));
+        // 断言：没有新增
+        assertEquals(0, socialClientMapper.selectCount());
     }
 
     @Test
@@ -665,8 +681,6 @@ public class SocialClientServiceImplTest extends BaseDbUnitTest {
         assertEquals(1, pageResult.getList().size());
         assertPojoEquals(dbSocialClient, pageResult.getList().get(0));
     }
-
-    // =================== 微信小程序订单发货 ===================
 
     @BeforeAll
     public static void setUpUploadShippingBackoff() {

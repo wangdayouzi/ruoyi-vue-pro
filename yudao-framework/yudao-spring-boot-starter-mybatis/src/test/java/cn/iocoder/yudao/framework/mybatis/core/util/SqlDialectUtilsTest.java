@@ -90,8 +90,6 @@ public class SqlDialectUtilsTest {
         new SpringUtil().postProcessBeanFactory(originBeanFactory);
     }
 
-    // ========== SQL 片段 ==========
-
     @Test
     public void testFormatDate() {
         assertEquals("DATE_FORMAT(create_time, '%Y-%m-%d')", SqlDialectUtils.formatDate(Dialect.ORIGINAL, "create_time"));
@@ -377,8 +375,6 @@ public class SqlDialectUtilsTest {
         }
     }
 
-    // ========== 逗号分隔列表 ==========
-
     @Test
     public void testFindInSetColumn() {
         // 原有片段保持不变，不追加 <> 0
@@ -495,8 +491,6 @@ public class SqlDialectUtilsTest {
         }
     }
 
-    // ========== JSON 数组 ==========
-
     @Test
     public void testJsonArrayContains() {
         // 原有片段：保持原有 JSON_CONTAINS
@@ -557,7 +551,7 @@ public class SqlDialectUtilsTest {
         assertFalse(sqlServer.contains("sql:column"), sqlServer);
         // H2：与 Oracle 共用拼装，使用 H2 专用的正则（Java 正则的占有量词），不使用 Oracle 的正则；INSTR 为 H2 的兼容函数
         String h2 = SqlDialectUtils.jsonArrayContains(Dialect.H2, "t.label_ids", true);
-        assertEquals("^ *+\\[ *+(?:(?:0|-?[1-9][0-9]{0,18}|null) *+(?:, *+(?:0|-?[1-9][0-9]{0,18}|null) *+)*+)?\\] *+$",
+        assertEquals("^ *+\\[ *+(?:(?:0|-?[1-9][0-9]{00,18}|null) *+(?:, *+(?:0|-?[1-9][0-9]{00,18}|null) *+)*+)?\\] *+$",
                 SqlDialectUtils.H2_LONG_ARRAY_PATTERN);
         assertEquals("(REGEXP_LIKE(REPLACE(REPLACE(REPLACE(t.label_ids, CHR(9), ' '), CHR(10), ' '), CHR(13), ' '), '"
                         + SqlDialectUtils.H2_LONG_ARRAY_PATTERN + "')"
@@ -962,8 +956,6 @@ public class SqlDialectUtilsTest {
         assertEquals(Dialect.POSTGRESQL, SqlDialectUtils.getJsonDialect());
     }
 
-    // ========== 行数限制 ==========
-
     @Test
     public void testLimitRows() {
         assertEquals("LIMIT 1", SqlDialectUtils.limitRows(Dialect.ORIGINAL, 1, false));
@@ -1010,8 +1002,6 @@ public class SqlDialectUtilsTest {
             assertThrows(IllegalArgumentException.class, () -> SqlDialectUtils.limitParam(dialect, null, true));
         }
     }
-
-    // ========== 分批删除 ==========
 
     @Test
     public void testDeleteBatchByLessThan() {
@@ -1069,8 +1059,6 @@ public class SqlDialectUtilsTest {
             assertNotNull(CCJSqlParserUtil.parse(unorderedSql), dialect + " " + unorderedSql);
         }
     }
-
-    // ========== HTML 标签 ==========
 
     @Test
     public void testStripHtmlTags() {
@@ -1177,8 +1165,6 @@ public class SqlDialectUtilsTest {
         }
     }
 
-    // ========== LIKE 转义 ==========
-
     @Test
     public void testEscapeLike_wildcardsWithEscapeCharFirst() {
         // 先转义转义符本身，原文中的 ! 不会与后续生成的 !% 混淆
@@ -1230,8 +1216,6 @@ public class SqlDialectUtilsTest {
             jdbcUtils.verify(JdbcUtils::getDbType, times(3));
         }
     }
-
-    // ========== 布尔 ==========
 
     @Test
     public void testIsTrue() {
@@ -1382,8 +1366,6 @@ public class SqlDialectUtilsTest {
                 + " FROM cms_mailbox WHERE deleted = 0 AND site_id = ? GROUP BY type_id", normalize(boundSql.getSql()));
         assertParameters(boundSql, "siteId");
     }
-
-    // ========== 日期运算 ==========
 
     // DONE @AI：是不是融合到一个 SqlDialectUtilsTest 单测里；（已合并：原 SqlDialectUtilsDateTest 的 9 个用例迁入本分段，
     // 同名的 JSqlParser 用例改名为 testDateFragments_parsedByJSqlParser，编号参数替换使用 bindIndexParams，原独立测试类已删除）
@@ -1664,8 +1646,6 @@ public class SqlDialectUtilsTest {
             assertNotNull(CCJSqlParserUtil.parse(bindIndexParams(update)), dbType + " " + set);
         }
     }
-
-    // ========== 方言识别 ==========
 
     @Test
     public void testResolveDialect_accepted() throws SQLException {
@@ -2328,8 +2308,6 @@ public class SqlDialectUtilsTest {
         assertTrue(causeMessages(ex).contains("不支持的数据库产品：SQLite"), causeMessages(ex));
     }
 
-    // ========== JSON 字段值 ==========
-
     @Test
     public void testJsonValue_original() {
         String x = "JSON_EXTRACT(t.model_values, '$.amount')";
@@ -2964,8 +2942,6 @@ public class SqlDialectUtilsTest {
         // 不断言连接次数：方言缓存为弱引用，本用例较长，GC 后可回收并重新识别；缓存行为由
         // testGetDialect_cachedPerDataSource 等专门用例验证
     }
-
-    // ========== 工具方法 ==========
 
     private static Dialect resolveJson(String productName, String url, int majorVersion) throws SQLException {
         return SqlDialectUtils.resolveJsonDialect(new FakeDataSource(productName, url, majorVersion).getMetaData());

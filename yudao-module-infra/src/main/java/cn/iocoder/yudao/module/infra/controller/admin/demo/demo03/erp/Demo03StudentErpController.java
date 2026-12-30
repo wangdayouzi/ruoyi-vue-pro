@@ -21,7 +21,14 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.util.List;
@@ -105,7 +112,7 @@ public class Demo03StudentErpController {
     @Operation(summary = "查询学生课程分页")
     @Parameter(name = "studentId", description = "学生编号")
     @PreAuthorize("@ss.hasPermission('infra:demo03-student:query')")
-    public CommonResult<PageResult<Demo03CourseDO>> getDemo03CoursePage(PageParam pageReqVO,
+    public CommonResult<PageResult<Demo03CourseDO>> getDemo03CoursePage(@Valid PageParam pageReqVO,
                                                                         @RequestParam("studentId") Long studentId) {
         return success(demo03StudentErpService.getDemo03CoursePage(pageReqVO, studentId));
     }
@@ -155,7 +162,7 @@ public class Demo03StudentErpController {
     @Operation(summary = "查询学生班级分页")
     @Parameter(name = "studentId", description = "学生编号")
     @PreAuthorize("@ss.hasPermission('infra:demo03-student:query')")
-    public CommonResult<PageResult<Demo03GradeDO>> getDemo03GradePage(PageParam pageReqVO,
+    public CommonResult<PageResult<Demo03GradeDO>> getDemo03GradePage(@Valid PageParam pageReqVO,
                                                                       @RequestParam("studentId") Long studentId) {
         return success(demo03StudentErpService.getDemo03GradePage(pageReqVO, studentId));
     }

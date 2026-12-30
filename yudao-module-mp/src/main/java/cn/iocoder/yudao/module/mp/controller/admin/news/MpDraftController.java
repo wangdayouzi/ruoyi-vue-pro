@@ -15,12 +15,24 @@ import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import me.chanjar.weixin.common.error.WxErrorException;
 import me.chanjar.weixin.mp.api.WxMpService;
-import me.chanjar.weixin.mp.bean.draft.*;
+import me.chanjar.weixin.mp.bean.draft.WxMpAddDraft;
+import me.chanjar.weixin.mp.bean.draft.WxMpDraftArticles;
+import me.chanjar.weixin.mp.bean.draft.WxMpDraftItem;
+import me.chanjar.weixin.mp.bean.draft.WxMpDraftList;
+import me.chanjar.weixin.mp.bean.draft.WxMpUpdateDraft;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.annotation.Resource;
+import jakarta.validation.Valid;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +58,7 @@ public class MpDraftController {
     @GetMapping("/page")
     @Operation(summary = "查询草稿分页")
     @PreAuthorize("@ss.hasPermission('mp:draft:query')")
-    public CommonResult<PageResult<WxMpDraftItem>> getDraftPage(MpDraftPageReqVO pageReqVO) {
+    public CommonResult<PageResult<WxMpDraftItem>> getDraftPage(@Valid MpDraftPageReqVO pageReqVO) {
         // 从公众号查询草稿箱
         WxMpService mpService = mpServiceFactory.getRequiredMpService(pageReqVO.getAccountId());
         WxMpDraftList draftList;

@@ -10,7 +10,10 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.time.LocalDateTime;
@@ -30,7 +33,7 @@ import java.util.Set;
 public class AdminUserDO extends TenantBaseDO {
 
     /**
-     * 用户ID
+     * 用户 ID
      */
     @TableId
     private Long id;
@@ -90,7 +93,7 @@ public class AdminUserDO extends TenantBaseDO {
      */
     private Integer status;
     /**
-     * 最后登录IP
+     * 最后登录 IP
      */
     private String loginIp;
     /**

@@ -15,10 +15,25 @@ import java.util.Map;
 @ExcelIgnoreUnannotated
 public class FmsLedgerDetailRespVO {
 
+    /**
+     * 行类型：期初余额
+     */
     public static final Integer ROW_TYPE_OPENING = 1;
+    /**
+     * 行类型：凭证
+     */
     public static final Integer ROW_TYPE_VOUCHER = 2;
+    /**
+     * 行类型：本期合计
+     */
     public static final Integer ROW_TYPE_PERIOD_TOTAL = 3;
+    /**
+     * 行类型：本年累计
+     */
     public static final Integer ROW_TYPE_YEAR_TOTAL = 4;
+    /**
+     * 行类型：期末余额
+     */
     public static final Integer ROW_TYPE_ENDING = 5;
 
     @Schema(description = "行类型：1 期初余额，2 凭证分录，3 本期合计，4 本年累计，5 期末余额（仅多栏账）", example = "2")
@@ -58,11 +73,11 @@ public class FmsLedgerDetailRespVO {
     @ExcelProperty("摘要")
     private String digest;
 
-    @Schema(description = "借方金额")
+    @Schema(description = "借方金额", example = "205.00")
     @ExcelProperty("借方")
     private BigDecimal debitAmount;
 
-    @Schema(description = "贷方金额")
+    @Schema(description = "贷方金额", example = "205.00")
     @ExcelProperty("贷方")
     private BigDecimal creditAmount;
 
@@ -70,20 +85,20 @@ public class FmsLedgerDetailRespVO {
     @ExcelProperty("方向")
     private String balanceDirection;
 
-    @Schema(description = "余额")
+    @Schema(description = "余额", example = "100.00")
     @ExcelProperty("余额")
     private BigDecimal balance;
 
-    @Schema(description = "借方数量")
+    @Schema(description = "借方数量", example = "10")
     private BigDecimal debitQuantity;
 
-    @Schema(description = "贷方数量")
+    @Schema(description = "贷方数量", example = "10")
     private BigDecimal creditQuantity;
 
-    @Schema(description = "结存数量")
+    @Schema(description = "结存数量", example = "10")
     private BigDecimal balanceQuantity;
 
-    @Schema(description = "单价")
+    @Schema(description = "单价", example = "20.50")
     private BigDecimal unitPrice;
 
     @Schema(description = "计量单位", example = "件")

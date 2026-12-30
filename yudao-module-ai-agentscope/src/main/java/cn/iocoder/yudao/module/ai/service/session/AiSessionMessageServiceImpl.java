@@ -38,13 +38,21 @@ import cn.iocoder.yudao.module.ai.util.AiAskQuestionUtils;
 import cn.iocoder.yudao.module.ai.util.AiSessionUtils;
 import cn.iocoder.yudao.module.ai.util.AiSubAgentUtils;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
@@ -80,7 +88,6 @@ public class AiSessionMessageServiceImpl implements AiSessionMessageService {
     private AiKnowledgeChunkService knowledgeChunkService;
     @Resource
     private AiKnowledgeDocumentService knowledgeDocumentService;
-
     @Resource
     private AiModelService modelService;
     @Resource
@@ -366,6 +373,7 @@ public class AiSessionMessageServiceImpl implements AiSessionMessageService {
      * @param answers 提交的回答
      * @return 整理后的回答（自定义回答去除首尾空白）
      */
+    @VisibleForTesting
     static List<AiSessionMessageDO.AskAnswer> validateAskAnswers(AiSessionMessageDO.Ask ask,
                                                                  List<AiSessionMessageAnswerReqVO.Answer> answers) {
         // 1. 回答与题目一一对应
@@ -831,8 +839,10 @@ public class AiSessionMessageServiceImpl implements AiSessionMessageService {
                 || executeTime == null || ObjUtil.notEqual(ask.getExecuteTime(), executeTime) || ask.getResult() != null) {
             return false;
         }
+
         // 2. 校验执行权：失去执行权的旧执行方不写入，按「结果未知」回放
         executionChecker.run();
+
         // 3. 写入结果：续接与之后的历史回放都按它还原，不重复执行
         ask.setResult(result);
         return sessionMessageMapper.updateByIdAndStatus(message.getId(), AiSessionMessageStatusEnum.SUCCESS.getStatus(),

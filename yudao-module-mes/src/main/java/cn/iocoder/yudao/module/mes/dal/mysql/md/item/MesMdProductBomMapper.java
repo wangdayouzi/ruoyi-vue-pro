@@ -11,7 +11,7 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * MES 产品BOM Mapper
+ * MES 产品 BOM Mapper
  *
  * @author 芋道源码
  */
@@ -31,10 +31,6 @@ public interface MesMdProductBomMapper extends BaseMapperX<MesMdProductBomDO> {
 
     default List<MesMdProductBomDO> selectListByItemIds(Collection<Long> itemIds) {
         return selectList(MesMdProductBomDO::getItemId, itemIds);
-    }
-
-    default List<MesMdProductBomDO> selectAll() {
-        return selectList();
     }
 
     default void deleteByItemId(Long itemId) {

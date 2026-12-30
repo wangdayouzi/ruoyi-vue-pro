@@ -15,7 +15,15 @@ import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
-import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.*;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetCodeRespVO;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetCopyReqVO;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetImportRespVO;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetPageReqVO;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetParamVerifyReqVO;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetRespVO;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetSaveReqVO;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetTestReqVO;
+import cn.iocoder.yudao.module.report.controller.admin.ajreport.dataset.vo.AjDataSetTestRespVO;
 import cn.iocoder.yudao.module.report.dal.dataobject.ajreport.dataset.AjDataSetDO;
 import cn.iocoder.yudao.module.report.dal.dataobject.ajreport.dataset.AjDataSetParamDO;
 import cn.iocoder.yudao.module.report.dal.dataobject.ajreport.dataset.AjDataSetTransformDO;
@@ -51,6 +59,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
 import com.mzt.logapi.starter.annotation.LogRecord;
 import jakarta.annotation.Resource;
@@ -61,7 +70,19 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.io.IOException;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -83,8 +104,8 @@ import static cn.iocoder.yudao.module.report.enums.LogRecordConstants.*;
  * 4. 编码唯一由应用层校验、删除为逻辑删除、保存时参数和转换按编号比对（diffList）分别新增、修改、删除
  *    （源是 set_code 唯一索引、物理删除、先删后插）
  *    为什么不对齐？同宿主约定
- * 5. 新增、修改 SQL 数据集时校验引用的数据源存在（源保存时不校验，取数时才报错）；导入、复制同源不校验
- *    为什么不对齐？保存时就提示数据源不存在，不用等到取数才发现
+ * 5. 新增、修改、导入 SQL 数据集时校验引用的数据源存在且开启（源保存时不校验，取数时才报错）；复制同源不校验
+ *    为什么不对齐？保存时就提示数据源不存在，不用等到取数才发现；关闭的数据源不能再被选用，已保存的数据集照常取数
  * 6. SQL 数据集的 ${参数} 改为 PreparedStatement 绑定值，参数值不再拼进语句（源是文本替换），规则见 {@link AjSqlTemplate}；
  *    旧模板的写法（引号里的参数、数字、in 列表）照常可用；校验脚本返回的条件片段需要把参数类型声明为 sql
  *    （沿用已有的开放类型字段，不改表）。带校验规则的参数改为或改离 sql 需要脚本权限，它决定脚本返回值会不会成为 SQL 结构，
@@ -163,21 +184,21 @@ public class AjDataSetServiceImpl implements AjDataSetService {
     private SecurityFrameworkService securityFrameworkService;
 
     @Resource
-    private AjScriptExecutor scriptExecutor;
-    @Resource
-    private AjDataSetResultCache dataSetResultCache;
-
-    @Resource
     private AdminUserApi adminUserApi;
     @Resource
     private PermissionApi permissionApi;
+
+    @Resource
+    private AjScriptExecutor scriptExecutor;
+    @Resource
+    private AjDataSetResultCache dataSetResultCache;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     @LogRecord(type = AJ_DATA_SET_TYPE, subType = AJ_DATA_SET_CREATE_SUB_TYPE, bizNo = "{{#dataSet.id}}",
             success = AJ_DATA_SET_CREATE_SUCCESS)
     public Long createDataSet(AjDataSetSaveReqVO createReqVO) {
-        // 1. 校验引用的数据源存在
+        // 1. 校验引用的数据源存在且开启
         validateDataSourceReference(createReqVO.getType(), createReqVO.getSourceCode());
 
         // 2. 插入数据集及其参数、转换
@@ -229,7 +250,7 @@ public class AjDataSetServiceImpl implements AjDataSetService {
         if (ObjUtil.notEqual(oldDataSet.getCode(), updateReqVO.getCode())) {
             throw exception(AJ_DATA_SET_IMMUTABLE);
         }
-        // 1.2 校验内容、引用的数据源存在
+        // 1.2 校验内容、引用的数据源存在且开启
         validateContent(updateReqVO.getType(), updateReqVO.getQuery());
         validateTransformStages(updateReqVO.getTransforms());
         validateDataSourceReference(updateReqVO.getType(), updateReqVO.getSourceCode());
@@ -306,10 +327,10 @@ public class AjDataSetServiceImpl implements AjDataSetService {
         AjDataSetDO source = validateDataSetExists(copyReqVO.getId());
         validateCodeUnique(copyReqVO.getCode());
         // 1.2 校验脚本权限：被复制的数据集含脚本时，复制等于新增一份脚本，需要脚本权限
-        List<AjDataSetSaveReqVO.Param> params = BeanUtils.toBean(dataSetParamMapper.selectListBySetCode(source.getCode()),
-                AjDataSetSaveReqVO.Param.class);
-        List<AjDataSetSaveReqVO.Transform> transforms = BeanUtils.toBean(dataSetTransformMapper.selectListBySetCode(source.getCode()),
-                AjDataSetSaveReqVO.Transform.class);
+        List<AjDataSetParamDO> sourceParams = dataSetParamMapper.selectListBySetCode(source.getCode());
+        List<AjDataSetSaveReqVO.Param> params = BeanUtils.toBean(sourceParams, AjDataSetSaveReqVO.Param.class);
+        List<AjDataSetTransformDO> sourceTransforms = dataSetTransformMapper.selectListBySetCode(source.getCode());
+        List<AjDataSetSaveReqVO.Transform> transforms = BeanUtils.toBean(sourceTransforms, AjDataSetSaveReqVO.Transform.class);
         if (containsScript(params, transforms)) {
             requireScriptPermission();
         }
@@ -337,7 +358,8 @@ public class AjDataSetServiceImpl implements AjDataSetService {
      * @param id 数据集编号，为空时按不存在处理
      * @return 数据集
      */
-    private AjDataSetDO validateDataSetExists(Long id) {
+    @VisibleForTesting
+    AjDataSetDO validateDataSetExists(Long id) {
         AjDataSetDO dataSet = id == null ? null : dataSetMapper.selectById(id);
         if (dataSet == null) {
             throw exception(AJ_DATA_SET_NOT_EXISTS);
@@ -350,25 +372,32 @@ public class AjDataSetServiceImpl implements AjDataSetService {
      *
      * @param setCode 数据集编码
      */
-    private void validateCodeUnique(String setCode) {
+    @VisibleForTesting
+    void validateCodeUnique(String setCode) {
         if (dataSetMapper.selectByCode(setCode) != null) {
             throw exception(AJ_DATA_SET_CODE_DUPLICATE);
         }
     }
 
     /**
-     * SQL 数据集引用的数据源必须存在（未删除；关闭的数据源同取数一样允许）；HTTP 数据集不需要数据源
+     * SQL 数据集引用的数据源必须存在且开启，修改时没有更换数据源也校验；HTTP 数据集不需要数据源。
+     * 只限制保存，已保存的数据集取数时仍允许数据源关闭
      */
-    private void validateDataSourceReference(String setType, String sourceCode) {
+    @VisibleForTesting
+    void validateDataSourceReference(String setType, String sourceCode) {
         if (AjDataSetTypeEnum.SQL.getType().equals(setType)) {
-            dataSourceService.getRequiredDataSourceByCode(sourceCode);
+            AjDataSourceDO dataSource = dataSourceService.getRequiredDataSourceByCode(sourceCode);
+            if (CommonStatusEnum.isDisable(dataSource.getStatus())) {
+                throw exception(AJ_DATA_SOURCE_DISABLED, dataSource.getName());
+            }
         }
     }
 
     /**
      * 参数、转换的编号在同一次提交里不能重复（新增项编号为空，不参与）
      */
-    private static <T> void validateChildIdsUnique(List<T> items, Function<T, Long> idFunc, String childName) {
+    @VisibleForTesting
+    static <T> void validateChildIdsUnique(List<T> items, Function<T, Long> idFunc, String childName) {
         Set<Long> ids = new HashSet<>();
         for (Long id : convertList(items, idFunc, Objects::nonNull)) {
             if (!ids.add(id)) {
@@ -376,8 +405,6 @@ public class AjDataSetServiceImpl implements AjDataSetService {
             }
         }
     }
-
-    // ==================== 子表（数据集参数） ====================
 
     /**
      * 新增数据集参数：编号不采用提交的值（复制、导入时来自其它数据集）
@@ -444,8 +471,6 @@ public class AjDataSetServiceImpl implements AjDataSetService {
         }
         return list;
     }
-
-    // ==================== 子表（数据集转换） ====================
 
     /**
      * 新增数据集转换：编号不采用提交的值（复制、导入时来自其它数据集）
@@ -530,7 +555,8 @@ public class AjDataSetServiceImpl implements AjDataSetService {
      * 校验 HTTP 请求信息必须是带 apiUrl 的 JSON 对象；数据集类型、转换类型由 VO 的 @InEnum 校验。
      * 同源：请求方式、字典转换配置不在保存时校验，执行时再报错
      */
-    private void validateContent(String setType, String query) {
+    @VisibleForTesting
+    void validateContent(String setType, String query) {
         if (AjDataSetTypeEnum.HTTP.getType().equals(setType)) {
             AjHttpRequestConfig config = AjHttpRequestConfig.of(parseHttpDataSetConfig(query));
             if (StrUtil.isBlank(config.getApiUrl())) {
@@ -542,7 +568,8 @@ public class AjDataSetServiceImpl implements AjDataSetService {
     /**
      * 校验数据转换的执行阶段：取值合法；前置处理只支持 js、javaBean 脚本（输入、输出是查询参数），dict 只用于结果转换
      */
-    private static void validateTransformStages(List<AjDataSetSaveReqVO.Transform> transforms) {
+    @VisibleForTesting
+    static void validateTransformStages(List<AjDataSetSaveReqVO.Transform> transforms) {
         if (CollUtil.isEmpty(transforms)) {
             return;
         }
@@ -563,7 +590,8 @@ public class AjDataSetServiceImpl implements AjDataSetService {
      *
      * @param setType 数据集类型
      */
-    private static void validateSetType(String setType) {
+    @VisibleForTesting
+    static void validateSetType(String setType) {
         if (AjDataSetTypeEnum.of(setType) == null) {
             throw exception(AJ_DATA_SET_TYPE_NOT_SUPPORTED, setType);
         }
@@ -649,7 +677,8 @@ public class AjDataSetServiceImpl implements AjDataSetService {
      * 多一条、少一条、改一个字、调整脚本转换之间或与 dict 之间的顺序都算变化；带校验规则的参数改为或改离 sql 类型、
      * 脚本在前置处理与后置转换之间搬移也算
      */
-    private void validateScriptUnchanged(String setCode, List<AjDataSetSaveReqVO.Param> params,
+    @VisibleForTesting
+    void validateScriptUnchanged(String setCode, List<AjDataSetSaveReqVO.Param> params,
                                          List<AjDataSetSaveReqVO.Transform> transforms) {
         // 1. 库里的脚本特征
         List<String> oldSignature = buildScriptSignature(
@@ -769,7 +798,7 @@ public class AjDataSetServiceImpl implements AjDataSetService {
                 return rows.getJSONObject(0).keySet();
             }
         } catch (RuntimeException ex) {
-            log.warn("[parseSampleResultFields][结果样例无法解析：{}]", ex.getMessage());
+            log.warn("[parseSampleResultFields][结果样例无法解析，原因({})]", ex.getMessage());
         }
         return null;
     }
@@ -833,8 +862,10 @@ public class AjDataSetServiceImpl implements AjDataSetService {
         }
 
         // 2. 取数
-        List<AjDataSetSaveReqVO.Param> params = BeanUtils.toBean(dataSetParamMapper.selectListBySetCode(setCode), AjDataSetSaveReqVO.Param.class);
-        List<AjDataSetSaveReqVO.Transform> transforms = BeanUtils.toBean(dataSetTransformMapper.selectListBySetCode(setCode), AjDataSetSaveReqVO.Transform.class);
+        List<AjDataSetParamDO> dataSetParams = dataSetParamMapper.selectListBySetCode(setCode);
+        List<AjDataSetSaveReqVO.Param> params = BeanUtils.toBean(dataSetParams, AjDataSetSaveReqVO.Param.class);
+        List<AjDataSetTransformDO> dataSetTransforms = dataSetTransformMapper.selectListBySetCode(setCode);
+        List<AjDataSetSaveReqVO.Transform> transforms = BeanUtils.toBean(dataSetTransforms, AjDataSetSaveReqVO.Transform.class);
         // 复制一份：参数校验会改写参数值（JS 返回替换值），不改动调用方传入的 Map；
         // 调用方没传参数时按空参数处理（同源 contextData.getOrDefault(参数名, "")），JS 校验返回的替换值才能用于参数替换
         Map<String, Object> context = contextData == null ? new LinkedHashMap<>() : new LinkedHashMap<>(contextData);
@@ -998,7 +1029,7 @@ public class AjDataSetServiceImpl implements AjDataSetService {
                     CACHE_KEY_MAPPER.writeValueAsString(context), String.valueOf(totalRequired));
             return DigestUtil.sha256Hex(text);
         } catch (JsonProcessingException | RuntimeException ex) { // 参数里有无法序列化的值：不走缓存
-            log.warn("[buildResultCacheKey][数据集({}) 无法计算结果缓存的键，不走缓存：{}]", dataSet.getCode(), ex.getMessage());
+            log.warn("[buildResultCacheKey][数据集({}) 无法计算结果缓存的键，不走缓存，原因({})]", dataSet.getCode(), ex.getMessage());
             return null;
         }
     }
@@ -1244,7 +1275,7 @@ public class AjDataSetServiceImpl implements AjDataSetService {
             Object value = mapping.get(key);
             if (value instanceof String) {
                 String text = (String) value;
-                if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
+                if (text.isEmpty() || StrUtil.equalsIgnoreCase("null", text)) {
                     return null;
                 }
                 return JSON.parseObject(text, JSONReader.Feature.AllowUnQuotedFieldNames);
@@ -1277,11 +1308,12 @@ public class AjDataSetServiceImpl implements AjDataSetService {
             if (dataSet == null) { // 不存在的编码跳过
                 continue;
             }
-            definitions.add(BeanUtils.toBean(dataSet, AjDataSetDefinitionBO.class)
-                    .setDataSetParams(BeanUtils.toBean(dataSetParamMapper.selectListBySetCode(dataSet.getCode()),
-                            AjDataSetDefinitionBO.Param.class))
-                    .setDataSetTransforms(BeanUtils.toBean(dataSetTransformMapper.selectListBySetCode(dataSet.getCode()),
-                            AjDataSetDefinitionBO.Transform.class)));
+            AjDataSetDefinitionBO definition = BeanUtils.toBean(dataSet, AjDataSetDefinitionBO.class);
+            List<AjDataSetParamDO> dataSetParams = dataSetParamMapper.selectListBySetCode(dataSet.getCode());
+            definition.setDataSetParams(BeanUtils.toBean(dataSetParams, AjDataSetDefinitionBO.Param.class));
+            List<AjDataSetTransformDO> dataSetTransforms = dataSetTransformMapper.selectListBySetCode(dataSet.getCode());
+            definition.setDataSetTransforms(BeanUtils.toBean(dataSetTransforms, AjDataSetDefinitionBO.Transform.class));
+            definitions.add(definition);
         }
         return definitions;
     }
@@ -1302,11 +1334,11 @@ public class AjDataSetServiceImpl implements AjDataSetService {
             throw exception(AJ_DATA_SET_DEFINITION_INVALID, "文件里没有数据集");
         }
         // 1.2 含脚本时校验脚本权限：同大屏导入，在任何写入之前；定义不合法时在这里抛出
-        if (containsDataSetDefinitionScript(definitions)) {
+        if (hasDataSetDefinitionScript(definitions)) {
             requireScriptPermission();
         }
 
-        // 2. 导入：已存在同编码的跳过（同 AJ-Report）；任一定义不合法、引用的数据源不存在时整批回滚
+        // 2. 导入：已存在同编码的跳过（同 AJ-Report）；任一定义不合法、引用的数据源不存在或已关闭时整批回滚
         List<String> createCodes = importDataSetDefinitionList0(definitions);
         List<String> existCodes = new ArrayList<>(new LinkedHashSet<>(convertList(definitions, AjDataSetDefinitionBO::getCode)));
         existCodes.removeAll(createCodes);
@@ -1348,7 +1380,7 @@ public class AjDataSetServiceImpl implements AjDataSetService {
         List<AjDataSetSaveReqVO> createReqVOs = convertList(reqVOs, Function.identity(),
                 reqVO -> existsCodes.add(reqVO.getCode())); // 按原顺序，add 成功（不存在、批内首次出现）的才新建
 
-        // 3. 校验要新建的 SQL 数据集引用的数据源存在：同页面新增，只查当前租户的数据源；跳过的数据集不校验
+        // 3. 校验要新建的 SQL 数据集引用的数据源存在且开启：同页面新增，只查当前租户的数据源；跳过的数据集不校验
         createReqVOs.forEach(reqVO -> validateDataSourceReference(reqVO.getType(), reqVO.getSourceCode()));
 
         // 4. 新增数据集
@@ -1357,7 +1389,7 @@ public class AjDataSetServiceImpl implements AjDataSetService {
     }
 
     @Override
-    public boolean containsDataSetDefinitionScript(List<AjDataSetDefinitionBO> definitions) {
+    public boolean hasDataSetDefinitionScript(List<AjDataSetDefinitionBO> definitions) {
         // 与导入走同一套转换、校验：定义不合法时抛出，不当成「不含脚本」放行；调用方据此在任何写入之前拦下
         List<AjDataSetSaveReqVO> reqVOs = buildDataSetSaveReqVOList(definitions);
         return anyMatch(reqVOs, reqVO -> containsScript(reqVO.getParams(), reqVO.getTransforms()));
@@ -1408,7 +1440,8 @@ public class AjDataSetServiceImpl implements AjDataSetService {
     /**
      * 校验数据集定义里的元素（定义、参数、转换）不是 null：dataset.json 里写了 null 元素时，整批不导入
      */
-    private static <T> T validateDefinitionElement(T element) {
+    @VisibleForTesting
+    static <T> T validateDefinitionElement(T element) {
         if (element == null) {
             throw exception(AJ_DATA_SET_DEFINITION_INVALID, "格式不正确");
         }

@@ -44,6 +44,7 @@ import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService;
 import cn.iocoder.yudao.module.system.api.notify.NotifyMessageSendApi;
 import cn.iocoder.yudao.module.system.api.notify.dto.NotifySendSingleToUserReqDTO;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Maps;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -94,9 +95,9 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
 
     @Resource
     private PmsWorkItemMapper workItemMapper;
-
     @Resource
     private PmsWorkItemMemberMapper workItemMemberMapper;
+
     @Lazy // 延迟加载，避免循环依赖
     @Resource
     private PmsWorkItemCommentService workItemCommentService;
@@ -445,8 +446,11 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
         validateActiveProject(project);
 
         // 2.1 归档工作项
-        workItemMapper.updateLifecycleStatusById(id, PmsWorkItemLifecycleStatusEnum.ARCHIVED.getStatus(),
-                LocalDateTime.now(), null);
+        int updateCount = workItemMapper.updateLifecycleStatusByIdAndLifecycleStatus(id, workItem.getLifecycleStatus(),
+                PmsWorkItemLifecycleStatusEnum.ARCHIVED.getStatus(), LocalDateTime.now(), null);
+        if (updateCount == 0) {
+            throw exception(WORK_ITEM_LIFECYCLE_STATUS_INVALID);
+        }
         // 2.2 记录工作项归档动态
         workItemActivityService.createWorkItemActivity(
                 project.getId(), workItem.getId(), userId, PmsWorkItemActivityContentEnum.WORK_ITEM_ARCHIVED);
@@ -467,8 +471,11 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
         validateActiveProject(project);
 
         // 2.1 将工作项移入回收站
-        workItemMapper.updateLifecycleStatusById(id, PmsWorkItemLifecycleStatusEnum.RECYCLED.getStatus(),
-                workItem.getArchiveTime(), LocalDateTime.now());
+        int updateCount = workItemMapper.updateLifecycleStatusByIdAndLifecycleStatus(id, workItem.getLifecycleStatus(),
+                PmsWorkItemLifecycleStatusEnum.RECYCLED.getStatus(), workItem.getArchiveTime(), LocalDateTime.now());
+        if (updateCount == 0) {
+            throw exception(WORK_ITEM_LIFECYCLE_STATUS_INVALID);
+        }
         // 2.2 记录工作项回收动态
         workItemActivityService.createWorkItemActivity(
                 project.getId(), workItem.getId(), userId, PmsWorkItemActivityContentEnum.WORK_ITEM_RECYCLED);
@@ -489,8 +496,11 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
         validateActiveProject(project);
 
         // 2.1 恢复工作项
-        workItemMapper.updateLifecycleStatusById(
-                id, PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus(), null, null);
+        int updateCount = workItemMapper.updateLifecycleStatusByIdAndLifecycleStatus(id, workItem.getLifecycleStatus(),
+                PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus(), null, null);
+        if (updateCount == 0) {
+            throw exception(WORK_ITEM_LIFECYCLE_STATUS_INVALID);
+        }
         // 2.2 记录工作项恢复动态
         workItemActivityService.createWorkItemActivity(
                 project.getId(), workItem.getId(), userId, PmsWorkItemActivityContentEnum.WORK_ITEM_RESTORED);
@@ -498,7 +508,7 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void deleteWorkItem(Long id, Long userId) {
+    public void deleteWorkItemPermanently(Long id, Long userId) {
         // 1.1 校验工作项存在
         PmsWorkItemDO workItem = validateWorkItemExists(id);
         // 1.2 校验工作项位于回收站
@@ -799,7 +809,8 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
      * @param id 工作项编号
      * @return 工作项
      */
-    private PmsWorkItemDO validateWorkItemExists(Long id) {
+    @VisibleForTesting
+    PmsWorkItemDO validateWorkItemExists(Long id) {
         PmsWorkItemDO workItem = workItemMapper.selectById(id);
         if (workItem == null) {
             throw exception(WORK_ITEM_NOT_EXISTS);
@@ -812,7 +823,8 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
      *
      * @param workItem 工作项
      */
-    private void validateActiveWorkItem(PmsWorkItemDO workItem) {
+    @VisibleForTesting
+    void validateActiveWorkItem(PmsWorkItemDO workItem) {
         if (ObjUtil.notEqual(PmsWorkItemLifecycleStatusEnum.ACTIVE.getStatus(), workItem.getLifecycleStatus())) {
             throw exception(WORK_ITEM_LIFECYCLE_STATUS_INVALID);
         }
@@ -823,7 +835,8 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
      *
      * @param project 项目
      */
-    private void validateActiveProject(PmsProjectDO project) {
+    @VisibleForTesting
+    void validateActiveProject(PmsProjectDO project) {
         if (ObjUtil.notEqual(PmsProjectStatusEnum.ACTIVE.getStatus(), project.getStatus())) {
             throw exception(PROJECT_STATUS_INVALID);
         }
@@ -835,7 +848,8 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
      * @param project 项目
      * @param workItemType 工作项类型
      */
-    private void validateWorkItemType(PmsProjectDO project, Integer workItemType) {
+    @VisibleForTesting
+    void validateWorkItemType(PmsProjectDO project, Integer workItemType) {
         boolean valid = PmsProjectTypeEnum.GENERAL.getType().equals(project.getType())
                 ? PmsWorkItemTypeEnum.TASK.getType().equals(workItemType)
                 : PmsWorkItemTypeEnum.valueOf(workItemType) != null;
@@ -853,7 +867,8 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
      * @param reqVO 工作项信息
      * @param userId 用户编号
      */
-    private void validateWorkItemRelations(Long id, PmsProjectDO project, Integer workItemType,
+    @VisibleForTesting
+    void validateWorkItemRelations(Long id, PmsProjectDO project, Integer workItemType,
                                            PmsWorkItemSaveReqVO reqVO, Long userId) {
         if (reqVO.getIterationId() != null) {
             PmsIterationDO iteration = iterationService.getIteration(reqVO.getIterationId(), userId);
@@ -879,7 +894,8 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
      * @param workItemType 工作项类型
      * @param parentId 父工作项编号
      */
-    private void validateParentWorkItem(Long id, Long projectId, Integer workItemType, Long parentId) {
+    @VisibleForTesting
+    void validateParentWorkItem(Long id, Long projectId, Integer workItemType, Long parentId) {
         Long currentParentId = parentId;
         Set<Long> visitedIds = new HashSet<>();
         for (int index = 0; index < Short.MAX_VALUE && currentParentId != null; index++) {
@@ -910,7 +926,8 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
      * @param workItemType 工作项类型
      * @param requirementId 需求编号
      */
-    private void validateRelatedRequirement(Long projectId, Integer workItemType, Long requirementId) {
+    @VisibleForTesting
+    void validateRelatedRequirement(Long projectId, Integer workItemType, Long requirementId) {
         if (requirementId == null) {
             return;
         }
@@ -924,19 +941,21 @@ public class PmsWorkItemServiceImpl implements PmsWorkItemService {
     }
 
     /**
-     * 校验负责人和参与人都是项目成员
+     * 校验负责人和参与人都是项目成员，且账号未停用
      *
      * @param projectId 项目编号
      * @param reqVO 工作项信息
      * @param userId 操作人用户编号
      */
-    private void validateWorkItemMembers(Long projectId, PmsWorkItemSaveReqVO reqVO, Long userId) {
+    @VisibleForTesting
+    void validateWorkItemMembers(Long projectId, PmsWorkItemSaveReqVO reqVO, Long userId) {
         Set<Long> userIds = new LinkedHashSet<>();
         if (reqVO.getAssigneeUserId() != null) {
             userIds.add(reqVO.getAssigneeUserId());
         }
         userIds.addAll(getMemberUserIds(reqVO, userId));
         projectMemberService.validateProjectMemberList(projectId, userIds);
+        adminUserApi.validateUserList(userIds);
     }
 
     /**

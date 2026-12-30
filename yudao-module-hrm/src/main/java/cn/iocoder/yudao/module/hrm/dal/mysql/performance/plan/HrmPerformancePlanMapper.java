@@ -14,6 +14,11 @@ import org.apache.ibatis.annotations.Mapper;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * HRM 绩效考核计划 Mapper
+ *
+ * @author 芋道源码
+ */
 @Mapper
 public interface HrmPerformancePlanMapper extends BaseMapperX<HrmPerformancePlanDO> {
 
@@ -42,10 +47,16 @@ public interface HrmPerformancePlanMapper extends BaseMapperX<HrmPerformancePlan
     }
 
     @SuppressWarnings("UnusedReturnValue")
-    default int updateStageTypeAndOperationTypeById(Long id, Integer stageType, Integer operationType) {
-        return update(new LambdaUpdateWrapper<HrmPerformancePlanDO>()
-                .set(HrmPerformancePlanDO::getStageType, stageType)
-                .set(HrmPerformancePlanDO::getOperationType, operationType)
+    default int updateStageTypeAndOperationTypeById(Long id, HrmPerformancePlanDO updateObj) {
+        return update(updateObj, new LambdaUpdateWrapper<HrmPerformancePlanDO>()
+                .set(updateObj.getOperationType() == null, HrmPerformancePlanDO::getOperationType, null) // 为 null 时，需要显式更新
+                .eq(HrmPerformancePlanDO::getId, id));
+    }
+
+    @SuppressWarnings("UnusedReturnValue")
+    default int updateTerminatedById(Long id, HrmPerformancePlanDO updateObj) {
+        return update(updateObj, new LambdaUpdateWrapper<HrmPerformancePlanDO>()
+                .set(HrmPerformancePlanDO::getOperationType, null)
                 .eq(HrmPerformancePlanDO::getId, id));
     }
 

@@ -87,8 +87,6 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
     @MockitoBean
     private FileApi fileApi;
 
-    // ========== 创作：提交 ==========
-
     @Test
     public void testGeneratePpt_success() {
         // mock 方法（模型）
@@ -262,6 +260,49 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
     }
 
     @Test
+    public void testGeneratePpt_slidesFail_sanitize() {
+        // mock 方法：异常信息带有密钥
+        mockChatModel(SLIDES_JSON);
+        mockImageModel();
+        when(modelService.getChatModel(eq(CHAT_MODEL_ID)))
+                .thenThrow(new IllegalStateException("请求失败 api_key=sk-1234567890abcdef"));
+        // 准备参数
+        AiPptGenerateReqVO reqVO = buildGenerateReqVO().setContent("大纲");
+
+        // 调用
+        Long id = pptService.generatePpt(USER_ID, reqVO);
+        // 断言
+        AiPptDO ppt = pptMapper.selectById(id);
+        assertEquals(AiPptStatusEnum.FAIL.getStatus(), ppt.getStatus());
+        assertEquals("分镜生成失败：请求失败 api_key=***", ppt.getErrorMessage());
+    }
+
+    @Test
+    public void testGeneratePpt_slideImageFail_sanitize() {
+        // mock 方法：第 1 页成功，第 2 页失败，异常信息带有密钥、认证头，且超长
+        mockChatModel(SLIDES_JSON);
+        ImageModel imageModel = mockImageModel();
+        when(imageModel.call(any(ImagePrompt.class))).thenReturn(buildImageResponse())
+                .thenThrow(new IllegalStateException("请求失败 api_key=sk-1234567890abcdef Authorization: Bearer test-token "
+                        + String.join("", Collections.nCopies(2000, "x"))));
+        when(fileApi.createFile(any(byte[].class))).thenReturn("https://file/1.png");
+        // 准备参数
+        AiPptGenerateReqVO reqVO = buildGenerateReqVO().setContent("大纲");
+
+        // 调用
+        Long id = pptService.generatePpt(USER_ID, reqVO);
+        // 断言：任务的失败原因已脱敏、截断，保留页码
+        AiPptDO ppt = pptMapper.selectById(id);
+        assertEquals(AiPptStatusEnum.FAIL.getStatus(), ppt.getStatus());
+        assertTrue(ppt.getErrorMessage().startsWith("第 2 页：请求失败 api_key=*** Authorization: *** x"), ppt.getErrorMessage());
+        assertEquals(1024, ppt.getErrorMessage().length());
+        // 断言：第 2 页的失败原因已脱敏、截断
+        String slideErrorMessage = ppt.getSlides().get(1).getErrorMessage();
+        assertTrue(slideErrorMessage.startsWith("请求失败 api_key=*** Authorization: *** x"), slideErrorMessage);
+        assertEquals(1024, slideErrorMessage.length());
+    }
+
+    @Test
     public void testResumePptMy_success() {
         // mock 数据：第 1 页有图，第 2 页失败
         AiPptDO dbPpt = buildPpt(AiPptStatusEnum.FAIL.getStatus(), Arrays.asList(
@@ -384,6 +425,27 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
         assertEquals(AiPptStatusEnum.FAIL.getStatus(), slide.getStatus());
         assertEquals("内容审核未通过", slide.getErrorMessage());
         assertEquals(1, slide.getImages().size());
+    }
+
+    @Test
+    public void testRedrawSlideMy_fail_sanitize() {
+        // mock 数据
+        AiPptDO dbPpt = buildPpt(AiPptStatusEnum.SUCCESS.getStatus(),
+                singletonList(buildSlide(1, "https://file/1.png", AiPptStatusEnum.SUCCESS.getStatus())));
+        pptMapper.insert(dbPpt);
+        // mock 方法：异常信息带有密钥
+        ImageModel imageModel = mockImageModel();
+        when(imageModel.call(any(ImagePrompt.class)))
+                .thenThrow(new IllegalStateException("请求失败 api_key=sk-1234567890abcdef"));
+        // 准备参数
+        AiPptRedrawReqVO reqVO = new AiPptRedrawReqVO().setId(dbPpt.getId()).setSlideIndex(1).setPrompt("新提示词");
+
+        // 调用
+        pptService.redrawSlideMy(reqVO, USER_ID);
+        // 断言
+        AiPptDO.Slide slide = pptMapper.selectById(dbPpt.getId()).getSlides().get(0);
+        assertEquals(AiPptStatusEnum.FAIL.getStatus(), slide.getStatus());
+        assertEquals("请求失败 api_key=***", slide.getErrorMessage());
     }
 
     @Test
@@ -532,8 +594,6 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
         assertEquals(url, ppt.getCoverUrl());
     }
 
-    // ========== 我的 PPT ==========
-
     @Test
     public void testDeletePptMy_success() {
         // mock 数据
@@ -576,7 +636,19 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
         assertServiceException(() -> pptService.exportPpt(ppt, "docx"), PPT_EXPORT_FORMAT_INVALID);
     }
 
-    // ========== 超时 ==========
+    @Test
+    public void testExportPpt_fail_sanitize() {
+        // 准备参数
+        AiPptDO ppt = buildPpt(AiPptStatusEnum.SUCCESS.getStatus(), new ArrayList<>());
+
+        // mock 方法：异常信息带有密钥
+        try (MockedStatic<AiDocumentUtils> documentUtilsMock = mockStatic(AiDocumentUtils.class)) {
+            documentUtilsMock.when(() -> AiDocumentUtils.buildPptx(anyList()))
+                    .thenThrow(new IllegalStateException("写入失败 api_key=sk-1234567890abcdef"));
+            // 调用，并断言异常
+            assertServiceException(() -> pptService.exportPpt(ppt, "pptx"), PPT_EXPORT_FAIL, "写入失败 api_key=***");
+        }
+    }
 
     @Test
     public void testTimeoutPpt() {
@@ -651,7 +723,6 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
         assertEquals("https://file/1.png", ppt.getSlides().get(0).getImageUrl());
     }
 
-    // ========== 迟到的上一轮 ==========
     // 下面的用例在 mock 的模型调用里执行超时、继续生成或再次重绘，模拟上一轮的模型调用迟迟不返回；
     // 测试环境没有开启 @Async，新一轮在调用线程内同步执行
 
@@ -836,8 +907,6 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
         assertEquals("第二次重绘", slide.getImages().get(1).getPrompt());
     }
 
-    // ========== 工具方法 ==========
-
     @Test
     public void testParseSlides_object() {
         // 调用
@@ -875,6 +944,7 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常：模型输出被截断
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> AiPptServiceImpl.parseSlides("{\"title\": \"标题\", \"slides\": [{\"imagePrompt\": \"封面图\""));
+        // 断言
         assertEquals("模型返回的分镜不是合法的 JSON", ex.getMessage());
     }
 
@@ -886,6 +956,7 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
 
         // 调用，并断言异常
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> AiPptServiceImpl.parseSlides(text));
+        // 断言
         assertEquals("第 2 页缺少生图提示词", ex.getMessage());
     }
 
@@ -894,6 +965,7 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> AiPptServiceImpl.parseSlides("{\"title\": \"标题\", \"slides\": []}"));
+        // 断言
         assertEquals("模型返回的分镜为空", ex.getMessage());
     }
 
@@ -906,7 +978,7 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
 
     @Test
     public void testBuildImageOptions() {
-        // 断言：各平台取接近 16:9 的宽高
+        // 调用，并断言：各平台取接近 16:9 的宽高
         ImageOptions gptImage = AiPptServiceImpl.buildImageOptions(new AiModelDO()
                 .setPlatform(AiPlatformEnum.OPENAI.getPlatform()).setModel("gpt-image-1"));
         assertEquals(1536, gptImage.getWidth());
@@ -925,8 +997,6 @@ public class AiPptServiceImplTest extends BaseDbUnitTest {
         assertEquals(1280, tongYi.getWidth());
         assertEquals(720, tongYi.getHeight());
     }
-
-    // ========== 准备数据 ==========
 
     private AiPptGenerateReqVO buildGenerateReqVO() {
         return new AiPptGenerateReqVO().setSource(AiPptSourceEnum.PASTE.getSource()).setPrompt("极简商务风")

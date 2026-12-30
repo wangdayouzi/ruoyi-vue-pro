@@ -57,6 +57,9 @@ public class AiDockerExecBackendTest {
             "fi",
             "exec \"$@\"",
             "");
+    /**
+     * 命令中执行编号的格式
+     */
     private static final Pattern EXEC_ID_PATTERN = Pattern.compile("AI_EXEC_ID=([0-9a-f]{32})");
 
     @TempDir
@@ -138,6 +141,7 @@ public class AiDockerExecBackendTest {
 
         // 调用：后台启动，增量读取输出
         AiExecHandle handle = backend.start(new AiExecSpec("echo ready; sleep 5; echo done > " + marker, 60_000, Collections.emptyMap()));
+        // 断言
         assertNotNull(handle.id());
         StringBuilder output = new StringBuilder();
         for (int i = 0; i < 100 && !output.toString().contains("ready"); i++) {
@@ -146,8 +150,10 @@ public class AiDockerExecBackendTest {
         }
         assertEquals("ready\n", output.toString());
         assertTrue(handle.isAlive());
+
         // 调用：主动结束，「容器内」的命令不再继续
         handle.kill();
+        // 断言
         assertFalse(handle.isAlive());
         Thread.sleep(5_500);
         assertFalse(Files.exists(marker));

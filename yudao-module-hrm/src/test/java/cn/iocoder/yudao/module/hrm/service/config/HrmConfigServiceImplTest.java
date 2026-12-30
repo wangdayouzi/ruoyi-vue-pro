@@ -34,13 +34,11 @@ public class HrmConfigServiceImplTest extends BaseDbUnitTest {
         // mock 数据
         hrmConfigMapper.insert(randomPojo(HrmConfigDO.class, config -> config.setId(null)
                 .setType(HrmConfigTypeEnum.RECRUIT_ELIMINATE.getType()).setValue("旧配置").setSort(1)));
-
         // 准备参数
         List<String> newValues = Arrays.asList("第二项", "第一项");
 
         // 调用
         configService.replaceConfigValueList(HrmConfigTypeEnum.RECRUIT_ELIMINATE.getType(), newValues);
-
         // 断言
         assertEquals(newValues, configService.getConfigValueList(HrmConfigTypeEnum.RECRUIT_ELIMINATE.getType()));
         assertEquals(1, hrmConfigMapper.selectListByType(HrmConfigTypeEnum.RECRUIT_ELIMINATE.getType()).get(0).getSort());
@@ -55,7 +53,6 @@ public class HrmConfigServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         configService.replaceConfigValueList(HrmConfigTypeEnum.RECRUIT_ELIMINATE.getType(), Collections.emptyList());
-
         // 断言
         assertTrue(configService.getConfigValueList(HrmConfigTypeEnum.RECRUIT_ELIMINATE.getType()).isEmpty());
     }

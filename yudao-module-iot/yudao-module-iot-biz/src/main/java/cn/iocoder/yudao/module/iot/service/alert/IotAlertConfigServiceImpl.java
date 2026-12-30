@@ -10,8 +10,12 @@ import cn.iocoder.yudao.module.iot.dal.dataobject.alert.IotAlertConfigDO;
 import cn.iocoder.yudao.module.iot.dal.mysql.alert.IotAlertConfigMapper;
 import cn.iocoder.yudao.module.iot.enums.alert.IotAlertReceiveTypeEnum;
 import cn.iocoder.yudao.module.iot.service.rule.scene.IotSceneRuleService;
+import cn.iocoder.yudao.module.system.api.mail.MailSendApi;
+import cn.iocoder.yudao.module.system.api.notify.NotifyMessageSendApi;
+import cn.iocoder.yudao.module.system.api.sms.SmsSendApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -42,6 +46,12 @@ public class IotAlertConfigServiceImpl implements IotAlertConfigService {
 
     @Resource
     private AdminUserApi adminUserApi;
+    @Resource
+    private SmsSendApi smsSendApi;
+    @Resource
+    private MailSendApi mailSendApi;
+    @Resource
+    private NotifyMessageSendApi notifyMessageSendApi;
 
     @Override
     public Long createAlertConfig(IotAlertConfigSaveReqVO createReqVO) {
@@ -83,32 +93,40 @@ public class IotAlertConfigServiceImpl implements IotAlertConfigService {
      *
      * @param id 告警配置编号
      */
-    private void validateAlertConfigExists(Long id) {
+    @VisibleForTesting
+    void validateAlertConfigExists(Long id) {
         if (alertConfigMapper.selectById(id) == null) {
             throw exception(ALERT_CONFIG_NOT_EXISTS);
         }
     }
 
     /**
-     * 校验接收方式对应的模板：选择了短信、邮件、站内信时，对应的模板编号必填
+     * 校验接收方式对应的模板：选择了短信、邮件、站内信时，对应的模板编号必填，且模板存在并启用
      *
      * @param reqVO 告警配置
      */
-    private void validateReceiveTemplates(IotAlertConfigSaveReqVO reqVO) {
+    @VisibleForTesting
+    void validateReceiveTemplates(IotAlertConfigSaveReqVO reqVO) {
         if (CollUtil.isEmpty(reqVO.getReceiveTypes())) {
             return;
         }
-        if (reqVO.getReceiveTypes().contains(IotAlertReceiveTypeEnum.SMS.getType())
-                && StrUtil.isBlank(reqVO.getSmsTemplateCode())) {
-            throw exception(ALERT_CONFIG_SMS_TEMPLATE_REQUIRED);
+        if (reqVO.getReceiveTypes().contains(IotAlertReceiveTypeEnum.SMS.getType())) {
+            if (StrUtil.isBlank(reqVO.getSmsTemplateCode())) {
+                throw exception(ALERT_CONFIG_SMS_TEMPLATE_REQUIRED);
+            }
+            smsSendApi.validateSmsTemplateEnabled(reqVO.getSmsTemplateCode());
         }
-        if (reqVO.getReceiveTypes().contains(IotAlertReceiveTypeEnum.MAIL.getType())
-                && StrUtil.isBlank(reqVO.getMailTemplateCode())) {
-            throw exception(ALERT_CONFIG_MAIL_TEMPLATE_REQUIRED);
+        if (reqVO.getReceiveTypes().contains(IotAlertReceiveTypeEnum.MAIL.getType())) {
+            if (StrUtil.isBlank(reqVO.getMailTemplateCode())) {
+                throw exception(ALERT_CONFIG_MAIL_TEMPLATE_REQUIRED);
+            }
+            mailSendApi.validateMailTemplateEnabled(reqVO.getMailTemplateCode());
         }
-        if (reqVO.getReceiveTypes().contains(IotAlertReceiveTypeEnum.NOTIFY.getType())
-                && StrUtil.isBlank(reqVO.getNotifyTemplateCode())) {
-            throw exception(ALERT_CONFIG_NOTIFY_TEMPLATE_REQUIRED);
+        if (reqVO.getReceiveTypes().contains(IotAlertReceiveTypeEnum.NOTIFY.getType())) {
+            if (StrUtil.isBlank(reqVO.getNotifyTemplateCode())) {
+                throw exception(ALERT_CONFIG_NOTIFY_TEMPLATE_REQUIRED);
+            }
+            notifyMessageSendApi.validateNotifyTemplateEnabled(reqVO.getNotifyTemplateCode());
         }
     }
 
@@ -124,7 +142,7 @@ public class IotAlertConfigServiceImpl implements IotAlertConfigService {
 
     @Override
     public List<IotAlertConfigDO> getAlertConfigListByStatus(Integer status) {
-        return alertConfigMapper.selectListByStatus(status);
+        return status == null ? alertConfigMapper.selectList() : alertConfigMapper.selectListByStatus(status);
     }
 
     @Override

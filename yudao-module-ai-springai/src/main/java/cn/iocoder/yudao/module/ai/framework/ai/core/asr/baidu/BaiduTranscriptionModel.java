@@ -29,13 +29,23 @@ import java.util.Map;
  *
  * @see <a href="https://ai.baidu.com/ai-doc/SPEECH/Jlbxdezuf">百度短语音识别标准版</a>
  * @see <a href="https://cloud.baidu.com/doc/AI_REFERENCE/s/Hm5us339w">百度 API Key 鉴权</a>
+ *
  * @author 芋道源码
  */
 @Slf4j
 public class BaiduTranscriptionModel implements TranscriptionModel {
 
+    /**
+     * 默认的接口地址
+     */
     public static final String DEFAULT_BASE_URL = "https://vop.baidu.com";
+    /**
+     * 默认的模型
+     */
     public static final String DEFAULT_MODEL = "1537";
+    /**
+     * 接口路径
+     */
     private static final String PATH = "/server_api";
     /**
      * 用户唯一标识：用来区分用户，必填
@@ -46,6 +56,9 @@ public class BaiduTranscriptionModel implements TranscriptionModel {
      * 原始音频的最大字节数：16k 单声道 16 位 WAV 的 60 秒约 1.9 MB，这里留出余量
      */
     public static final int MAX_AUDIO_SIZE = 4 * 1024 * 1024;
+    /**
+     * 请求超时时间
+     */
     public static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
 
     private final String apiKey;
@@ -105,7 +118,7 @@ public class BaiduTranscriptionModel implements TranscriptionModel {
                     root.has("err_no") ? root.path("err_no").asText() : root.path("error_code").asText(""),
                     root.has("err_msg") ? root.path("err_msg").asText() : root.path("error_msg").asText("")).trim()
                     : "返回格式不正确";
-            log.warn("[BaiduTranscription][识别失败，HTTP {}]", result.getStatus());
+            log.warn("[call][BaiduTranscription 识别失败，HTTP({})]", result.getStatus());
             throw new IllegalStateException(StrUtil.format("百度语音识别失败（HTTP {}）：{}",
                     result.getStatus(), AiTextToSpeechUtils.sanitize(message, apiKey)));
         }

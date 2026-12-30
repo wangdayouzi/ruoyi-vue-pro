@@ -10,7 +10,11 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import cn.iocoder.yudao.framework.mybatis.core.type.StringListTypeHandler;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 import java.util.List;
 
@@ -74,11 +78,11 @@ public class AiSandboxConfigDO extends TenantBaseDO {
     /**
      * 状态
      *
-     * 枚举 {@link CommonStatusEnum}；新增默认关闭
+     * 枚举 {@link CommonStatusEnum}
      */
     private Integer status;
     /**
-     * 是否提供命令执行工具（Bash、BashOutput、KillShell）；关闭后技能说明里不再引导用 Bash 运行脚本
+     * 是否提供命令执行工具（Bash、BashOutput、KillShell）
      */
     private Boolean shellEnabled;
     /**

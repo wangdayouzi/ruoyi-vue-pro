@@ -24,8 +24,17 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class TencentTranscriptionModelTest {
 
+    /**
+     * 测试用的 SecretId
+     */
     private static final String SECRET_ID = "AKIDtencentAsrTestId001";
+    /**
+     * 测试用的 SecretKey
+     */
     private static final String SECRET_KEY = "tencentAsrTestSecretKey001";
+    /**
+     * 测试用的 API Key：由 SecretId 和 SecretKey 拼接
+     */
     private static final String API_KEY = SECRET_ID + "|" + SECRET_KEY;
 
     private OcrStubServer server;
@@ -81,21 +90,29 @@ public class TencentTranscriptionModelTest {
         // 调用，并断言异常
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> buildModel("16k_en").call(prompt(SpeechMockServer.wav(64))));
+        // 断言
         assertTrue(ex.getMessage().contains("FailedOperation.UserNotRegistered"), ex.getMessage());
         assertTrue(ex.getMessage().contains("req-asr-2"), ex.getMessage());
         assertFalse(ex.getMessage().contains(SECRET_KEY));
     }
 
     @Test
-    public void testCall_invalid() {
-        // 密钥格式不正确
+    public void testConstructor_invalidApiKeyOrModel() {
+        // 调用，并断言异常：密钥格式不正确
         assertThrows(IllegalArgumentException.class,
                 () -> new TencentTranscriptionModel(server.baseUrl(), SECRET_ID, null));
         // 不是 16k 引擎
         assertThrows(IllegalArgumentException.class, () -> buildModel("8k_zh"));
+        // 断言：没有发出请求
+        assertTrue(server.requests().isEmpty());
+    }
 
+    @Test
+    public void testCall_invalidAudio() {
+        // 准备参数
         TencentTranscriptionModel model = buildModel(null);
-        // 非 WAV
+
+        // 调用，并断言异常：非 WAV
         assertThrows(IllegalArgumentException.class, () -> model.call(prompt(SpeechMockServer.mp3(64))));
         // Base64 编码后超过 3 MB
         assertThrows(IllegalArgumentException.class,

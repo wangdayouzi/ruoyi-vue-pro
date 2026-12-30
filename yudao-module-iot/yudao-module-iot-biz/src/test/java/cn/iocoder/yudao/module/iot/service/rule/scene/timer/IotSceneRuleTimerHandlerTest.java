@@ -1,16 +1,15 @@
 package cn.iocoder.yudao.module.iot.service.rule.scene.timer;
 
 import cn.hutool.core.collection.ListUtil;
+import cn.iocoder.yudao.framework.test.core.ut.BaseMockitoUnitTest;
 import cn.iocoder.yudao.module.iot.dal.dataobject.rule.IotSceneRuleDO;
 import cn.iocoder.yudao.module.iot.enums.rule.IotSceneRuleTriggerTypeEnum;
 import cn.iocoder.yudao.module.iot.framework.job.core.IotSchedulerManager;
 import cn.iocoder.yudao.module.iot.job.rule.IotSceneRuleJob;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.SchedulerException;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -22,8 +21,7 @@ import static org.mockito.Mockito.*;
  *
  * @author HUIHUI
  */
-@ExtendWith(MockitoExtension.class)
-public class IotSceneRuleTimerHandlerTest {
+public class IotSceneRuleTimerHandlerTest extends BaseMockitoUnitTest {
 
     @Mock
     private IotSchedulerManager schedulerManager;
@@ -47,13 +45,12 @@ public class IotSceneRuleTimerHandlerTest {
         // 创建定时触发器
         IotSceneRuleDO.Trigger timerTrigger = new IotSceneRuleDO.Trigger();
         timerTrigger.setType(IotSceneRuleTriggerTypeEnum.TIMER.getType());
-        timerTrigger.setCronExpression("0 0 12 * * ?"); // 每天中午12点
+        timerTrigger.setCronExpression("0 0 12 * * ?"); // 每天中午 12 点
         sceneRule.setTriggers(ListUtil.toList(timerTrigger));
 
         // 调用
         timerHandler.registerTimerTriggers(sceneRule);
-
-        // 验证
+        // 断言：验证
         verify(schedulerManager, times(1)).addOrUpdateJob(
                 eq(IotSceneRuleJob.class),
                 eq("iot_scene_rule_timer_" + sceneRuleId),
@@ -74,8 +71,7 @@ public class IotSceneRuleTimerHandlerTest {
 
         // 调用
         timerHandler.registerTimerTriggers(sceneRule);
-
-        // 验证 - 不应该调用调度器
+        // 断言：验证 - 不应该调用调度器
         verify(schedulerManager, never()).addOrUpdateJob(any(), any(), any(), any());
     }
 
@@ -94,8 +90,7 @@ public class IotSceneRuleTimerHandlerTest {
 
         // 调用
         timerHandler.registerTimerTriggers(sceneRule);
-
-        // 验证 - 不应该调用调度器
+        // 断言：验证 - 不应该调用调度器
         verify(schedulerManager, never()).addOrUpdateJob(any(), any(), any(), any());
     }
 
@@ -106,8 +101,7 @@ public class IotSceneRuleTimerHandlerTest {
 
         // 调用
         timerHandler.unregisterTimerTriggers(sceneRuleId);
-
-        // 验证
+        // 断言：验证
         verify(schedulerManager, times(1)).deleteJob("iot_scene_rule_timer_" + sceneRuleId);
     }
 
@@ -118,8 +112,7 @@ public class IotSceneRuleTimerHandlerTest {
 
         // 调用
         timerHandler.pauseTimerTriggers(sceneRuleId);
-
-        // 验证
+        // 断言：验证
         verify(schedulerManager, times(1)).pauseJob("iot_scene_rule_timer_" + sceneRuleId);
     }
 

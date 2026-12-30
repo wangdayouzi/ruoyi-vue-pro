@@ -56,14 +56,29 @@ import static org.mockito.Mockito.*;
  */
 public class AiMindMapServiceImplTest extends BaseMockitoUnitTest {
 
+    /**
+     * 租户编号
+     */
     private static final Long TENANT_ID = 1L;
+    /**
+     * 用户编号
+     */
     private static final Long USER_ID = 1L;
+    /**
+     * 模型编号
+     */
     private static final Long MODEL_ID = 10L;
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = "gpt-4o-mini";
     /**
      * 思维导图编号：mock insert 时分配
      */
     private static final Long MIND_MAP_ID = 100L;
+    /**
+     * 等待结果的超时时间
+     */
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
     @InjectMocks
@@ -261,6 +276,7 @@ public class AiMindMapServiceImplTest extends BaseMockitoUnitTest {
         // 调用，并断言异常：原异常抛出
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> mindMapService.generateMindMap(buildReqVO(), USER_ID));
+        // 断言
         assertEquals("sync-error", ex.getMessage());
         // 断言：失败状态，用量未知
         assertFinish(AiRequestLogStatusEnum.FAIL, null, "sync-error", null, null, null);
@@ -281,8 +297,6 @@ public class AiMindMapServiceImplTest extends BaseMockitoUnitTest {
         // 断言：仍尝试创建一次日志，业务结果与用量照常更新
         assertFinish(AiRequestLogStatusEnum.SUCCESS, "kept", null, 2L, 1L, 3L);
     }
-
-    // ========== 调用 ==========
 
     private List<CommonResult<AiMindMapGenerateRespVO>> generate(Flux<ChatResponse> stream) {
         when(chatModel.stream(any(Prompt.class))).thenReturn(stream);
@@ -329,8 +343,6 @@ public class AiMindMapServiceImplTest extends BaseMockitoUnitTest {
     private static String joinData(List<CommonResult<AiMindMapGenerateRespVO>> results) {
         return results.stream().map(result -> result.getData().getContent()).collect(Collectors.joining());
     }
-
-    // ========== 断言 ==========
 
     /**
      * 断言流式返回的一帧：业务编号、本次内容片段、当前用量快照

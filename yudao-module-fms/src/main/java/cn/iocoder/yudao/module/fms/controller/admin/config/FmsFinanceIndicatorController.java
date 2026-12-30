@@ -40,14 +40,14 @@ public class FmsFinanceIndicatorController {
     @PostMapping("/create")
     @Operation(summary = "新增首页财务指标")
     @PreAuthorize("@ss.hasPermission('fms:config:finance-indicator:create')")
-    public CommonResult<Long> create(@Valid @RequestBody FmsFinanceIndicatorSaveReqVO createReqVO) {
+    public CommonResult<Long> createFinanceIndicator(@Valid @RequestBody FmsFinanceIndicatorSaveReqVO createReqVO) {
         return success(financeIndicatorService.createFinanceIndicator(createReqVO, getLoginUserId()));
     }
 
     @PutMapping("/update")
     @Operation(summary = "更新首页财务指标")
     @PreAuthorize("@ss.hasPermission('fms:config:finance-indicator:update')")
-    public CommonResult<Boolean> update(@Valid @RequestBody FmsFinanceIndicatorSaveReqVO updateReqVO) {
+    public CommonResult<Boolean> updateFinanceIndicator(@Valid @RequestBody FmsFinanceIndicatorSaveReqVO updateReqVO) {
         financeIndicatorService.updateFinanceIndicator(updateReqVO, getLoginUserId());
         return success(true);
     }
@@ -57,8 +57,8 @@ public class FmsFinanceIndicatorController {
     @Parameter(name = "accountSetId", description = "账套编号", required = true, example = "1024")
     @Parameter(name = "id", description = "指标编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('fms:config:finance-indicator:delete')")
-    public CommonResult<Boolean> delete(@RequestParam("accountSetId") @NotNull Long accountSetId,
-                                        @RequestParam("id") @NotNull Long id) {
+    public CommonResult<Boolean> deleteFinanceIndicator(@RequestParam("accountSetId") @NotNull Long accountSetId,
+                                                        @RequestParam("id") @NotNull Long id) {
         financeIndicatorService.deleteFinanceIndicator(accountSetId, id, getLoginUserId());
         return success(true);
     }
@@ -68,7 +68,7 @@ public class FmsFinanceIndicatorController {
     @Parameter(name = "accountSetId", description = "账套编号", required = true, example = "1024")
     @Parameter(name = "id", description = "指标编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('fms:config:finance-indicator:query')")
-    public CommonResult<FmsFinanceIndicatorRespVO> get(@RequestParam("accountSetId") @NotNull Long accountSetId,
+    public CommonResult<FmsFinanceIndicatorRespVO> getFinanceIndicator(@RequestParam("accountSetId") @NotNull Long accountSetId,
                                                        @RequestParam("id") @NotNull Long id) {
         FmsFinanceIndicatorDO indicator = financeIndicatorService.getFinanceIndicator(accountSetId, id, getLoginUserId());
         return success(BeanUtils.toBean(indicator, FmsFinanceIndicatorRespVO.class));
@@ -78,7 +78,7 @@ public class FmsFinanceIndicatorController {
     @Operation(summary = "查询首页财务指标列表")
     @Parameter(name = "accountSetId", description = "账套编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('fms:config:finance-indicator:query')")
-    public CommonResult<List<FmsFinanceIndicatorRespVO>> getList(@RequestParam("accountSetId") @NotNull Long accountSetId) {
+    public CommonResult<List<FmsFinanceIndicatorRespVO>> getFinanceIndicatorList(@RequestParam("accountSetId") @NotNull Long accountSetId) {
         List<FmsFinanceIndicatorDO> list = financeIndicatorService.getFinanceIndicatorList(accountSetId,
                 getLoginUserId());
         return success(BeanUtils.toBean(list, FmsFinanceIndicatorRespVO.class));

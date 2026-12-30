@@ -93,8 +93,17 @@ public class FmsCashFlowStatementServiceImpl implements FmsCashFlowStatementServ
      */
     private static final int ENDING_CASH_ROW_NO = 22;
 
+    /**
+     * 行次公式里的单个行次引用，例如 +L1
+     */
     private static final Pattern LINE_FORMULA_PATTERN = Pattern.compile("([+-]?)(L\\d+)");
+    /**
+     * 现金流量公式里的取数参数，例如 BA[1,2]、IN1、EX1、L1
+     */
     private static final Pattern CASH_FLOW_PARAM_PATTERN = Pattern.compile("BA\\[\\d+,[12]]|IN\\d+|EX\\d+|L\\d+");
+    /**
+     * 替换参数后允许计算的表达式字符，避免公式注入
+     */
     private static final Pattern CASH_FLOW_EXPRESSION_PATTERN = Pattern.compile("[A-Z0-9_+\\-*/().?:<>=\\s]+");
 
     @Resource
@@ -187,7 +196,7 @@ public class FmsCashFlowStatementServiceImpl implements FmsCashFlowStatementServ
         Integer toPeriod = reportCommonService.parsePeriod(updateReqVO.getEndMonth());
         Integer periodType = reportCommonService.getPeriodType(fromPeriod, toPeriod);
         List<Long> ids = convertList(updateReqVO.getItems(), FmsCashFlowStatementUpdateReqVO.Item::getId);
-        List<FmsCashFlowStatementReportDO> reports = cashFlowStatementReportMapper.selectListByIdsAndPeriod(
+        List<FmsCashFlowStatementReportDO> reports = cashFlowStatementReportMapper.selectListByIdsAndAccountSetIdAndFromPeriodAndToPeriodAndType(
                 ids, updateReqVO.getAccountSetId(), fromPeriod, toPeriod, periodType);
         Map<Long, FmsCashFlowStatementReportDO> reportMap = convertMap(
                 reports, FmsCashFlowStatementReportDO::getId);
@@ -311,11 +320,11 @@ public class FmsCashFlowStatementServiceImpl implements FmsCashFlowStatementServ
         Integer fromPeriod = reportCommonService.parsePeriod(listReqVO.getStartMonth());
         Integer toPeriod = reportCommonService.parsePeriod(listReqVO.getEndMonth());
         Integer periodType = reportCommonService.getPeriodType(fromPeriod, toPeriod);
-        List<FmsCashFlowExtendDataDO> dataList = cashFlowExtendDataMapper.selectListByPeriod(
+        List<FmsCashFlowExtendDataDO> dataList = cashFlowExtendDataMapper.selectListByAccountSetIdAndFromPeriodAndToPeriodAndTypeAndCategory(
                 listReqVO.getAccountSetId(), fromPeriod, toPeriod, periodType, CASH_FLOW_CATEGORY_MAIN);
         if (CollUtil.isEmpty(dataList) && CollUtil.isNotEmpty(configs)) {
             accountSetService.lockAccountSet(listReqVO.getAccountSetId());
-            dataList = cashFlowExtendDataMapper.selectListByPeriod(
+            dataList = cashFlowExtendDataMapper.selectListByAccountSetIdAndFromPeriodAndToPeriodAndTypeAndCategory(
                     listReqVO.getAccountSetId(), fromPeriod, toPeriod, periodType, CASH_FLOW_CATEGORY_MAIN);
             if (CollUtil.isEmpty(dataList)) {
                 dataList = convertList(configs, config -> BeanUtils.toBean(config,
@@ -684,14 +693,14 @@ public class FmsCashFlowStatementServiceImpl implements FmsCashFlowStatementServ
         Integer fromPeriod = reportCommonService.parsePeriod(listReqVO.getStartMonth());
         Integer toPeriod = reportCommonService.parsePeriod(listReqVO.getEndMonth());
         Integer periodType = reportCommonService.getPeriodType(fromPeriod, toPeriod);
-        List<FmsCashFlowStatementReportDO> reports = cashFlowStatementReportMapper.selectListByPeriod(
+        List<FmsCashFlowStatementReportDO> reports = cashFlowStatementReportMapper.selectListByAccountSetIdAndFromPeriodAndToPeriodAndType(
                 listReqVO.getAccountSetId(), fromPeriod, toPeriod, periodType);
         if (CollUtil.isNotEmpty(reports) || CollUtil.isEmpty(configs)) {
             return reports;
         }
         // 2. 锁定账套后二次查询，避免并发首次查询重复生成期间快照
         accountSetService.lockAccountSet(listReqVO.getAccountSetId());
-        reports = cashFlowStatementReportMapper.selectListByPeriod(
+        reports = cashFlowStatementReportMapper.selectListByAccountSetIdAndFromPeriodAndToPeriodAndType(
                 listReqVO.getAccountSetId(), fromPeriod, toPeriod, periodType);
         if (CollUtil.isNotEmpty(reports)) {
             return reports;

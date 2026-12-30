@@ -4,12 +4,15 @@ import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
-import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
+import cn.iocoder.yudao.framework.test.core.ut.BaseDbAndRedisUnitTest;
 import cn.iocoder.yudao.module.bpm.api.task.BpmProcessInstanceApi;
-import cn.iocoder.yudao.module.oa.controller.admin.officialdoc.vo.receive.*;
-import cn.iocoder.yudao.module.oa.dal.dataobject.officialdoc.*;
-import cn.iocoder.yudao.module.oa.dal.mysql.officialdoc.*;
+import cn.iocoder.yudao.module.oa.controller.admin.officialdoc.vo.receive.OaOfficialDocReceivePageReqVO;
+import cn.iocoder.yudao.module.oa.controller.admin.officialdoc.vo.receive.OaOfficialDocReceiveSaveReqVO;
+import cn.iocoder.yudao.module.oa.dal.dataobject.officialdoc.OaOfficialDocReceiveDO;
+import cn.iocoder.yudao.module.oa.dal.dataobject.officialdoc.OaOfficialDocSendDO;
+import cn.iocoder.yudao.module.oa.dal.mysql.officialdoc.OaOfficialDocReceiveMapper;
 import cn.iocoder.yudao.module.oa.dal.redis.no.OaNoRedisDAO;
+import cn.iocoder.yudao.module.system.api.dept.DeptApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import jakarta.annotation.Resource;
@@ -20,14 +23,22 @@ import org.springframework.context.annotation.Import;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
 import static cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean;
 import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServiceException;
 import static cn.iocoder.yudao.framework.test.core.util.RandomUtils.randomPojo;
 import static cn.iocoder.yudao.module.oa.enums.ErrorCodeConstants.*;
+import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.DEPT_NOT_ENABLE;
+import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.USER_IS_DISABLE;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -36,21 +47,24 @@ import static org.mockito.Mockito.*;
  *
  * @author 芋道源码
  */
-@Import(OaOfficialDocReceiveServiceImpl.class)
-public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
+@Import({OaOfficialDocReceiveServiceImpl.class, OaNoRedisDAO.class})
+public class OaOfficialDocReceiveServiceImplTest extends BaseDbAndRedisUnitTest {
 
     @Resource
-    private OaOfficialDocReceiveService officialDocReceiveService;
+    private OaOfficialDocReceiveServiceImpl officialDocReceiveService;
 
     @Resource
     private OaOfficialDocReceiveMapper officialDocReceiveMapper;
 
+    @MockitoSpyBean
+    private OaNoRedisDAO noRedisDAO;
+
     @MockitoBean
     private AdminUserApi adminUserApi;
     @MockitoBean
-    private BpmProcessInstanceApi processInstanceApi;
+    private DeptApi deptApi;
     @MockitoBean
-    private OaNoRedisDAO noRedisDAO;
+    private BpmProcessInstanceApi processInstanceApi;
 
     @ParameterizedTest
     @ValueSource(ints = {-1, 3, 4})
@@ -59,10 +73,13 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         OaOfficialDocReceiveDO receive = randomOfficialDocReceiveDO().setStatus(status);
         officialDocReceiveMapper.insert(receive);
 
-        // 调用，并断言：其他人不能删除
+        // 调用，并断言异常：其他人不能删除
         assertServiceException(() -> officialDocReceiveService.deleteOfficialDocReceive(receive.getId(), 2L),
                 OFFICIAL_DOC_ACCESS_DENIED);
+
+        // 调用
         officialDocReceiveService.deleteOfficialDocReceive(receive.getId(), 1L);
+        // 断言
         assertNull(officialDocReceiveMapper.selectById(receive.getId()));
     }
 
@@ -76,6 +93,7 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常
         assertServiceException(() -> officialDocReceiveService.deleteOfficialDocReceive(receive.getId(), 1L),
                 OFFICIAL_DOC_STATUS_INVALID);
+        // 断言
         assertNotNull(officialDocReceiveMapper.selectById(receive.getId()));
     }
 
@@ -85,14 +103,13 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         OaOfficialDocSendDO send = randomPojo(OaOfficialDocSendDO.class, o -> o.setId(100L)
                 .setMainDeptIds(Arrays.asList(10L, 10L, 11L)).setCopyDeptIds(Arrays.asList(10L, 12L, 12L))
                 .setSecrecyLevel(0).setUrgencyLevel(0).setFileUrls(Collections.emptyList()));
-        // mock 方法
-        when(noRedisDAO.generate("SW")).thenReturn("SW1", "SW2", "SW3", "SW4");
 
         // 调用
         officialDocReceiveService.createOfficialDocReceiveListByOfficialDocSend(send);
         // 断言
         List<OaOfficialDocReceiveDO> receives = officialDocReceiveMapper.selectListBySendId(100L);
         assertEquals(4, receives.size());
+        assertReceiveNosIncreasing(receives);
         assertNotNull(CollUtil.findOne(receives, o -> o.getReceiveDeptId().equals(10L) && o.getReceiveType() == 0));
         assertNotNull(CollUtil.findOne(receives, o -> o.getReceiveDeptId().equals(10L) && o.getReceiveType() == 1));
         assertNotNull(CollUtil.findOne(receives, o -> o.getReceiveDeptId().equals(11L) && o.getReceiveType() == 0));
@@ -101,6 +118,7 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         assertTrue(receives.stream().allMatch(o -> o.getHandlerUserId() == null));
         assertTrue(receives.stream().allMatch(o -> "".equals(o.getCreator())));
         verify(noRedisDAO, times(4)).generate("SW");
+        verifyNoInteractions(deptApi, adminUserApi);
     }
 
     @Test
@@ -109,8 +127,6 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         OaOfficialDocSendDO send = randomPojo(OaOfficialDocSendDO.class, o -> o.setId(100L)
                 .setMainDeptIds(Collections.singletonList(10L)).setCopyDeptIds(Collections.singletonList(10L))
                 .setSecrecyLevel(0).setUrgencyLevel(0).setFileUrls(Collections.emptyList()));
-        // mock 方法
-        when(noRedisDAO.generate("SW")).thenReturn("SW1", "SW2");
 
         // 调用
         officialDocReceiveService.createOfficialDocReceiveListByOfficialDocSend(send);
@@ -118,6 +134,7 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         // 断言
         List<OaOfficialDocReceiveDO> receives = officialDocReceiveMapper.selectListBySendId(100L);
         assertEquals(2, receives.size());
+        assertReceiveNosIncreasing(receives);
         assertNotNull(CollUtil.findOne(receives, o -> o.getReceiveType() == 0));
         assertNotNull(CollUtil.findOne(receives, o -> o.getReceiveType() == 1));
         verify(noRedisDAO, times(2)).generate("SW");
@@ -132,8 +149,6 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         OaOfficialDocSendDO send = randomPojo(OaOfficialDocSendDO.class, o -> o.setId(100L)
                 .setMainDeptIds(Collections.singletonList(10L)).setCopyDeptIds(Collections.singletonList(10L))
                 .setSecrecyLevel(0).setUrgencyLevel(0).setFileUrls(Collections.emptyList()));
-        // mock 方法
-        when(noRedisDAO.generate("SW")).thenReturn("SW-COPY");
 
         // 调用
         officialDocReceiveService.createOfficialDocReceiveListByOfficialDocSend(send);
@@ -141,7 +156,9 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         List<OaOfficialDocReceiveDO> receives = officialDocReceiveMapper.selectListBySendId(100L);
         assertEquals(2, receives.size());
         assertEquals(mainReceive.getId(), CollUtil.findOne(receives, o -> o.getReceiveType() == 0).getId());
-        assertEquals(1, officialDocReceiveMapper.selectByNo("SW-COPY").getReceiveType());
+        OaOfficialDocReceiveDO copyReceive = CollUtil.findOne(receives, o -> !o.getId().equals(mainReceive.getId()));
+        assertTrue(copyReceive.getNo().matches("SW\\d{14}"), copyReceive.getNo());
+        assertEquals(1, copyReceive.getReceiveType());
         verify(noRedisDAO).generate("SW");
     }
 
@@ -154,8 +171,6 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         OaOfficialDocSendDO send = randomPojo(OaOfficialDocSendDO.class, o -> o.setId(100L)
                 .setMainDeptIds(Collections.singletonList(10L)).setCopyDeptIds(Collections.singletonList(10L))
                 .setSecrecyLevel(0).setUrgencyLevel(0).setFileUrls(Collections.emptyList()));
-        // mock 方法
-        when(noRedisDAO.generate("SW")).thenReturn("SW-MAIN");
 
         // 调用
         officialDocReceiveService.createOfficialDocReceiveListByOfficialDocSend(send);
@@ -163,7 +178,9 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         List<OaOfficialDocReceiveDO> receives = officialDocReceiveMapper.selectListBySendId(100L);
         assertEquals(2, receives.size());
         assertEquals(copyReceive.getId(), CollUtil.findOne(receives, o -> o.getReceiveType() == 1).getId());
-        assertEquals(0, officialDocReceiveMapper.selectByNo("SW-MAIN").getReceiveType());
+        OaOfficialDocReceiveDO mainReceive = CollUtil.findOne(receives, o -> !o.getId().equals(copyReceive.getId()));
+        assertTrue(mainReceive.getNo().matches("SW\\d{14}"), mainReceive.getNo());
+        assertEquals(0, mainReceive.getReceiveType());
         verify(noRedisDAO).generate("SW");
     }
 
@@ -173,14 +190,13 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         OaOfficialDocSendDO send = randomPojo(OaOfficialDocSendDO.class, o -> o.setId(100L)
                 .setMainDeptIds(Collections.singletonList(10L)).setCopyDeptIds(null)
                 .setSecrecyLevel(0).setUrgencyLevel(0).setFileUrls(Collections.emptyList()));
-        // mock 方法
-        when(noRedisDAO.generate("SW")).thenReturn("SW-MAIN");
 
         // 调用
         officialDocReceiveService.createOfficialDocReceiveListByOfficialDocSend(send);
         // 断言
         List<OaOfficialDocReceiveDO> receives = officialDocReceiveMapper.selectListBySendId(100L);
         assertEquals(1, receives.size());
+        assertReceiveNosIncreasing(receives);
         assertEquals(0, CollUtil.getFirst(receives).getReceiveType());
         assertEquals(10L, CollUtil.getFirst(receives).getReceiveDeptId());
         verify(noRedisDAO).generate("SW");
@@ -192,14 +208,13 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         OaOfficialDocSendDO send = randomPojo(OaOfficialDocSendDO.class, o -> o.setId(100L)
                 .setMainDeptIds(Collections.emptyList()).setCopyDeptIds(Collections.singletonList(10L))
                 .setSecrecyLevel(0).setUrgencyLevel(0).setFileUrls(Collections.emptyList()));
-        // mock 方法
-        when(noRedisDAO.generate("SW")).thenReturn("SW-COPY");
 
         // 调用
         officialDocReceiveService.createOfficialDocReceiveListByOfficialDocSend(send);
         // 断言
         List<OaOfficialDocReceiveDO> receives = officialDocReceiveMapper.selectListBySendId(100L);
         assertEquals(1, receives.size());
+        assertReceiveNosIncreasing(receives);
         assertEquals(1, CollUtil.getFirst(receives).getReceiveType());
         assertEquals(10L, CollUtil.getFirst(receives).getReceiveDeptId());
         verify(noRedisDAO).generate("SW");
@@ -223,8 +238,6 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         // 准备参数
         OaOfficialDocReceiveSaveReqVO reqVO = toBean(randomOfficialDocReceiveDO(), OaOfficialDocReceiveSaveReqVO.class)
                 .setId(999L).setReceiveType(1).setHandlerUserId(null);
-        // mock 方法
-        when(noRedisDAO.generate("SW")).thenReturn("SW-MANUAL-1");
 
         // 调用
         SecurityFrameworkUtils.setLoginUser(new LoginUser().setId(1L), new MockHttpServletRequest());
@@ -241,12 +254,81 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         assertNull(receive.getHandlerUserId());
         assertNull(receive.getProcessInstanceId());
         assertEquals("1", receive.getCreator());
-        assertEquals("SW-MANUAL-1", receive.getNo());
+        assertTrue(receive.getNo().matches("SW\\d{14}"), receive.getNo());
+        verify(noRedisDAO).generate(OaNoRedisDAO.OFFICIAL_DOC_RECEIVE_NO_PREFIX);
         assertEquals(reqVO.getTitle(), receive.getTitle());
         assertEquals(reqVO.getReceiveTime(), receive.getReceiveTime());
+        verify(deptApi).validateDeptList(Collections.singleton(reqVO.getReceiveDeptId()));
+        verify(adminUserApi, never()).validateUser(any());
         assertEquals(0, receive.getReceiveType());
         assertEquals(-1, receive.getStatus());
         verifyNoInteractions(processInstanceApi);
+    }
+
+    @Test
+    public void testCreateOfficialDocReceive_disabledDept() {
+        // 准备参数
+        OaOfficialDocReceiveSaveReqVO reqVO = toBean(randomOfficialDocReceiveDO(), OaOfficialDocReceiveSaveReqVO.class);
+        // mock 方法
+        doThrow(exception(DEPT_NOT_ENABLE, "停用部门")).when(deptApi)
+                .validateDeptList(Collections.singleton(reqVO.getReceiveDeptId()));
+
+        // 调用，并断言异常
+        assertServiceException(() -> officialDocReceiveService.createOfficialDocReceive(reqVO),
+                DEPT_NOT_ENABLE, "停用部门");
+        // 断言
+        assertEquals(0L, officialDocReceiveMapper.selectCount());
+        verifyNoInteractions(noRedisDAO);
+    }
+
+    @Test
+    public void testCreateOfficialDocReceive_disabledHandler() {
+        // 准备参数
+        OaOfficialDocReceiveSaveReqVO reqVO = toBean(randomOfficialDocReceiveDO(), OaOfficialDocReceiveSaveReqVO.class);
+        // mock 方法
+        when(adminUserApi.validateUser(reqVO.getHandlerUserId())).thenThrow(exception(USER_IS_DISABLE, "停用用户"));
+
+        // 调用，并断言异常
+        assertServiceException(() -> officialDocReceiveService.createOfficialDocReceive(reqVO),
+                USER_IS_DISABLE, "停用用户");
+        // 断言
+        assertEquals(0L, officialDocReceiveMapper.selectCount());
+        verifyNoInteractions(noRedisDAO);
+    }
+
+    @Test
+    public void testUpdateOfficialDocReceive_disabledDeptUnchanged() {
+        // mock 数据
+        OaOfficialDocReceiveDO receive = randomOfficialDocReceiveDO().setSendId(null);
+        officialDocReceiveMapper.insert(receive);
+        // 准备参数：收文部门保持原值
+        OaOfficialDocReceiveSaveReqVO reqVO = toBean(receive, OaOfficialDocReceiveSaveReqVO.class).setTitle("修改标题");
+        // mock 方法
+        doThrow(exception(DEPT_NOT_ENABLE, "停用部门")).when(deptApi)
+                .validateDeptList(Collections.singleton(receive.getReceiveDeptId()));
+
+        // 调用，并断言异常
+        assertServiceException(() -> officialDocReceiveService.updateOfficialDocReceive(reqVO, 1L),
+                DEPT_NOT_ENABLE, "停用部门");
+        // 断言
+        assertEquals(receive.getTitle(), officialDocReceiveMapper.selectById(receive.getId()).getTitle());
+    }
+
+    @Test
+    public void testUpdateOfficialDocReceive_disabledHandlerUnchanged() {
+        // mock 数据
+        OaOfficialDocReceiveDO receive = randomOfficialDocReceiveDO().setSendId(null);
+        officialDocReceiveMapper.insert(receive);
+        // 准备参数：主办人保持原值
+        OaOfficialDocReceiveSaveReqVO reqVO = toBean(receive, OaOfficialDocReceiveSaveReqVO.class).setTitle("修改标题");
+        // mock 方法
+        when(adminUserApi.validateUser(receive.getHandlerUserId())).thenThrow(exception(USER_IS_DISABLE, "停用用户"));
+
+        // 调用，并断言异常
+        assertServiceException(() -> officialDocReceiveService.updateOfficialDocReceive(reqVO, 1L),
+                USER_IS_DISABLE, "停用用户");
+        // 断言
+        assertEquals(receive.getTitle(), officialDocReceiveMapper.selectById(receive.getId()).getTitle());
     }
 
     @Test
@@ -293,7 +375,10 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常
         assertServiceException(() -> officialDocReceiveService.deleteOfficialDocReceive(receive.getId(), 2L),
                 OFFICIAL_DOC_ACCESS_DENIED);
+
+        // 调用
         officialDocReceiveService.deleteOfficialDocReceive(receive.getId(), 1L);
+        // 断言
         assertNull(officialDocReceiveMapper.selectById(receive.getId()));
     }
 
@@ -351,6 +436,7 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常
         assertServiceException(() -> officialDocReceiveService.claimOfficialDocReceive(receive.getId(), 2L),
                 OFFICIAL_DOC_ACCESS_DENIED);
+        // 断言
         assertNull(officialDocReceiveMapper.selectById(receive.getId()).getHandlerUserId());
     }
 
@@ -499,8 +585,9 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         // mock 方法
         when(processInstanceApi.createProcessInstance(eq(1L), any())).thenThrow(new IllegalStateException("未配置流程"));
 
-        // 调用，并断言
+        // 调用，并断言异常
         assertThrows(IllegalStateException.class, () -> officialDocReceiveService.submitOfficialDocReceive(receive.getId(), 1L));
+        // 断言
         OaOfficialDocReceiveDO result = officialDocReceiveMapper.selectById(receive.getId());
         assertEquals(-1, result.getStatus());
         assertEquals(1, result.getHandleStatus());
@@ -539,7 +626,6 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
 
     @Test
     public void testGetOfficialDocReceive_notExists() {
-
         // 调用，并断言
         assertNull(officialDocReceiveService.getOfficialDocReceive(-1L));
     }
@@ -571,7 +657,6 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
 
     @Test
     public void testUpdateOfficialDocReceiveStatus_notExists() {
-
         // 调用，并断言异常
         assertServiceException(() -> officialDocReceiveService.updateOfficialDocReceiveStatus(-1L, 2), OFFICIAL_DOC_NOT_EXISTS);
     }
@@ -668,6 +753,7 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常
         assertServiceException(() -> officialDocReceiveService.submitOfficialDocReceive(receive.getId(), 2L),
                 OFFICIAL_DOC_ACCESS_DENIED);
+        // 断言
         assertEquals("creator-process", officialDocReceiveService.submitOfficialDocReceive(receive.getId(), 1L));
     }
 
@@ -678,11 +764,12 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         // 准备参数
         OaOfficialDocReceiveSaveReqVO reqVO = toBean(randomOfficialDocReceiveDO(), OaOfficialDocReceiveSaveReqVO.class);
         // mock 方法
-        when(noRedisDAO.generate(OaNoRedisDAO.OFFICIAL_DOC_RECEIVE_NO_PREFIX)).thenReturn("SW-DUPLICATE");
+        doReturn("SW-DUPLICATE").when(noRedisDAO).generate(OaNoRedisDAO.OFFICIAL_DOC_RECEIVE_NO_PREFIX);
 
         // 调用，并断言异常
         assertServiceException(() -> officialDocReceiveService.createOfficialDocReceive(reqVO),
                 OFFICIAL_DOC_RECEIVE_NO_DUPLICATE);
+        // 断言
         assertEquals(1L, officialDocReceiveMapper.selectCount());
     }
 
@@ -694,11 +781,12 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
         OaOfficialDocSendDO send = randomPojo(OaOfficialDocSendDO.class,
                 o -> o.setId(100L).setMainDeptIds(Arrays.asList(10L)).setCopyDeptIds(Collections.emptyList()));
         // mock 方法
-        when(noRedisDAO.generate(OaNoRedisDAO.OFFICIAL_DOC_RECEIVE_NO_PREFIX)).thenReturn("SW-DUPLICATE");
+        doReturn("SW-DUPLICATE").when(noRedisDAO).generate(OaNoRedisDAO.OFFICIAL_DOC_RECEIVE_NO_PREFIX);
 
         // 调用，并断言异常
         assertServiceException(() -> officialDocReceiveService.createOfficialDocReceiveListByOfficialDocSend(send),
                 OFFICIAL_DOC_RECEIVE_NO_DUPLICATE);
+        // 断言
         assertTrue(CollUtil.isEmpty(officialDocReceiveMapper.selectListBySendId(100L)));
     }
 
@@ -709,7 +797,6 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
                 o -> o.setId(100L).setMainDeptIds(Arrays.asList(10L)).setCopyDeptIds(Collections.emptyList())
                         .setSecrecyLevel(0).setUrgencyLevel(0).setFileUrls(Collections.emptyList()));
         // mock 方法
-        when(noRedisDAO.generate(OaNoRedisDAO.OFFICIAL_DOC_RECEIVE_NO_PREFIX)).thenReturn("SW-UNCLAIMED");
         SecurityFrameworkUtils.setLoginUser(new LoginUser().setId(1L), new MockHttpServletRequest());
 
         // 调用
@@ -719,10 +806,27 @@ public class OaOfficialDocReceiveServiceImplTest extends BaseDbUnitTest {
             SecurityContextHolder.clearContext();
         }
         // 断言
-        assertEquals("", officialDocReceiveMapper.selectByNo("SW-UNCLAIMED").getCreator());
+        List<OaOfficialDocReceiveDO> receives = officialDocReceiveMapper.selectListBySendId(100L);
+        assertEquals(1, receives.size());
+        assertReceiveNosIncreasing(receives);
+        assertEquals("", CollUtil.getFirst(receives).getCreator());
     }
 
-    // ========== 随机对象 ==========
+    /**
+     * 断言收文单号为收文前缀加 14 位数字，且按创建顺序递增、互不重复
+     *
+     * @param receives 收文列表
+     */
+    private static void assertReceiveNosIncreasing(List<OaOfficialDocReceiveDO> receives) {
+        List<String> nos = convertList(CollUtil.sort(receives, Comparator.comparing(OaOfficialDocReceiveDO::getId)),
+                OaOfficialDocReceiveDO::getNo);
+        for (int i = 0; i < nos.size(); i++) {
+            assertTrue(nos.get(i).matches("SW\\d{14}"), nos.toString());
+            if (i > 0) {
+                assertTrue(nos.get(i - 1).compareTo(nos.get(i)) < 0, nos.toString());
+            }
+        }
+    }
 
     /**
      * 构造测试数据，固定业务字段的合法取值。

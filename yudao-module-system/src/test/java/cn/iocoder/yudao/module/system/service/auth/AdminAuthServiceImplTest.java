@@ -9,7 +9,14 @@ import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.system.api.sms.SmsCodeApi;
 import cn.iocoder.yudao.module.system.api.social.dto.SocialUserBindReqDTO;
 import cn.iocoder.yudao.module.system.api.social.dto.SocialUserRespDTO;
-import cn.iocoder.yudao.module.system.controller.admin.auth.vo.*;
+import cn.iocoder.yudao.module.system.controller.admin.auth.vo.AuthLoginReqVO;
+import cn.iocoder.yudao.module.system.controller.admin.auth.vo.AuthLoginRespVO;
+import cn.iocoder.yudao.module.system.controller.admin.auth.vo.AuthQrcodePollReqVO;
+import cn.iocoder.yudao.module.system.controller.admin.auth.vo.AuthQrcodePollRespVO;
+import cn.iocoder.yudao.module.system.controller.admin.auth.vo.AuthRegisterReqVO;
+import cn.iocoder.yudao.module.system.controller.admin.auth.vo.AuthSmsLoginReqVO;
+import cn.iocoder.yudao.module.system.controller.admin.auth.vo.AuthSmsSendReqVO;
+import cn.iocoder.yudao.module.system.controller.admin.auth.vo.AuthSocialLoginReqVO;
 import cn.iocoder.yudao.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.enums.auth.AuthQrcodeStatusEnum;
@@ -342,8 +349,11 @@ public class AdminAuthServiceImplTest extends BaseDbUnitTest {
             return true;
         }))).thenReturn(ResponseModel.success());
 
-        // 调用，无需断言
+        // 调用
         authService.validateCaptcha(reqVO);
+        // 断言：已交给验证码服务核验，且未记录失败日志
+        verify(captchaService).verification(any());
+        verify(loginLogService, never()).createLoginLog(any());
     }
 
     @Test
@@ -353,8 +363,11 @@ public class AdminAuthServiceImplTest extends BaseDbUnitTest {
         // mock 验证码关闭
         authService.setCaptchaEnable(false);
 
-        // 调用，无需断言
+        // 调用
         authService.validateCaptcha(reqVO);
+        // 断言：验证码关闭时不调用验证码服务，也不记录失败日志
+        verify(captchaService, never()).verification(any());
+        verify(loginLogService, never()).createLoginLog(any());
     }
 
     @Test
@@ -527,6 +540,22 @@ public class AdminAuthServiceImplTest extends BaseDbUnitTest {
                 argThat(o -> o.getLogType().equals(LoginLogTypeEnum.LOGOUT_SELF.getType())
                         && o.getResult().equals(LoginResultEnum.SUCCESS.getResult()))
         );
+    }
+
+    @Test
+    public void testLogout_clientToken() {
+        // 准备参数
+        String token = randomString();
+        // mock 方法（客户端模式的令牌，不代表用户）
+        OAuth2AccessTokenDO accessTokenDO = randomPojo(OAuth2AccessTokenDO.class, o -> o.setUserId(0L)
+                .setUserType(0));
+        when(oauth2TokenService.removeAccessToken(eq(token))).thenReturn(accessTokenDO);
+
+        // 调用
+        authService.logout(token, LoginLogTypeEnum.LOGOUT_DELETE.getType());
+        // 断言：令牌已移除，不记录登出日志
+        verify(oauth2TokenService).removeAccessToken(eq(token));
+        verify(loginLogService, never()).createLoginLog(any());
     }
 
     @Test

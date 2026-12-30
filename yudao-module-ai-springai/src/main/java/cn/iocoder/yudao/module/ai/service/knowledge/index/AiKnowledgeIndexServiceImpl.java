@@ -58,6 +58,7 @@ import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -68,7 +69,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
@@ -94,6 +94,7 @@ import static cn.iocoder.yudao.module.ai.enums.ErrorCodeConstants.*;
  * @author 芋道源码
  */
 @Service
+@Validated
 @Slf4j
 public class AiKnowledgeIndexServiceImpl implements AiKnowledgeIndexService {
 
@@ -140,10 +141,6 @@ public class AiKnowledgeIndexServiceImpl implements AiKnowledgeIndexService {
     @Lazy // 延迟加载，避免循环依赖
     private AiKnowledgeService knowledgeService;
     @Resource
-    private AiKnowledgeParseCache knowledgeParseCache;
-    @Resource
-    private AiKnowledgeChunkSplitter knowledgeChunkSplitter;
-    @Resource
     private AiKnowledgeChunkService knowledgeChunkService;
     @Resource
     private AiKnowledgeDocumentImageService knowledgeDocumentImageService;
@@ -152,12 +149,15 @@ public class AiKnowledgeIndexServiceImpl implements AiKnowledgeIndexService {
     private AiKnowledgeDocumentService knowledgeDocumentService;
     @Resource
     private AiModelService modelService;
+
+    @Resource
+    private AiKnowledgeParseCache knowledgeParseCache;
+    @Resource
+    private AiKnowledgeChunkSplitter knowledgeChunkSplitter;
     @Resource
     private AiKnowledgeKeywordIndexer knowledgeKeywordIndexer;
-
     @Resource
     private TokenCountEstimator tokenCountEstimator;
-
     @Resource
     private YudaoAiProperties aiProperties;
 
@@ -185,7 +185,7 @@ public class AiKnowledgeIndexServiceImpl implements AiKnowledgeIndexService {
         try {
             checkDocling();
         } catch (Exception ex) {
-            log.warn("[refreshDoclingStatus][刷新 Docling 状态失败: {}]", ex.getMessage());
+            log.warn("[refreshDoclingStatus][刷新 Docling 状态失败({})]", ex.getMessage());
         }
     }
 
@@ -300,7 +300,7 @@ public class AiKnowledgeIndexServiceImpl implements AiKnowledgeIndexService {
                 : knowledgeDocumentImageService.buildKnowledgeDocumentImageChunkList(knowledge, images);
         if (CollUtil.isNotEmpty(imageChunks)) {
             List<AiKnowledgeChunkDO> created = knowledgeChunkService.createKnowledgeChunkList(document,
-                    imageChunks.stream().map(AiKnowledgeImageChunkRespBO::getContent).collect(Collectors.toList()),
+                    convertList(imageChunks, AiKnowledgeImageChunkRespBO::getContent),
                     AiKnowledgeChunkSourceEnum.IMAGE.getValue());
             // createChunks 会跳过空白内容，按内容顺序对齐：空白的已被 buildImageChunks 过滤，这里按下标绑定
             for (int i = 0; i < created.size() && i < imageChunks.size(); i++) {
@@ -490,7 +490,7 @@ public class AiKnowledgeIndexServiceImpl implements AiKnowledgeIndexService {
         if (isKeywordRequired(knowledge)) {
             knowledgeKeywordIndexer.rebuild(knowledgeId);
         }
-        log.info("[reindexKnowledgeChunkByKnowledgeId][知识库({}) 重新索引完成，共处理 {} 个分段]", knowledgeId, enabled.size());
+        log.info("[reindexKnowledgeChunkByKnowledgeId][知识库({}) 重新索引完成，共处理分段数({})]", knowledgeId, enabled.size());
     }
 
     @Override
@@ -675,7 +675,7 @@ public class AiKnowledgeIndexServiceImpl implements AiKnowledgeIndexService {
         try {
             text = AiKnowledgeBuiltinParser.readText(bytes);
         } catch (Exception ex) {
-            log.error("[parseByBuiltin][fileName({}) 读取失败: {}]", fileName, ex.getClass().getSimpleName());
+            log.error("[parseByBuiltin][fileName({}) 读取失败，异常类型({})]", fileName, ex.getClass().getSimpleName());
             throw exception(KNOWLEDGE_DOCUMENT_FILE_READ_FAIL);
         }
         if (StrUtil.isBlank(text)) {

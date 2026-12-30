@@ -27,6 +27,7 @@ import cn.iocoder.yudao.module.hrm.enums.performance.plan.HrmPerformanceStageTyp
 import cn.iocoder.yudao.module.hrm.service.employee.info.HrmEmployeeService;
 import cn.iocoder.yudao.module.hrm.util.HrmPerformanceUtils;
 import cn.iocoder.yudao.module.system.api.dept.DeptApi;
+import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
 import com.mzt.logapi.starter.annotation.LogRecord;
 import jakarta.annotation.Resource;
@@ -282,9 +283,10 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
         // 3. 更新计划状态
         performancePlanMapper.updateById(new HrmPerformancePlanDO().setId(id)
                 .setStatus(HrmPerformancePlanStatusEnum.RUNNING.getStatus()));
-        performancePlanMapper.updateStageTypeAndOperationTypeById(id, initialStage,
-                Objects.equals(initialStage, HrmPerformanceStageTypeEnum.EXECUTING.getType())
-                        ? HrmPerformancePlanOperationTypeEnum.START_SCORING.getType() : null);
+        performancePlanMapper.updateStageTypeAndOperationTypeById(id, new HrmPerformancePlanDO()
+                .setStageType(initialStage)
+                .setOperationType(Objects.equals(initialStage, HrmPerformanceStageTypeEnum.EXECUTING.getType())
+                        ? HrmPerformancePlanOperationTypeEnum.START_SCORING.getType() : null));
 
         // 4. 记录操作日志上下文
         LogRecordContext.putVariable("performancePlan", plan);
@@ -300,7 +302,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
         Integer stageType = performanceAssessmentService.openPerformanceAssessmentScoring(plan);
 
         // 2. 更新计划阶段
-        performancePlanMapper.updateStageTypeAndOperationTypeById(id, stageType, null);
+        performancePlanMapper.updateStageTypeAndOperationTypeById(id, new HrmPerformancePlanDO()
+                .setStageType(stageType).setOperationType(null));
 
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable("performancePlan", plan);
@@ -316,9 +319,10 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
         Integer nextStage = performanceAssessmentService.startPerformanceAssessmentInterview(plan);
 
         // 2. 更新计划阶段
-        performancePlanMapper.updateStageTypeAndOperationTypeById(id, nextStage,
-                Boolean.TRUE.equals(plan.getResultConfirmation())
-                        ? null : HrmPerformancePlanOperationTypeEnum.ARCHIVE.getType());
+        performancePlanMapper.updateStageTypeAndOperationTypeById(id, new HrmPerformancePlanDO()
+                .setStageType(nextStage)
+                .setOperationType(Boolean.TRUE.equals(plan.getResultConfirmation())
+                        ? null : HrmPerformancePlanOperationTypeEnum.ARCHIVE.getType()));
 
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable("performancePlan", plan);
@@ -337,8 +341,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
         performancePlanMapper.updateById(new HrmPerformancePlanDO().setId(id)
                 .setStatus(HrmPerformancePlanStatusEnum.ARCHIVED.getStatus())
                 .setStageType(HrmPerformanceStageTypeEnum.ARCHIVED.getType()));
-        performancePlanMapper.updateStageTypeAndOperationTypeById(
-                id, HrmPerformanceStageTypeEnum.ARCHIVED.getType(), null);
+        performancePlanMapper.updateStageTypeAndOperationTypeById(id, new HrmPerformancePlanDO()
+                .setStageType(HrmPerformanceStageTypeEnum.ARCHIVED.getType()).setOperationType(null));
 
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable("performancePlan", plan);
@@ -360,9 +364,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
         HrmEmployeeDO operator = employeeService.getEmployeeByUserId(userId);
         performanceAssessmentService.terminatePerformanceAssessmentListByPlanId(
                 id, operator == null ? null : operator.getId());
-        performancePlanMapper.updateById(new HrmPerformancePlanDO().setId(id)
-                .setStatus(HrmPerformancePlanStatusEnum.TERMINATED.getStatus())
-                .setOperationType(null).setTerminateTime(LocalDateTime.now()));
+        performancePlanMapper.updateTerminatedById(id, new HrmPerformancePlanDO()
+                .setStatus(HrmPerformancePlanStatusEnum.TERMINATED.getStatus()).setTerminateTime(LocalDateTime.now()));
 
         // 3. 记录操作日志上下文
         LogRecordContext.putVariable("performancePlan", plan);
@@ -402,7 +405,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
     @Override
     public void updatePerformancePlanStageTypeAndOperationType(
             Long id, Integer stageType, Integer operationType) {
-        performancePlanMapper.updateStageTypeAndOperationTypeById(id, stageType, operationType);
+        performancePlanMapper.updateStageTypeAndOperationTypeById(id, new HrmPerformancePlanDO()
+                .setStageType(stageType).setOperationType(operationType));
     }
 
     /**
@@ -528,7 +532,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
      *
      * @param reqVO 计划保存参数
      */
-    private void validatePlanReferences(HrmPerformancePlanSaveReqVO reqVO) {
+    @VisibleForTesting
+    void validatePlanReferences(HrmPerformancePlanSaveReqVO reqVO) {
         // 1. 收集关联的员工和部门编号
         Set<Long> employeeIds = new LinkedHashSet<>();
         Set<Long> deptIds = new LinkedHashSet<>();
@@ -577,7 +582,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
      *
      * @param plan 绩效计划
      */
-    private void validatePlanEditable(HrmPerformancePlanDO plan) {
+    @VisibleForTesting
+    void validatePlanEditable(HrmPerformancePlanDO plan) {
         if (plan == null) {
             throw exception(PERFORMANCE_PLAN_NOT_EXISTS);
         }
@@ -587,7 +593,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
         }
     }
 
-    private void validatePlanScoreRange(HrmPerformanceAssessmentTemplateDO assessmentTemplate) {
+    @VisibleForTesting
+    void validatePlanScoreRange(HrmPerformanceAssessmentTemplateDO assessmentTemplate) {
         if (assessmentTemplate.getUpperLimitScore() == null
                 || assessmentTemplate.getUpperLimitScore().compareTo(BigDecimal.valueOf(100)) > 0) {
             throw exception(PERFORMANCE_DATA_ILLEGAL);
@@ -602,7 +609,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
      * @param quotaSettingType 指标设置类型
      * @param assessmentTemplate 考核模板
      */
-    private void validatePlanQuotaTargetValues(Integer quotaSettingType, HrmPerformanceAssessmentTemplateDO assessmentTemplate) {
+    @VisibleForTesting
+    void validatePlanQuotaTargetValues(Integer quotaSettingType, HrmPerformanceAssessmentTemplateDO assessmentTemplate) {
         if (CollUtil.isEmpty(assessmentTemplate.getDimensions())) {
             return;
         }
@@ -623,7 +631,8 @@ public class HrmPerformancePlanServiceImpl implements HrmPerformancePlanService 
         }
     }
 
-    private void validateNameUnique(Long id, String name) {
+    @VisibleForTesting
+    void validateNameUnique(Long id, String name) {
         HrmPerformancePlanDO plan = performancePlanMapper.selectByName(name);
         if (plan != null && ObjUtil.notEqual(plan.getId(), id)) {
             throw exception(PERFORMANCE_PLAN_NAME_DUPLICATE);

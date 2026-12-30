@@ -1,7 +1,10 @@
 package cn.iocoder.yudao.module.product.controller.admin.brand.vo;
 
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.validation.InEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -17,10 +20,12 @@ public class ProductBrandPageReqVO extends PageParam {
     private String name;
 
     @Schema(description = "状态，参见 CommonStatusEnum 枚举", example = "0")
+    @InEnum(CommonStatusEnum.class)
     private Integer status;
 
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
     @Schema(description = "创建时间")
+    @Size(min = 2, max = 2, message = "创建时间范围格式不正确")
     private LocalDateTime[] createTime;
 
 }

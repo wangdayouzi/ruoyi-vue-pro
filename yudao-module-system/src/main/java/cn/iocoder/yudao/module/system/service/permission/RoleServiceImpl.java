@@ -26,8 +26,13 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.validation.annotation.Validated;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
@@ -40,6 +45,7 @@ import static cn.iocoder.yudao.module.system.enums.LogRecordConstants.*;
  * @author 芋道源码
  */
 @Service
+@Validated
 @Slf4j
 public class RoleServiceImpl implements RoleService {
 
@@ -251,7 +257,7 @@ public class RoleServiceImpl implements RoleService {
             if (role == null) {
                 throw exception(ROLE_NOT_EXISTS);
             }
-            if (!CommonStatusEnum.isEnable(role.getStatus())) {
+            if (CommonStatusEnum.isDisable(role.getStatus())) {
                 throw exception(ROLE_IS_DISABLE, role.getName());
             }
         });

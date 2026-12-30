@@ -26,9 +26,15 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Collections;
 import java.util.List;
@@ -80,7 +86,6 @@ public class MesWmStockTakingTaskResultController {
     @PostMapping("/create")
     @Operation(summary = "新增盘点结果")
     @PreAuthorize("@ss.hasPermission('mes:wm-stock-taking-task:update')")
-    @Transactional(rollbackFor = Exception.class)
     public CommonResult<Long> createStockTakingTaskResult(@Valid @RequestBody MesWmStockTakingTaskResultSaveReqVO createReqVO) {
         return success(stockTakingTaskResultService.createStockTakingTaskResult(createReqVO));
     }
@@ -88,7 +93,6 @@ public class MesWmStockTakingTaskResultController {
     @PutMapping("/update")
     @Operation(summary = "更新盘点结果")
     @PreAuthorize("@ss.hasPermission('mes:wm-stock-taking-task:update')")
-    @Transactional(rollbackFor = Exception.class)
     public CommonResult<Boolean> updateStockTakingTaskResult(@Valid @RequestBody MesWmStockTakingTaskResultSaveReqVO updateReqVO) {
         stockTakingTaskResultService.updateStockTakingTaskResult(updateReqVO);
         return success(true);
@@ -98,7 +102,6 @@ public class MesWmStockTakingTaskResultController {
     @Operation(summary = "删除盘点结果")
     @Parameter(name = "id", description = "编号", required = true)
     @PreAuthorize("@ss.hasPermission('mes:wm-stock-taking-task:update')")
-    @Transactional(rollbackFor = Exception.class)
     public CommonResult<Boolean> deleteStockTakingTaskResult(@RequestParam("id") Long id) {
         stockTakingTaskResultService.deleteStockTakingTaskResult(id);
         return success(true);

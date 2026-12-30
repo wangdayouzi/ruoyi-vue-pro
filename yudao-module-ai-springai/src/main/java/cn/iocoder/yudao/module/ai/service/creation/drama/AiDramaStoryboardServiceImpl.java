@@ -12,9 +12,24 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.common.util.object.ObjectUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.*;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaStoryboardFrameBatchReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaStoryboardFrameReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaStoryboardImportVideoReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaStoryboardSaveReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaStoryboardSpeakerReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaStoryboardVideoReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaStoryboardVoiceRespVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaVideoSubmissionResolveReqVO;
 import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.task.AiDramaTaskPageReqVO;
-import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.*;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaAudioDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaCharacterAppearanceDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaCharacterDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaLocationDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaProjectDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaScriptDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaStoryboardDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaVideoSubmissionDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaVisualAssetDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelProviderDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.creation.video.AiVideoDO;
@@ -48,7 +63,18 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -258,8 +284,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     }
 
     @Override
-    public void updateStoryboardList(List<AiDramaStoryboardDO> updateList) {
-        storyboardMapper.updateBatch(updateList);
+    public void updateStoryboardList(List<AiDramaStoryboardDO> storyboards) {
+        storyboardMapper.updateBatch(storyboards);
     }
 
     @Override
@@ -271,7 +297,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     /**
      * 校验分镜存在，且属于该用户的项目
      */
-    private AiDramaStoryboardDO validateStoryboardMy(Long id, Long userId) {
+    @VisibleForTesting
+    AiDramaStoryboardDO validateStoryboardMy(Long id, Long userId) {
         AiDramaStoryboardDO storyboard = storyboardMapper.selectById(id);
         if (storyboard == null) {
             throw exception(DRAMA_STORYBOARD_NOT_EXISTS);
@@ -285,7 +312,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
      *
      * @param id 分镜编号：修改时排除自身，新增时为空
      */
-    private void validateSceneNoUnique(Long projectId, Long scriptId, Integer sceneNo, Long id) {
+    @VisibleForTesting
+    void validateSceneNoUnique(Long projectId, Long scriptId, Integer sceneNo, Long id) {
         if (sceneNo == null) {
             return;
         }
@@ -298,7 +326,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     /**
      * 校验镜头视频不在生成中：待处理、生成中、转存中
      */
-    private static void validateVideoNotRunning(AiDramaStoryboardDO storyboard) {
+    @VisibleForTesting
+    static void validateVideoNotRunning(AiDramaStoryboardDO storyboard) {
         if (AiDramaStatusEnum.isRunning(storyboard.getVideoStatus())) {
             throw exception(DRAMA_TASK_RUNNING);
         }
@@ -307,7 +336,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     /**
      * 校验剧本未修改：剧本修改后，需要重新拆分分镜，才能生成关键帧、镜头视频
      */
-    private static void validateScriptNotChanged(AiDramaProjectDO project) {
+    @VisibleForTesting
+    static void validateScriptNotChanged(AiDramaProjectDO project) {
         if (ObjUtil.equals(project.getStatus(), AiDramaProjectStatusEnum.SCRIPT_CHANGED.getStatus())) {
             throw exception(DRAMA_SCRIPT_CHANGED);
         }
@@ -447,8 +477,11 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
             String errorMessage = AiVideoException.buildSubmitErrorMessage(e);
             updateVideoFail(storyboard.getId(), whereStatus, requestId, errorMessage);
             if (!(e instanceof AiVideoException && ((AiVideoException) e).isSubmitOutcomeUnknown())) {
-                videoSubmissionMapper.updateByIdAndStatus(submission.getId(), whereStatus, new AiDramaVideoSubmissionDO()
+                int updated = videoSubmissionMapper.updateByIdAndStatus(submission.getId(), whereStatus, new AiDramaVideoSubmissionDO()
                         .setStatus(AiDramaStatusEnum.FAIL.getStatus()).setErrorMessage(errorMessage));
+                if (updated == 0) {
+                    log.info("[submitStoryboardVideo][submission({}) 已不是待处理，忽略失败结果]", submission.getId());
+                }
             }
         }
     }
@@ -475,7 +508,13 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     @AllArgsConstructor
     private static class VideoSubmitter {
 
+        /**
+         * 视频记录；不入库，用于计算参数哈希
+         */
         private AiVideoDO video;
+        /**
+         * 提交服务商的方法
+         */
         private Supplier<AiVideoTaskRef> submitter;
 
     }
@@ -541,7 +580,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     /**
      * 校验连续多镜段的每个出场角色都有参考图：缺少时视频无法对应角色的身份与衣装
      */
-    private void validateMultiShotCharacterImages(AiDramaStoryboardDO storyboard, Map<Long, AiDramaCharacterDO> characterMap) {
+    @VisibleForTesting
+    void validateMultiShotCharacterImages(AiDramaStoryboardDO storyboard, Map<Long, AiDramaCharacterDO> characterMap) {
         Map<Long, String> imageUrls = getAppearanceImageUrls(storyboard, characterMap);
         assetService.getAppearanceList(getAppearanceIds(storyboard)).forEach(appearance -> {
             AiDramaCharacterDO character = characterMap.get(appearance.getCharacterId());
@@ -654,7 +694,7 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
         try {
             return new VideoSubmitter(video, videoService.buildVideoSubmitter(video, provider));
         } catch (ServiceException e) {
-            log.info("[buildReferenceVideoSubmitter][storyboard({}) 模型({}) 不支持参考图({} 张)、参考音频({} 个)、参考视频({} 个)：{}]",
+            log.info("[buildReferenceVideoSubmitter][storyboard({}) 模型({}) 不支持参考图数量({}) 参考音频数量({}) 参考视频数量({})，原因({})]",
                     storyboard.getId(), model.getModel(), inputs.getImages().size(), inputs.getAudios().size(),
                     inputs.getVideos().size(), e.getMessage());
             return null;
@@ -1155,7 +1195,10 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
         }
 
         // 2. 以读取到的状态、任务编号为条件更新：期间已结束或已重新提交时，不结束新的一轮
-        updateVideoFail(id, storyboard.getVideoStatus(), storyboard.getTaskId(), errorMessage);
+        int updated = updateVideoFail(id, storyboard.getVideoStatus(), storyboard.getTaskId(), errorMessage);
+        if (updated == 0) {
+            throw exception(DRAMA_TASK_NOT_RUNNING);
+        }
     }
 
     @Override
@@ -1199,6 +1242,7 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resolveVideoSubmissionMy(Long userId, AiDramaVideoSubmissionResolveReqVO reqVO) {
         // 1.1 校验提交结果未知
         AiDramaVideoSubmissionDO submission = validateVideoSubmissionUnknown(reqVO.getId(), userId);
@@ -1212,7 +1256,7 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
             validateVideoNotRunning(storyboard);
         }
 
-        // 2. 分镜改为生成中，由同步任务查询结果：以读取到的状态、任务编号为条件，期间被处理时不覆盖
+        // 2.1 分镜改为生成中，由同步任务查询结果：以读取到的状态、任务编号为条件，期间被处理时不覆盖
         String taskId = StrUtil.trim(reqVO.getTaskId());
         int updated = storyboardMapper.updateByIdAndVideoStatusAndTaskId(storyboard.getId(), storyboard.getVideoStatus(),
                 storyboard.getTaskId(), new AiDramaStoryboardDO().setTaskId(taskId)
@@ -1221,11 +1265,16 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
         if (updated == 0) {
             throw exception(DRAMA_TASK_RUNNING);
         }
-        videoSubmissionMapper.updateByIdAndStatus(submission.getId(), AiDramaStatusEnum.PENDING.getStatus(),
+        // 2.2 提交记录改为生成中
+        updated = videoSubmissionMapper.updateByIdAndStatus(submission.getId(), AiDramaStatusEnum.PENDING.getStatus(),
                 new AiDramaVideoSubmissionDO().setTaskId(taskId).setStatus(AiDramaStatusEnum.IN_PROGRESS.getStatus()));
+        if (updated == 0) {
+            throw exception(DRAMA_VIDEO_SUBMISSION_NOT_UNKNOWN);
+        }
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void confirmVideoSubmissionFailMy(Long userId, Long id) {
         // 1. 校验提交结果未知
         AiDramaVideoSubmissionDO submission = validateVideoSubmissionUnknown(id, userId);
@@ -1233,12 +1282,16 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
         // 2.1 分镜仍在提交本次请求（例如进程中断）时，一并置为已失败
         String errorMessage = "已确认服务商未创建任务";
         AiDramaStoryboardDO storyboard = validateSubmissionStoryboard(submission);
-        if (isSubmitting(storyboard, submission)) {
-            updateVideoFail(storyboard.getId(), storyboard.getVideoStatus(), storyboard.getTaskId(), errorMessage);
+        if (isSubmitting(storyboard, submission)
+                && updateVideoFail(storyboard.getId(), storyboard.getVideoStatus(), storyboard.getTaskId(), errorMessage) == 0) {
+            throw exception(DRAMA_VIDEO_SUBMISSION_NOT_UNKNOWN);
         }
         // 2.2 提交记录置为已失败
-        videoSubmissionMapper.updateByIdAndStatus(id, AiDramaStatusEnum.PENDING.getStatus(), new AiDramaVideoSubmissionDO()
+        int updated = videoSubmissionMapper.updateByIdAndStatus(id, AiDramaStatusEnum.PENDING.getStatus(), new AiDramaVideoSubmissionDO()
                 .setStatus(AiDramaStatusEnum.FAIL.getStatus()).setErrorMessage(errorMessage));
+        if (updated == 0) {
+            throw exception(DRAMA_VIDEO_SUBMISSION_NOT_UNKNOWN);
+        }
     }
 
     @Override
@@ -1277,7 +1330,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     /**
      * 校验视频提交记录存在，且所属项目属于该用户
      */
-    private AiDramaVideoSubmissionDO validateVideoSubmissionMy(Long id, Long userId) {
+    @VisibleForTesting
+    AiDramaVideoSubmissionDO validateVideoSubmissionMy(Long id, Long userId) {
         AiDramaVideoSubmissionDO submission = videoSubmissionMapper.selectById(id);
         if (submission == null) {
             throw exception(DRAMA_VIDEO_SUBMISSION_NOT_EXISTS);
@@ -1289,7 +1343,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     /**
      * 校验提交记录存在，且提交结果未知：待处理，且没有上游任务编号
      */
-    private AiDramaVideoSubmissionDO validateVideoSubmissionUnknown(Long id, Long userId) {
+    @VisibleForTesting
+    AiDramaVideoSubmissionDO validateVideoSubmissionUnknown(Long id, Long userId) {
         AiDramaVideoSubmissionDO submission = validateVideoSubmissionMy(id, userId);
         if (ObjUtil.notEqual(submission.getStatus(), AiDramaStatusEnum.PENDING.getStatus()) || submission.getTaskId() != null) {
             throw exception(DRAMA_VIDEO_SUBMISSION_NOT_UNKNOWN);
@@ -1300,7 +1355,8 @@ public class AiDramaStoryboardServiceImpl implements AiDramaStoryboardService {
     /**
      * 校验提交记录对应的分镜存在
      */
-    private AiDramaStoryboardDO validateSubmissionStoryboard(AiDramaVideoSubmissionDO submission) {
+    @VisibleForTesting
+    AiDramaStoryboardDO validateSubmissionStoryboard(AiDramaVideoSubmissionDO submission) {
         AiDramaStoryboardDO storyboard = storyboardMapper.selectById(submission.getStoryboardId());
         if (storyboard == null) {
             throw exception(DRAMA_STORYBOARD_NOT_EXISTS);

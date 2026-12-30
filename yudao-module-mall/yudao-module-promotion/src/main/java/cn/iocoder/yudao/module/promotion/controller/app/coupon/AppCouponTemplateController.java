@@ -19,6 +19,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
+import jakarta.validation.Valid;
 import jakarta.annotation.security.PermitAll;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,7 +27,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 import static cn.iocoder.yudao.framework.web.core.util.WebFrameworkUtils.getLoginUserId;
@@ -92,7 +96,7 @@ public class AppCouponTemplateController {
     @Operation(summary = "查询指定编号的优惠券模板列表")
     @Parameter(name = "ids", description = "优惠券模板编号列表")
     @PermitAll
-    public CommonResult<List<AppCouponTemplateRespVO>> getCouponTemplateList(
+    public CommonResult<List<AppCouponTemplateRespVO>> getCouponTemplateListByIds(
             @RequestParam(value = "ids", required = false) Set<Long> ids) {
         // 1. 查询
         List<CouponTemplateDO> list = couponTemplateService.getCouponTemplateList(ids);
@@ -106,7 +110,7 @@ public class AppCouponTemplateController {
     @GetMapping("/page")
     @Operation(summary = "查询优惠券模板分页")
     @PermitAll
-    public CommonResult<PageResult<AppCouponTemplateRespVO>> getCouponTemplatePage(AppCouponTemplatePageReqVO pageReqVO) {
+    public CommonResult<PageResult<AppCouponTemplateRespVO>> getCouponTemplatePage(@Valid AppCouponTemplatePageReqVO pageReqVO) {
         // 1.1 处理查询条件：商品范围编号
         Long productScopeValue = getProductScopeValue(pageReqVO.getProductScope(), pageReqVO.getSpuId());
         // 1.2 处理查询条件：领取方式 = 直接领取

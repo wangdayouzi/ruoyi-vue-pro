@@ -12,7 +12,11 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 技能只读工具 read_skill(name, path?)：不传 path 读取 SKILL.md 与文件列表，传 path 读取技能内的文本文件
@@ -40,6 +44,9 @@ public class AiSkillToolCallback implements ToolCallback {
      */
     public static final int SKILL_PROMPT_MAX_LENGTH = 2000;
 
+    /**
+     * 工具入参的 JSON Schema
+     */
     private static final String INPUT_SCHEMA = "{\n"
             + "  \"type\": \"object\",\n"
             + "  \"properties\": {\n"

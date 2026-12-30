@@ -235,6 +235,7 @@ public class MemberLevelServiceImplTest extends BaseDbUnitTest {
 
         // 调用，并断言异常
         assertServiceException(() -> levelService.validateExperienceOutRange(list, null, level + 1, experience - 1), LEVEL_EXPERIENCE_MIN, name, level);
+
         // 调用，并断言异常
         assertServiceException(() -> levelService.validateExperienceOutRange(list, null, level - 1, experience + 1), LEVEL_EXPERIENCE_MAX, name, level);
     }
@@ -256,6 +257,7 @@ public class MemberLevelServiceImplTest extends BaseDbUnitTest {
 
         // 调用，并断言异常
         assertServiceException(() -> levelService.validateExperienceOutRange(list, id, level + 1, experience - 1), LEVEL_EXPERIENCE_MIN, name, level);
+
         // 调用，并断言异常
         assertServiceException(() -> levelService.validateExperienceOutRange(list, id, level - 1, experience + 1), LEVEL_EXPERIENCE_MAX, name, level);
     }
@@ -275,8 +277,6 @@ public class MemberLevelServiceImplTest extends BaseDbUnitTest {
         // 断言：等级没有被删除
         assertNotNull(memberlevelMapper.selectById(id));
     }
-
-    // ========== addExperience ==========
 
     @Test
     public void testAddExperience_levelUp() {
@@ -346,8 +346,6 @@ public class MemberLevelServiceImplTest extends BaseDbUnitTest {
         verifyNoInteractions(memberUserService, memberExperienceRecordService, memberLevelRecordService);
     }
 
-    // ========== updateUserLevel ==========
-
     @Test
     public void testUpdateUserLevel_success() {
         // mock 数据
@@ -413,6 +411,40 @@ public class MemberLevelServiceImplTest extends BaseDbUnitTest {
     }
 
     @Test
+    public void testUpdateUserLevel_unchangedLevelDisabled() {
+        // mock 数据（等级已停用）
+        MemberLevelDO level = insertLevel(2, 200, CommonStatusEnum.DISABLE.getStatus());
+        // mock 方法（用户已经是这个等级）
+        MemberUserDO user = new MemberUserDO().setId(randomLongId()).setLevelId(level.getId()).setExperience(260);
+        when(memberUserService.getUser(eq(user.getId()))).thenReturn(user);
+        // 准备参数（等级没有变化）
+        MemberUserUpdateLevelReqVO reqVO = new MemberUserUpdateLevelReqVO().setId(user.getId())
+                .setLevelId(level.getId()).setReason("推广需要");
+
+        // 调用，并断言异常
+        assertServiceException(() -> levelService.updateUserLevel(reqVO), LEVEL_IS_DISABLE, level.getName());
+        // 断言：不产生记录，也不改用户
+        verifyNoInteractions(memberLevelRecordService, memberExperienceRecordService);
+        verify(memberUserService, never()).updateUserLevel(any(), any(), any());
+    }
+
+    @Test
+    public void testUpdateUserLevel_unchangedWithoutLevel() {
+        // mock 方法（用户的等级编号为 0，代表没有等级）
+        MemberUserDO user = new MemberUserDO().setId(randomLongId()).setLevelId(0L).setExperience(0);
+        when(memberUserService.getUser(eq(user.getId()))).thenReturn(user);
+        // 准备参数
+        MemberUserUpdateLevelReqVO reqVO = new MemberUserUpdateLevelReqVO().setId(user.getId())
+                .setLevelId(0L).setReason("推广需要");
+
+        // 调用
+        levelService.updateUserLevel(reqVO);
+        // 断言：没有等级时不校验启用，不产生记录，也不改用户
+        verifyNoInteractions(memberLevelRecordService, memberExperienceRecordService);
+        verify(memberUserService, never()).updateUserLevel(any(), any(), any());
+    }
+
+    @Test
     public void testUpdateUserLevel_userNotExists() {
         // 准备参数
         MemberUserUpdateLevelReqVO reqVO = new MemberUserUpdateLevelReqVO().setId(randomLongId())
@@ -438,7 +470,23 @@ public class MemberLevelServiceImplTest extends BaseDbUnitTest {
         verify(memberUserService, never()).updateUserLevel(any(), any(), any());
     }
 
-    // ========== 随机对象 ==========
+    @Test
+    public void testUpdateUserLevel_levelDisabled() {
+        // mock 数据（等级已停用）
+        MemberLevelDO level = insertLevel(2, 200, CommonStatusEnum.DISABLE.getStatus());
+        // mock 方法（用户：90 经验，还没有等级）
+        MemberUserDO user = new MemberUserDO().setId(randomLongId()).setExperience(90);
+        when(memberUserService.getUser(eq(user.getId()))).thenReturn(user);
+        // 准备参数
+        MemberUserUpdateLevelReqVO reqVO = new MemberUserUpdateLevelReqVO().setId(user.getId())
+                .setLevelId(level.getId()).setReason("推广需要");
+
+        // 调用，并断言异常
+        assertServiceException(() -> levelService.updateUserLevel(reqVO), LEVEL_IS_DISABLE, level.getName());
+        // 断言：不产生记录，也不改用户
+        verifyNoInteractions(memberLevelRecordService, memberExperienceRecordService);
+        verify(memberUserService, never()).updateUserLevel(any(), any(), any());
+    }
 
     private MemberLevelDO insertLevel(Integer level, Integer experience, Integer status) {
         MemberLevelDO levelDO = randomLevelDO(o -> o.setLevel(level).setExperience(experience).setStatus(status));

@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import org.springframework.http.codec.HttpMessageWriter;
+import org.springframework.http.server.reactive.ServerHttpRequest;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -45,8 +47,17 @@ import static org.mockito.Mockito.*;
  */
 public class SunoApiUnitTest extends BaseMockitoUnitTest {
 
+    /**
+     * 测试用的接口地址
+     */
     private static final String BASE_URL = "https://relay.example.com/";
+    /**
+     * 测试用的 API Key
+     */
     private static final String API_KEY = "test-suno-key";
+    /**
+     * 测试用的 APIMax 接口地址
+     */
     private static final String APIMAX_BASE_URL = "https://api.apimax.ai";
 
     @Mock
@@ -58,8 +69,6 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
     public void setUp() {
         sunoApi = createSunoApi(API_KEY);
     }
-
-    // ========== submitMusic ==========
 
     @Test
     public void testSubmitMusic_inspiration() {
@@ -126,6 +135,7 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常：原因原样抛出
         IllegalStateException exception = assertThrows(IllegalStateException.class, () -> sunoApi.submitMusic(
                 new SunoApi.MusicRequest("a", null, null, null, "chirp-v4", false, null, null, null)));
+        // 断言
         assertEquals("余额不足", exception.getMessage());
     }
 
@@ -137,6 +147,7 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常
         IllegalStateException exception = assertThrows(IllegalStateException.class, () -> sunoApi.submitMusic(
                 new SunoApi.MusicRequest("a", null, null, null, "chirp-v4", false, null, null, null)));
+        // 断言
         assertTrue(exception.getMessage().contains("未返回任务编号"));
     }
 
@@ -148,6 +159,7 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常
         IllegalStateException exception = assertThrows(IllegalStateException.class, () -> sunoApi.submitMusic(
                 new SunoApi.MusicRequest("a", null, null, null, "chirp-v4", false, null, null, null)));
+        // 断言
         assertTrue(exception.getMessage().contains("401"), exception.getMessage());
         assertTrue(exception.getMessage().contains("无效的令牌"), exception.getMessage());
     }
@@ -160,10 +172,9 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常
         IllegalStateException exception = assertThrows(IllegalStateException.class, () -> sunoApi.submitMusic(
                 new SunoApi.MusicRequest("a", null, null, null, "chirp-v4", false, null, null, null)));
+        // 断言
         assertEquals("中转返回格式不正确", exception.getMessage());
     }
-
-    // ========== submitMusic：apimax ==========
 
     @Test
     public void testSubmitMusic_apimaxInspiration() {
@@ -264,8 +275,6 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
         assertEquals(URI.create("https://api.apimax.ai.example.com/suno/submit/music"), captureRequest().url());
     }
 
-    // ========== submitConcat、uploadAudioUrl ==========
-
     @Test
     public void testSubmitConcat() {
         // mock 方法
@@ -310,10 +319,9 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常：只给出路径，不暴露中转地址
         IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> sunoApi.uploadAudioUrl("https://example.com/a.mp3"));
+        // 断言
         assertEquals("当前中转不支持该接口（HTTP 404）：/suno/uploads/audio-url", exception.getMessage());
     }
-
-    // ========== fetchTasks ==========
 
     @Test
     public void testFetchTasks_success() {
@@ -363,8 +371,9 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
 
     @Test
     public void testFetchTasks_empty() {
-        // 调用：空参数不发请求
+        // 调用，并断言：空参数不发请求
         assertTrue(sunoApi.fetchTasks(Collections.emptyList()).isEmpty());
+        // 断言
         verifyNoInteractions(exchangeFunction);
     }
 
@@ -487,8 +496,6 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
         assertEquals(198.0, clip2.metadata().duration());
     }
 
-    // ========== 工具方法 ==========
-
     private SunoApi createSunoApi(String apiKey) {
         return createSunoApi(BASE_URL, apiKey);
     }
@@ -522,12 +529,12 @@ public class SunoApiUnitTest extends BaseMockitoUnitTest {
         inserter.insert(httpRequest, new BodyInserter.Context() {
 
             @Override
-            public List<org.springframework.http.codec.HttpMessageWriter<?>> messageWriters() {
+            public List<HttpMessageWriter<?>> messageWriters() {
                 return ExchangeStrategies.withDefaults().messageWriters();
             }
 
             @Override
-            public Optional<org.springframework.http.server.reactive.ServerHttpRequest> serverRequest() {
+            public Optional<ServerHttpRequest> serverRequest() {
                 return Optional.empty();
             }
 

@@ -6,7 +6,11 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.http.HttpUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.ai.controller.admin.creation.video.vo.*;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.video.vo.AiVideoGenerateReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.video.vo.AiVideoMyPageReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.video.vo.AiVideoPageReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.video.vo.AiVideoPublicPageReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.video.vo.AiVideoUpdateReqVO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelProviderDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.creation.video.AiVideoDO;
@@ -47,9 +51,14 @@ import com.google.common.annotations.VisibleForTesting;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -78,6 +87,7 @@ import static cn.iocoder.yudao.module.ai.enums.ErrorCodeConstants.*;
  * @author 芋道源码
  */
 @Service
+@Validated
 @Slf4j
 public class AiVideoServiceImpl implements AiVideoService {
 
@@ -154,7 +164,8 @@ public class AiVideoServiceImpl implements AiVideoService {
     /**
      * 校验创作类型与模型：数字人口播、动作模仿只支持字节跳动（即梦）的模型；OmniHuman 1.5 需要先完成主体识别，暂不支持
      */
-    private static void validateVideoType(Integer type, AiModelDO model) {
+    @VisibleForTesting
+    static void validateVideoType(Integer type, AiModelDO model) {
         if (ObjUtil.equals(type, AiVideoTypeEnum.GENERATE.getType())) {
             return;
         }
@@ -213,7 +224,8 @@ public class AiVideoServiceImpl implements AiVideoService {
     /**
      * 校验可见：本人，或已公开且已完成；否则统一按不存在处理
      */
-    private AiVideoDO validateVideoVisible(Long id, Long userId) {
+    @VisibleForTesting
+    AiVideoDO validateVideoVisible(Long id, Long userId) {
         AiVideoDO video = validateVideoExists(id);
         if (ObjUtil.equals(video.getUserId(), userId)) {
             return video;
@@ -256,7 +268,8 @@ public class AiVideoServiceImpl implements AiVideoService {
     /**
      * 校验视频存在
      */
-    private AiVideoDO validateVideoExists(Long id) {
+    @VisibleForTesting
+    AiVideoDO validateVideoExists(Long id) {
         AiVideoDO video = videoMapper.selectById(id);
         if (video == null) {
             throw exception(VIDEO_NOT_EXISTS);
@@ -267,7 +280,8 @@ public class AiVideoServiceImpl implements AiVideoService {
     /**
      * 校验本人的视频存在：不是本人的，按不存在处理
      */
-    private AiVideoDO validateMyVideoExists(Long id, Long userId) {
+    @VisibleForTesting
+    AiVideoDO validateMyVideoExists(Long id, Long userId) {
         AiVideoDO video = validateVideoExists(id);
         if (ObjUtil.notEqual(video.getUserId(), userId)) {
             throw exception(VIDEO_NOT_EXISTS);
@@ -278,7 +292,8 @@ public class AiVideoServiceImpl implements AiVideoService {
     /**
      * 校验视频已结束：仍在生成中时抛出
      */
-    private static void validateVideoFinished(AiVideoDO video) {
+    @VisibleForTesting
+    static void validateVideoFinished(AiVideoDO video) {
         if (AiVideoStatusEnum.isRunning(video.getStatus())) {
             throw exception(VIDEO_STATUS_NOT_FINISHED);
         }
@@ -287,7 +302,8 @@ public class AiVideoServiceImpl implements AiVideoService {
     /**
      * 校验视频已生成成功
      */
-    private static void validateVideoSuccess(AiVideoDO video) {
+    @VisibleForTesting
+    static void validateVideoSuccess(AiVideoDO video) {
         if (ObjUtil.notEqual(video.getStatus(), AiVideoStatusEnum.SUCCESS.getStatus())) {
             throw exception(VIDEO_STATUS_NOT_SUCCESS);
         }
@@ -513,7 +529,8 @@ public class AiVideoServiceImpl implements AiVideoService {
     /**
      * 校验没有客户端不会提交的输入文件：避免被静默丢弃（例如短剧按是否通过校验，决定带哪些参考素材）；与前端 video.ts 的模型能力一致
      */
-    private void validateInputsUnused(AiVideoDO video, AiVideoInputRoleEnum... roles) {
+    @VisibleForTesting
+    void validateInputsUnused(AiVideoDO video, AiVideoInputRoleEnum... roles) {
         for (AiVideoInputRoleEnum role : roles) {
             if (!getInputs(video, role, false).isEmpty()) {
                 throw new IllegalArgumentException(StrUtil.format("模型({})不支持{}", video.getModel(), role.getName()));
@@ -638,9 +655,12 @@ public class AiVideoServiceImpl implements AiVideoService {
         // 3. 更新为已完成：仍为转存中时才更新；未指定时长的，取服务商返回值
         Integer duration = video.getDuration() == null && output.getDurationSeconds() != null
                 ? (int) Math.round(output.getDurationSeconds()) : null;
-        videoMapper.updateByIdAndStatus(video.getId(), AiVideoStatusEnum.SAVING.getStatus(), new AiVideoDO()
+        int updated = videoMapper.updateByIdAndStatus(video.getId(), AiVideoStatusEnum.SAVING.getStatus(), new AiVideoDO()
                 .setVideoUrl(videoUrl).setDuration(duration).setProgress(100)
                 .setStatus(AiVideoStatusEnum.SUCCESS.getStatus()).setFinishTime(LocalDateTime.now()));
+        if (updated == 0) {
+            log.info("[transferVideo][video({}) 已不是转存中，忽略成功结果]", video.getId());
+        }
     }
 
     /**
@@ -662,9 +682,12 @@ public class AiVideoServiceImpl implements AiVideoService {
      * 更新为已失败：仍为 whereStatus 时才更新，避免覆盖其它执行者的结果
      */
     private void updateVideoFail(Long id, Integer whereStatus, String errorMessage) {
-        videoMapper.updateByIdAndStatus(id, whereStatus, new AiVideoDO()
+        int updated = videoMapper.updateByIdAndStatus(id, whereStatus, new AiVideoDO()
                 .setStatus(AiVideoStatusEnum.FAIL.getStatus()).setFinishTime(LocalDateTime.now())
                 .setErrorMessage(errorMessage));
+        if (updated == 0) {
+            log.info("[updateVideoFail][video({}) 状态已不是({})，忽略失败结果]", id, whereStatus);
+        }
     }
 
 }

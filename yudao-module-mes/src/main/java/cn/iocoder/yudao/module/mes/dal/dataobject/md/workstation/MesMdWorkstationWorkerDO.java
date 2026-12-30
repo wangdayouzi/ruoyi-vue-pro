@@ -4,7 +4,10 @@ import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /**
  * MES 人力资源 DO
@@ -33,7 +36,7 @@ public class MesMdWorkstationWorkerDO extends BaseDO {
     /**
      * 岗位编号
      *
-     * 关联 system_post 的 id
+     * 关联 PostDO 的 id 字段
      */
     private Long postId;
     /**

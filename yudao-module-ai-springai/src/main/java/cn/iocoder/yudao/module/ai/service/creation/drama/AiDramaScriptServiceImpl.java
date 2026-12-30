@@ -20,12 +20,26 @@ import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.script.AiDr
 import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.script.AiDramaScriptPolishReqVO;
 import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.script.AiDramaScriptUpdateReqVO;
 import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.storyboard.AiDramaStoryboardImportReqVO;
-import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.*;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaCharacterAppearanceDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaCharacterDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaLocationDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaProjectDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaScriptDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaStoryboardDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaVisualAssetDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.skill.AiSkillDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.skill.AiSkillFileDO;
 import cn.iocoder.yudao.module.ai.dal.mysql.creation.drama.AiDramaScriptMapper;
-import cn.iocoder.yudao.module.ai.enums.creation.drama.*;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaCharacterRoleLevelEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaChatTypeEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaProjectStatusEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaSceneTypeEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaScriptCreationModeEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaScriptSourceEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaStatusEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaStyleEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaVisualAssetKindEnum;
 import cn.iocoder.yudao.module.ai.enums.model.AiModelTypeEnum;
 import cn.iocoder.yudao.module.ai.enums.model.AiPlatformEnum;
 import cn.iocoder.yudao.module.ai.service.creation.drama.bo.AiDramaStoryboardPlanRespBO;
@@ -65,7 +79,16 @@ import reactor.core.scheduler.Schedulers;
 import java.io.BufferedReader;
 import java.io.StringReader;
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -95,15 +118,24 @@ import static cn.iocoder.yudao.module.ai.enums.ErrorCodeConstants.*;
 @Slf4j
 public class AiDramaScriptServiceImpl implements AiDramaScriptService {
 
+    /**
+     * 剧本输出格式的要求
+     */
     private static final String SCRIPT_JSON_FORMAT = "只输出一个 JSON 对象，不要输出其它内容，格式：\n"
             + "{\"title\":\"剧名\",\"tone\":\"叙事基调，例如悬疑、温情\",\"outline\":\"剧情大纲，300 字以内\",\"content\":\"剧本正文：按场次书写，每场写明场景、人物动作与台词\"}";
 
+    /**
+     * 创作剧本的提示词；参数见模板中的占位符
+     */
     private static final String GENERATE_SCRIPT_PROMPT = "你是一名短剧编剧。请根据下面的故事想法，创作一部 1 到 3 分钟的短剧剧本。\n"
             + "画风：{}\n"
             + "故事想法：\n"
             + "{}\n"
             + "\n" + SCRIPT_JSON_FORMAT;
 
+    /**
+     * 打磨剧本的提示词；参数见模板中的占位符
+     */
     private static final String POLISH_SCRIPT_PROMPT = "你是一名短剧编剧。请按修改意见打磨下面的剧本，人物与主线保持不变。\n"
             + "修改意见：{}\n"
             + "剧名：{}\n"
@@ -113,6 +145,9 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
             + "{}\n"
             + "\n" + SCRIPT_JSON_FORMAT;
 
+    /**
+     * 提取角色、场景与道具的提示词；参数见模板中的占位符
+     */
     private static final String ANALYZE_ASSETS_PROMPT = "请从下面的短剧剧本中，提取需要保持形象统一的角色、场景与关键道具，用于后续出图。画风：{}\n"
             + "剧本：\n"
             + "{}\n"
@@ -125,6 +160,9 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
             + "\"availableSlots\":[\"可用站位，例如 左侧窗边\"]}],"
             + "\"props\":[{\"title\":\"道具名\",\"prompt\":\"用于出图的道具画面描述\",\"shotNumbers\":[出现的场次数字]}]}";
 
+    /**
+     * 拆分分镜的提示词；参数见模板中的占位符
+     */
     private static final String GENERATE_STORYBOARDS_PROMPT = "你是一名短剧分镜师。请把下面的剧本拆分为镜头分镜，每个镜头 3 到 10 秒，总时长 1 到 3 分钟。\n"
             + "画风：{}\n"
             + "可用角色：{}\n"
@@ -180,6 +218,9 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
             + "\"performanceBeats\":[{\"name\":\"出镜角色名\",\"acting\":\"本镜的触发、意图与可见回应\"}],"
             + "\"timing\":{\"spokenText\":\"实际发音台词\",\"speechRate\":语速,\"actionSeconds\":动作秒数,\"pauseSeconds\":停顿秒数}}";
 
+    /**
+     * 制定摄影规则的提示词；参数见模板中的占位符
+     */
     private static final String PHOTOGRAPHY_RULES_PROMPT = "你是一名短剧摄影指导。请为下面每个镜头制定摄影规则：光线的方向与质感、人物在画面中的位置、姿态与朝向、景深、色调；"
             + "景深随景别变化（远景大景深，近景、特写与多人对话浅景深），同一场次内的光线与色调保持连贯。画风：{}\n"
             + "镜头：\n"
@@ -190,6 +231,9 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
             + "\"characters\":[{\"name\":\"角色名\",\"screenPosition\":\"画面位置\",\"posture\":\"姿态\",\"facing\":\"朝向\"}],"
             + "\"depthOfField\":\"景深\",\"colorTone\":\"色调\"}";
 
+    /**
+     * 编写表演指导的提示词；参数见模板中的占位符
+     */
     private static final String ACTING_NOTES_PROMPT = "你是一名短剧表演指导。请为下面每个镜头的每个出场角色写一句表演指导：情绪、表情、肢体与细微动作，符合镜头的场景类型；"
             + "写看得见的表演，不要只写“开心”“悲伤”等抽象情绪词，称呼使用角色名。画风：{}\n"
             + "镜头：\n"
@@ -198,6 +242,9 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
             + "只输出一个 JSON 数组，不要输出其它内容，每个镜头一个元素，格式：\n"
             + "{\"panelNumber\":镜头序号,\"characters\":[{\"name\":\"角色名\",\"acting\":\"表演指导\"}]}";
 
+    /**
+     * 规划关键帧的提示词；参数见模板中的占位符
+     */
     private static final String FRAME_PLAN_PROMPT = "你是一名短剧分镜画师。请为下面每个镜头规划关键帧：选取最能代表镜头的一瞬间，写出用于出图的画面描述"
             + "（人物位置、动作、表情、构图、光线与环境），以及画面焦点；不要包含台词文字。画风：{}\n"
             + "镜头：\n"
@@ -216,6 +263,9 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
      * 从故事想法创建项目时：项目名称的最大长度，与项目创建的校验一致；未填写且没有剧名时的默认名称
      */
     private static final int PROJECT_NAME_MAX_LENGTH = 64;
+    /**
+     * 默认的项目名称
+     */
     private static final String DEFAULT_PROJECT_NAME = "未命名短剧";
 
     /**
@@ -238,13 +288,22 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
      * 逐场拆分：未写明预计时长时，按原文长度分配的总时长（秒），与整部剧本拆分的 1 到 3 分钟一致；每场至少的时长（秒）
      */
     private static final int SCRIPT_TOTAL_SECONDS = 120;
+    /**
+     * 每个场景的最短时长，单位：秒
+     */
     private static final int SCENE_MIN_SECONDS = 5;
     /**
      * 逐场拆分：带给下一场的上一场结尾的长度（字符）；同时调用的场数
      */
     private static final int PREVIOUS_SCENE_ENDING_LENGTH = 1000;
+    /**
+     * 按场景规划分镜的并发数
+     */
     private static final int SCENE_PLAN_CONCURRENCY = 3;
 
+    /**
+     * 世界观设定的提示词；参数为世界观内容
+     */
     private static final String WORLDBUILDING_PROMPT = "当前项目的世界观设定，人物、场景与剧情须遵守：\n"
             + "{}\n"
             + "\n";
@@ -265,6 +324,7 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
     private AiSkillService skillService;
     @Resource
     private AiSkillFileService skillFileService;
+
     @Resource
     private TransactionTemplate transactionTemplate;
 
@@ -756,7 +816,8 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
      *
      * @return 当前剧本；生成剧本时为空
      */
-    private AiDramaScriptDO validateChatPrecondition(AiDramaChatTypeEnum type, AiDramaProjectDO project, String note) {
+    @VisibleForTesting
+    AiDramaScriptDO validateChatPrecondition(AiDramaChatTypeEnum type, AiDramaProjectDO project, String note) {
         // 1. 生成剧本：无前置条件
         if (type == AiDramaChatTypeEnum.SCRIPT_GENERATE) {
             return null;
@@ -784,7 +845,8 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
     /**
      * 校验剧本的分镜没有镜头视频在生成中：拆分分镜会替换它们
      */
-    private void validateStoryboardNotRunning(Long projectId, Long scriptId) {
+    @VisibleForTesting
+    void validateStoryboardNotRunning(Long projectId, Long scriptId) {
         List<AiDramaStoryboardDO> storyboards = storyboardService.getStoryboardListByProjectId(projectId);
         if (CollUtil.contains(storyboards, storyboard ->
                 ObjUtil.equals(storyboard.getScriptId(), scriptId) && AiDramaStatusEnum.isRunning(storyboard.getVideoStatus()))) {
@@ -1282,7 +1344,8 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
     /**
      * 校验项目的当前剧本存在，且有正文
      */
-    private AiDramaScriptDO validateScriptExists(Long projectId) {
+    @VisibleForTesting
+    AiDramaScriptDO validateScriptExists(Long projectId) {
         AiDramaScriptDO script = scriptMapper.selectLatestByProjectId(projectId);
         if (script == null || StrUtil.isBlank(script.getContent())) {
             throw exception(DRAMA_SCRIPT_NOT_EXISTS);
@@ -1341,7 +1404,8 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
     /**
      * 校验对话模型：未指定时使用默认的对话模型
      */
-    private AiModelDO validateChatModel(Long modelId) {
+    @VisibleForTesting
+    AiModelDO validateChatModel(Long modelId) {
         if (modelId == null) {
             return modelService.getRequiredDefaultModel(AiModelTypeEnum.CHAT.getType());
         }
@@ -1399,7 +1463,7 @@ public class AiDramaScriptServiceImpl implements AiDramaScriptService {
         try {
             return JsonUtils.parseTree(content.substring(start, end + 1));
         } catch (Exception e) {
-            log.warn("[parseJson][scene({}) 解析失败，内容：{}]", scene, content, e);
+            log.warn("[parseJson][scene({}) 解析失败，内容({})]", scene, content, e);
             throw exception(DRAMA_CHAT_FAIL, scene, "模型返回的内容不是 JSON");
         }
     }

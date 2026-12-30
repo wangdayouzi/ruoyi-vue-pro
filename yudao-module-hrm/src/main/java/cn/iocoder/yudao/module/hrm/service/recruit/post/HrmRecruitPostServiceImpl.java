@@ -13,6 +13,7 @@ import cn.iocoder.yudao.module.hrm.enums.employee.info.HrmEmployeeEntryStatusEnu
 import cn.iocoder.yudao.module.hrm.enums.recruit.post.HrmRecruitPostStatusEnum;
 import cn.iocoder.yudao.module.hrm.service.employee.info.HrmEmployeeService;
 import cn.iocoder.yudao.module.system.api.dept.DeptApi;
+import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
 import com.mzt.logapi.service.impl.DiffParseFunction;
 import com.mzt.logapi.starter.annotation.LogRecord;
@@ -45,7 +46,6 @@ public class HrmRecruitPostServiceImpl implements HrmRecruitPostService {
 
     @Resource
     private HrmRecruitPostTypeService recruitPostTypeService;
-
     @Resource
     private HrmEmployeeService employeeService;
 
@@ -142,9 +142,10 @@ public class HrmRecruitPostServiceImpl implements HrmRecruitPostService {
         return recruitPostMapper.selectCountMapByStatus(pageReqVO);
     }
 
-    private void validateRecruitPost(HrmRecruitPostSaveReqVO reqVO) {
-        // 1. 校验职位类型和用人部门存在
-        recruitPostTypeService.validateRecruitPostTypeExists(reqVO.getPostTypeId());
+    @VisibleForTesting
+    void validateRecruitPost(HrmRecruitPostSaveReqVO reqVO) {
+        // 1. 校验职位类型和用人部门存在且启用
+        recruitPostTypeService.validateRecruitPostTypeExistsAndEnable(reqVO.getPostTypeId());
         if (reqVO.getDeptId() != null) {
             deptApi.validateDeptList(Collections.singleton(reqVO.getDeptId()));
         }

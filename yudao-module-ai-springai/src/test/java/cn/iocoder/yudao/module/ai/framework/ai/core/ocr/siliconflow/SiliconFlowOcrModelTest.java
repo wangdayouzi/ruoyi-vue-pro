@@ -30,8 +30,14 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class SiliconFlowOcrModelTest {
 
+    /**
+     * 测试用的 API Key
+     */
     private static final String API_KEY = "sk-siliconflow-test-key-456";
 
+    /**
+     * 测试用的图片
+     */
     private static final byte[] IMAGE = ResourceUtil.readBytes("ocr/yudao-ocr-2026.png");
 
     private OcrStubServer server;
@@ -88,6 +94,7 @@ public class SiliconFlowOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(null).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.UPSTREAM_ERROR, ex.getType());
         assertEquals("20015", ex.getVendorCode());
         assertTrue(ex.getMessage().contains("The parameter is invalid"));
@@ -101,6 +108,7 @@ public class SiliconFlowOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(null).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.AUTH_FAILED, ex.getType());
         assertFalse(ex.getMessage().contains(API_KEY));
     }
@@ -113,6 +121,7 @@ public class SiliconFlowOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(null).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.RATE_LIMITED, ex.getType());
         assertEquals("50603", ex.getVendorCode());
     }
@@ -126,6 +135,7 @@ public class SiliconFlowOcrModelTest {
 
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class, () -> model.call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.TIMEOUT, ex.getType());
     }
 

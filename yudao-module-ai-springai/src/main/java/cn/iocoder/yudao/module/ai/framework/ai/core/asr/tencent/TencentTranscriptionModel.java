@@ -35,15 +35,31 @@ import java.util.regex.Pattern;
  * 4. 凭证格式为 SecretId|SecretKey；关闭 OkHttp 的连接失败重试，失败不自动重试
  *
  * @see <a href="https://cloud.tencent.com/document/api/1093/35646">一句话识别</a>
+ *
  * @author 芋道源码
  */
 @Slf4j
 public class TencentTranscriptionModel implements TranscriptionModel {
 
+    /**
+     * 默认的接口域名
+     */
     public static final String DEFAULT_ENDPOINT = "asr.tencentcloudapi.com";
+    /**
+     * 默认的引擎模型：16k 中文
+     */
     public static final String DEFAULT_MODEL = "16k_zh";
+    /**
+     * 腾讯云产品标识
+     */
     private static final String PRODUCT = "asr";
+    /**
+     * 接口版本
+     */
     private static final String VERSION = "2019-06-14";
+    /**
+     * 接口名称：一句话识别
+     */
     private static final String ACTION = "SentenceRecognition";
 
     /**
@@ -54,6 +70,9 @@ public class TencentTranscriptionModel implements TranscriptionModel {
      * 原始音频的最大字节数：由 Base64 上限换算
      */
     public static final int MAX_AUDIO_SIZE = MAX_BASE64_SIZE / 4 * 3;
+    /**
+     * 请求超时时间
+     */
     public static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
 
     private final String secretId;
@@ -143,7 +162,7 @@ public class TencentTranscriptionModel implements TranscriptionModel {
     private IllegalStateException buildException(TencentCloudSDKException ex) {
         String code = StrUtil.blankToDefault(ex.getErrorCode(), "-");
         String requestId = StrUtil.blankToDefault(ex.getRequestId(), "-");
-        log.warn("[TencentTranscription][识别失败，code {}，requestId {}]", code, requestId);
+        log.warn("[buildException][TencentTranscription 识别失败，code({})，requestId({})]", code, requestId);
         if (ex.getCause() instanceof IOException) {
             return new IllegalStateException(StrUtil.format("腾讯云语音识别失败：网络异常（{}）",
                     ex.getCause().getClass().getSimpleName()));

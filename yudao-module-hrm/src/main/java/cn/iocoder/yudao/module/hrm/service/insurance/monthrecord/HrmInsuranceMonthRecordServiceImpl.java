@@ -44,15 +44,18 @@ import static cn.iocoder.yudao.module.hrm.enums.LogRecordConstants.HRM_INSURANCE
 @Validated
 public class HrmInsuranceMonthRecordServiceImpl implements HrmInsuranceMonthRecordService {
 
+    /**
+     * 社保月表标题模板，参数依次为年、月
+     */
     private static final String MONTH_RECORD_TITLE_TEMPLATE = "%d年%d月社保表";
     @Resource
     private HrmInsuranceMonthRecordMapper monthRecordMapper;
 
     @Resource
-    private HrmInsuranceMonthEmployeeRecordService monthEmployeeRecordService;
+    private HrmInsuranceMonthRecordLockRedisDAO monthRecordLockRedisDAO;
 
     @Resource
-    private HrmInsuranceMonthRecordLockRedisDAO monthRecordLockRedisDAO;
+    private HrmInsuranceMonthEmployeeRecordService monthEmployeeRecordService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)

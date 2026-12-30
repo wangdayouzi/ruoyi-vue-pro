@@ -28,8 +28,13 @@ import com.google.common.annotations.VisibleForTesting;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
@@ -43,6 +48,7 @@ import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.*;
  * @author 芋道源码
  */
 @Service
+@Validated
 public class CodegenServiceImpl implements CodegenService {
 
     @Resource
@@ -59,7 +65,6 @@ public class CodegenServiceImpl implements CodegenService {
     private CodegenBuilder codegenBuilder;
     @Resource
     private CodegenEngine codegenEngine;
-
     @Resource
     private CodegenProperties codegenProperties;
 
@@ -107,11 +112,11 @@ public class CodegenServiceImpl implements CodegenService {
         }
 
         // 构建 CodegenTableDO 对象，插入到 DB 中
-        CodegenTableDO table = codegenBuilder.buildTable(tableInfo);
-        table.setDataSourceConfigId(dataSourceConfigId);
-        table.setScene(CodegenSceneEnum.ADMIN.getScene()); // 默认配置下，使用管理后台的模板
-        table.setFrontType(codegenProperties.getFrontType());
-        table.setAuthor(author);
+        CodegenTableDO table = codegenBuilder.buildTable(tableInfo)
+                .setDataSourceConfigId(dataSourceConfigId)
+                .setScene(CodegenSceneEnum.ADMIN.getScene()) // 默认配置下，使用管理后台的模板
+                .setFrontType(codegenProperties.getFrontType())
+                .setAuthor(author);
         codegenTableMapper.insert(table);
 
         // 构建 CodegenColumnDO 数组，插入到 DB 中
@@ -283,7 +288,8 @@ public class CodegenServiceImpl implements CodegenService {
      * @param table         表定义
      * @param deleteColumns 数据库中已不存在、准备删除的字段
      */
-    private static void validateSyncDeleteColumnsNotReferenced(CodegenTableDO table, List<CodegenColumnDO> deleteColumns) {
+    @VisibleForTesting
+    static void validateSyncDeleteColumnsNotReferenced(CodegenTableDO table, List<CodegenColumnDO> deleteColumns) {
         // 1. 收集表配置引用的字段编号
         Set<Long> referencedColumnIds = new HashSet<>();
         if (CodegenTemplateTypeEnum.isTree(table.getTemplateType())) {
@@ -310,7 +316,8 @@ public class CodegenServiceImpl implements CodegenService {
      * @param columnIds 本表已保存的字段编号
      * @param columnId  树表配置的字段编号
      */
-    private static void validateTreeColumnExists(Set<Long> columnIds, Long columnId) {
+    @VisibleForTesting
+    static void validateTreeColumnExists(Set<Long> columnIds, Long columnId) {
         if (!columnIds.contains(columnId)) {
             throw exception(CODEGEN_TREE_COLUMN_NOT_EXISTS, columnId);
         }
@@ -343,7 +350,7 @@ public class CodegenServiceImpl implements CodegenService {
     }
 
     @Override
-    public List<CodegenTableDO> getCodegenTableList(Long dataSourceConfigId) {
+    public List<CodegenTableDO> getCodegenTableListByDataSourceConfigId(Long dataSourceConfigId) {
         return codegenTableMapper.selectListByDataSourceConfigId(dataSourceConfigId);
     }
 

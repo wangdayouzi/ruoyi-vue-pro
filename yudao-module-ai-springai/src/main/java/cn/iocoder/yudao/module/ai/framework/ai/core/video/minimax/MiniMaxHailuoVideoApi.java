@@ -39,12 +39,19 @@ import java.util.Map;
  * @see <a href="https://platform.minimax.io/docs/api-reference/video-generation-s2v">主体参考生视频</a>
  * @see <a href="https://platform.minimax.io/docs/api-reference/video-generation-query">查询视频生成任务</a>
  * @see <a href="https://platform.minimax.io/docs/api-reference/file-management-retrieve">文件检索</a>
+ *
  * @author 芋道源码
  */
 @Slf4j
 public class MiniMaxHailuoVideoApi {
 
+    /**
+     * 平台标识
+     */
     public static final String PLATFORM = "minimax-v1";
+    /**
+     * 默认的接口地址
+     */
     public static final String DEFAULT_BASE_URL = MiniMaxH3VideoApi.DEFAULT_BASE_URL;
 
     /**
@@ -97,8 +104,17 @@ public class MiniMaxHailuoVideoApi {
      */
     private static final List<String> FAST_PRETREATMENT_MODELS = ListUtil.of("MiniMax-Hailuo-2.3",
             "MiniMax-Hailuo-2.3-Fast", "MiniMax-Hailuo-02");
+    /**
+     * 默认的时长，单位：秒
+     */
     private static final int DEFAULT_DURATION = 6;
+    /**
+     * 提示词的最大长度
+     */
     private static final int MAX_PROMPT_LENGTH = 2000;
+    /**
+     * 成功的状态码
+     */
     private static final int STATUS_CODE_SUCCESS = 0;
 
     private final String baseUrl;
@@ -336,7 +352,7 @@ public class MiniMaxHailuoVideoApi {
         String codeText = code != null ? String.valueOf(code) : null;
         // 2xx 却解析不到 base_resp、5xx：创建任务是否成功未知
         boolean unknown = submit && (result.getStatus() >= 500 || code == null);
-        log.warn("[MiniMaxHailuo][{}失败，HTTP {}，status_code {}]", action, result.getStatus(), codeText);
+        log.warn("[checkBaseResp][操作({}) 失败，HTTP({}) status_code({})]", action, result.getStatus(), codeText);
         throw new AiVideoException(
                 StrUtil.format("{}失败（HTTP {}，status_code={}）：{}{}", action, result.getStatus(),
                         StrUtil.blankToDefault(codeText, "-"),

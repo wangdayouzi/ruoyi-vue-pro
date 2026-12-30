@@ -1,6 +1,11 @@
 package cn.iocoder.yudao.module.mes.controller.admin.pro.workorder.vo;
 
+import cn.iocoder.yudao.framework.common.validation.InEnum;
+import cn.iocoder.yudao.module.mes.enums.pro.MesProWorkOrderSourceTypeEnum;
+import cn.iocoder.yudao.module.mes.enums.pro.MesProWorkOrderTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
@@ -12,7 +17,7 @@ import java.time.LocalDateTime;
 @Data
 public class MesProWorkOrderSaveReqVO {
 
-    @Schema(description = "编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
+    @Schema(description = "编号", example = "1024")
     private Long id;
 
     @Schema(description = "工单编码", requiredMode = Schema.RequiredMode.REQUIRED, example = "WO-001")
@@ -25,10 +30,12 @@ public class MesProWorkOrderSaveReqVO {
 
     @Schema(description = "工单类型，参见 MesProWorkOrderTypeEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
     @NotNull(message = "工单类型不能为空")
+    @InEnum(MesProWorkOrderTypeEnum.class)
     private Integer type;
 
     @Schema(description = "来源类型，参见 MesProWorkOrderSourceTypeEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
     @NotNull(message = "来源类型不能为空")
+    @InEnum(MesProWorkOrderSourceTypeEnum.class)
     private Integer orderSourceType;
 
     @Schema(description = "来源单据编号", example = "SO-001")
@@ -40,6 +47,8 @@ public class MesProWorkOrderSaveReqVO {
 
     @Schema(description = "生产数量", requiredMode = Schema.RequiredMode.REQUIRED, example = "100.00")
     @NotNull(message = "生产数量不能为空")
+    @DecimalMin(value = "0.01", message = "生产数量不能小于 0.01")
+    @Digits(integer = 12, fraction = 2, message = "生产数量最多 12 位整数和 2 位小数")
     private BigDecimal quantity;
 
     @Schema(description = "已生产数量", example = "0")

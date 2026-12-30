@@ -6,7 +6,10 @@ import cn.iocoder.yudao.module.im.enums.group.ImGroupRequestHandleResultEnum;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 
@@ -15,7 +18,7 @@ import java.time.LocalDateTime;
  * <p>
  * 配合「申请 - 审批」流程：
  * <ul>
- *     <li>用户主动申请：调 apply 接口落库（inviterUserId=null，handleResult=UNHANDLED），群主 / 管理员审批</li>
+ *     <li>用户主动申请：调 apply 接口落库（inviterUserId = null，handleResult = UNHANDLED），群主 / 管理员审批</li>
  *     <li>普通成员邀请：群开启 joinApproval 时落库（inviterUserId=操作人），群主 / 管理员审批</li>
  *     <li>处理：群主 / 管理员调 agree / refuse 推进状态机；同意时把 addSource / inviterUserId 同步写入 {@link ImGroupMemberDO}</li>
  * </ul>

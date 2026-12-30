@@ -1,7 +1,10 @@
 package cn.iocoder.yudao.module.mes.controller.admin.wm.miscreceipt.vo;
 
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.validation.InEnum;
+import cn.iocoder.yudao.module.mes.enums.wm.MesWmMiscReceiptStatusEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -29,10 +32,12 @@ public class MesWmMiscReceiptPageReqVO extends PageParam {
     private String sourceDocType;
 
     @Schema(description = "状态，参见 MesWmMiscReceiptStatusEnum 枚举", example = "0")
+    @InEnum(MesWmMiscReceiptStatusEnum.class)
     private Integer status;
 
     @Schema(description = "入库日期")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "入库日期范围格式不正确")
     private LocalDateTime[] receiptDate;
 
 }

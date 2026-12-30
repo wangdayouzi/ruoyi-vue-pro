@@ -3,8 +3,12 @@ package cn.iocoder.yudao.module.promotion.controller.admin.article;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.module.promotion.controller.admin.article.vo.category.*;
-import cn.iocoder.yudao.module.promotion.convert.article.ArticleCategoryConvert;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.common.validation.InEnum;
+import cn.iocoder.yudao.module.promotion.controller.admin.article.vo.category.ArticleCategoryPageReqVO;
+import cn.iocoder.yudao.module.promotion.controller.admin.article.vo.category.ArticleCategoryRespVO;
+import cn.iocoder.yudao.module.promotion.controller.admin.article.vo.category.ArticleCategorySaveReqVO;
+import cn.iocoder.yudao.module.promotion.controller.admin.article.vo.category.ArticleCategorySimpleRespVO;
 import cn.iocoder.yudao.module.promotion.dal.dataobject.article.ArticleCategoryDO;
 import cn.iocoder.yudao.module.promotion.service.article.ArticleCategoryService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -12,7 +16,14 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
@@ -60,17 +71,18 @@ public class ArticleCategoryController {
     @PreAuthorize("@ss.hasPermission('promotion:article-category:query')")
     public CommonResult<ArticleCategoryRespVO> getArticleCategory(@RequestParam("id") Long id) {
         ArticleCategoryDO category = articleCategoryService.getArticleCategory(id);
-        return success(ArticleCategoryConvert.INSTANCE.convert(category));
+        return success(BeanUtils.toBean(category, ArticleCategoryRespVO.class));
     }
 
-    @GetMapping("/list-all-simple")
-    @Operation(summary = "查询文章分类精简列表", description = "只包含被开启的文章分类，主要用于前端的下拉选项")
-    public CommonResult<List<ArticleCategorySimpleRespVO>> getSimpleDeptList() {
-        // 获得分类列表，只要开启状态的
-        List<ArticleCategoryDO> list = articleCategoryService.getArticleCategoryListByStatus(CommonStatusEnum.ENABLE.getStatus());
+    @GetMapping("/simple-list")
+    @Operation(summary = "查询文章分类精简列表", description = "默认包含启用和停用的文章分类，可按状态筛选，主要用于前端的下拉选项")
+    @Parameter(name = "status", description = "状态，参见 CommonStatusEnum 枚举，不传时返回全部", example = "0")
+    public CommonResult<List<ArticleCategorySimpleRespVO>> getSimpleDeptList(
+            @RequestParam(value = "status", required = false) @InEnum(CommonStatusEnum.class) Integer status) {
+        List<ArticleCategoryDO> list = articleCategoryService.getArticleCategoryListByStatus(status);
         // 降序排序后，返回给前端
         list.sort(Comparator.comparing(ArticleCategoryDO::getSort).reversed());
-        return success(ArticleCategoryConvert.INSTANCE.convertList03(list));
+        return success(BeanUtils.toBean(list, ArticleCategorySimpleRespVO.class));
     }
 
     @GetMapping("/page")
@@ -78,7 +90,7 @@ public class ArticleCategoryController {
     @PreAuthorize("@ss.hasPermission('promotion:article-category:query')")
     public CommonResult<PageResult<ArticleCategoryRespVO>> getArticleCategoryPage(@Valid ArticleCategoryPageReqVO pageReqVO) {
         PageResult<ArticleCategoryDO> pageResult = articleCategoryService.getArticleCategoryPage(pageReqVO);
-        return success(ArticleCategoryConvert.INSTANCE.convertPage(pageResult));
+        return success(BeanUtils.toBean(pageResult, ArticleCategoryRespVO.class));
     }
 
 }

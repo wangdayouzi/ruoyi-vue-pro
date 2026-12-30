@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.mes.service.wm.transfer;
 
+import cn.hutool.core.collection.CollUtil;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.mes.controller.admin.wm.transfer.vo.line.MesWmTransferLineSaveReqVO;
 import cn.iocoder.yudao.module.mes.dal.dataobject.wm.transfer.MesWmTransferLineDO;
@@ -9,11 +10,14 @@ import cn.iocoder.yudao.module.mes.service.md.item.MesMdItemService;
 import cn.iocoder.yudao.module.mes.service.wm.materialstock.MesWmMaterialStockService;
 import cn.iocoder.yudao.module.mes.service.wm.warehouse.MesWmWarehouseAreaService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -45,6 +49,7 @@ public class MesWmTransferLineServiceImpl implements MesWmTransferLineService {
     private MesWmMaterialStockService materialStockService;
 
     @Override
+    @Transactional(rollbackFor = Exception.class) // 校验时会锁定转移单，避免提交期间行被变更
     public Long createTransferLine(MesWmTransferLineSaveReqVO createReqVO) {
         // 校验
         validateLineSaveData(createReqVO);
@@ -56,10 +61,12 @@ public class MesWmTransferLineServiceImpl implements MesWmTransferLineService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class) // 校验时会锁定转移单，避免提交期间行被变更
     public void updateTransferLine(MesWmTransferLineSaveReqVO updateReqVO) {
         // 校验存在
-        validateTransferLineExists(updateReqVO.getId());
+        MesWmTransferLineDO line = validateTransferLineExists(updateReqVO.getId());
         // 校验
+        updateReqVO.setTransferId(line.getTransferId()); // 不允许更换转移单
         validateLineSaveData(updateReqVO);
 
         // 更新
@@ -92,6 +99,14 @@ public class MesWmTransferLineServiceImpl implements MesWmTransferLineService {
     }
 
     @Override
+    public List<MesWmTransferLineDO> getTransferLineListByMaterialStockIds(Collection<Long> materialStockIds) {
+        if (CollUtil.isEmpty(materialStockIds)) {
+            return Collections.emptyList();
+        }
+        return transferLineMapper.selectListByMaterialStockIds(materialStockIds);
+    }
+
+    @Override
     public void deleteTransferLineByTransferId(Long transferId) {
         transferLineMapper.deleteByTransferId(transferId);
     }
@@ -108,7 +123,8 @@ public class MesWmTransferLineServiceImpl implements MesWmTransferLineService {
     /**
      * 校验转移单行的保存数据：转移单可编辑，物料存在且启用，来源仓库、库区、库位关系正确，库存记录存在且转移数量不超过库存数量
      */
-    private void validateLineSaveData(MesWmTransferLineSaveReqVO reqVO) {
+    @VisibleForTesting
+    void validateLineSaveData(MesWmTransferLineSaveReqVO reqVO) {
         // 校验父数据可编辑
         transferService.validateTransferEditable(reqVO.getTransferId());
         // 校验产品存在

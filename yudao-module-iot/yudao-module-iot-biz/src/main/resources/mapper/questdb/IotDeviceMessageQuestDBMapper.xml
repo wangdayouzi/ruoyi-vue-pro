@@ -34,12 +34,12 @@
         ) TIMESTAMP(ts) PARTITION BY MONTH WAL DEDUP UPSERT KEYS(ts, device_id, id)
     </update>
 
-    <select id="selectColumnList" resultType="java.util.Map">
+    <select id="selectColumnList" resultType="cn.iocoder.yudao.framework.mybatis.core.util.CaseInsensitiveResultMap">
         SELECT "column", type, designated, upsertKey
         FROM table_columns('device_message')
     </select>
 
-    <select id="selectTable" resultType="java.util.Map">
+    <select id="selectTable" resultType="cn.iocoder.yudao.framework.mybatis.core.util.CaseInsensitiveResultMap">
         SELECT designatedTimestamp, walEnabled, dedup
         FROM tables()
         WHERE table_name = 'device_message'
@@ -112,7 +112,8 @@
     <select id="selectList" resultMap="messageResultMap">
         <include refid="selectColumns" />
         <include refid="pageWhere" />
-        ORDER BY ts DESC, id DESC
+        <!-- 同一毫秒写入的消息，按 report_time 区分先后；id 为随机编号，只用于保证顺序稳定 -->
+        ORDER BY ts DESC, report_time DESC, id DESC
         <if test="lo != null">
             LIMIT #{lo,jdbcType=BIGINT}, #{hi,jdbcType=BIGINT}
         </if>
@@ -126,7 +127,8 @@
         <foreach collection="requestIds" item="requestId" open="(" close=")" separator=",">
             #{requestId,jdbcType=VARCHAR}
         </foreach>
-        ORDER BY ts DESC, id DESC
+        <!-- 同一毫秒写入的消息，按 report_time 区分先后；id 为随机编号，只用于保证顺序稳定 -->
+        ORDER BY ts DESC, report_time DESC, id DESC
     </select>
 
     <select id="selectCountByCreateTime" resultType="Long">
@@ -140,7 +142,7 @@
     </select>
 
     <!-- 按 epoch 整点分桶，与 TDengine 的 TIMETRUNCATE、IoTDB 的 date_bin 一致 -->
-    <select id="selectCountGroupByHour" resultType="java.util.Map">
+    <select id="selectCountGroupByHour" resultType="cn.iocoder.yudao.framework.mybatis.core.util.CaseInsensitiveResultMap">
         SELECT
             CAST(timestamp_floor('h', ts) AS LONG) / 1000 AS "time",
             SUM(CASE WHEN upstream THEN 1 ELSE 0 END) AS upstream_count,

@@ -140,10 +140,10 @@ public class IotOpcUaDeviceStateTracker {
             if (ar.succeeded()) {
                 state.reported = online;
                 state.failed = false;
-                log.info("[trySend][设备 {} 已{}]", deviceId, online ? "上线" : "下线");
+                log.info("[trySend][设备({}) 状态变为({})]", deviceId, online ? "上线" : "下线");
             } else {
                 state.failed = true;
-                log.warn("[trySend][设备 {} {}消息发送失败，{} ms 后重试]", deviceId, online ? "上线" : "下线",
+                log.warn("[trySend][设备({}) 状态({}) 消息发送失败，重试间隔({}) ms]", deviceId, online ? "上线" : "下线",
                         retryIntervalMillis, ar.cause());
                 scheduleRetry();
                 return;
@@ -205,6 +205,9 @@ public class IotOpcUaDeviceStateTracker {
      */
     private static class DeviceState {
 
+        /**
+         * 设备配置
+         */
         private IotOpcUaDeviceConfigRespDTO config;
         /**
          * 期望状态：true 在线，false 离线
@@ -218,7 +221,13 @@ public class IotOpcUaDeviceStateTracker {
          * 是否已移除：离线消息发送成功后不再跟踪
          */
         private boolean removed;
+        /**
+         * 是否正在发送状态
+         */
         private boolean sending;
+        /**
+         * 上次发送是否失败
+         */
         private boolean failed;
 
     }

@@ -127,7 +127,7 @@ public class HrmSalarySlipSendRecordController {
                 Collections.singletonList(slipSendRecord))));
     }
 
-    // ==================== 拼接 VO ====================
+    // ========== VO 拼装 ==========
 
     private List<HrmSalarySlipSendRecordRespVO> buildSalarySlipSendRecordRespVOList(
             List<HrmSalarySlipSendRecordDO> slipSendRecords) {
@@ -165,9 +165,9 @@ public class HrmSalarySlipSendRecordController {
         // 2. 拼接响应
         return convertList(employeeRecords, employeeRecord -> {
             HrmSalarySlipSendEmployeeRespVO respVO =
-                    BeanUtils.toBean(employeeRecord, HrmSalarySlipSendEmployeeRespVO.class);
-            respVO.setMonthEmployeeRecordId(employeeRecord.getId());
-            respVO.setSent(sentMonthEmployeeRecordIds.contains(employeeRecord.getId()));
+                    BeanUtils.toBean(employeeRecord, HrmSalarySlipSendEmployeeRespVO.class)
+                            .setMonthEmployeeRecordId(employeeRecord.getId())
+                            .setSent(sentMonthEmployeeRecordIds.contains(employeeRecord.getId()));
             MapUtils.findAndThen(employeeMap, employeeRecord.getEmployeeId(), employee -> {
                 respVO.setEmployeeName(employee.getName()).setJobNumber(employee.getJobNumber())
                         .setMobile(employee.getMobile()).setDeptId(employee.getDeptId())

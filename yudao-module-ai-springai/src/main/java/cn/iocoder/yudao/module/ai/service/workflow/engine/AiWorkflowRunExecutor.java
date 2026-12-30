@@ -161,19 +161,46 @@ public class AiWorkflowRunExecutor {
      * nodeRunId 循环节点的节点运行编号、startTime 循环开始时间（毫秒时间戳）
      */
     private static final String LOOP_ITEMS = "items";
+    /**
+     * 循环状态的字段：当前轮次下标
+     */
     private static final String LOOP_INDEX = "index";
+    /**
+     * 循环状态的字段：已收集的结果
+     */
     private static final String LOOP_COLLECTED = "collected";
+    /**
+     * 循环状态的字段：是否已结束
+     */
     private static final String LOOP_DONE = "done";
+    /**
+     * 循环状态的字段：节点运行编号
+     */
     private static final String LOOP_NODE_RUN_ID = "nodeRunId";
+    /**
+     * 循环状态的字段：开始时间
+     */
     private static final String LOOP_START_TIME = "startTime";
     /**
      * 人工确认提交内容的字段，见 {@link #buildConfirmSubmission}：nodeRunId 确认节点的节点运行编号、nodeKey 节点编号、
      * iterationIndex 轮次、startTime 节点运行开始时间（毫秒时间戳）、outputs 确认结果（即确认节点的输出）
      */
     public static final String CONFIRM_NODE_RUN_ID = "nodeRunId";
+    /**
+     * 人工确认状态的字段：节点标识
+     */
     public static final String CONFIRM_NODE_KEY = "nodeKey";
+    /**
+     * 人工确认状态的字段：循环轮次下标
+     */
     public static final String CONFIRM_ITERATION_INDEX = "iterationIndex";
+    /**
+     * 人工确认状态的字段：开始时间
+     */
     public static final String CONFIRM_START_TIME = "startTime";
+    /**
+     * 人工确认状态的字段：节点输出
+     */
     public static final String CONFIRM_OUTPUTS = "outputs";
 
     @Resource
@@ -263,7 +290,7 @@ public class AiWorkflowRunExecutor {
         // 等运行线程收尾（被中断的运行改为失败）后再继续关闭，避免数据源先关闭、运行停在运行中；超时后不再等待，由残留清理兜底
         try {
             if (!runExecutor.awaitTermination(SHUTDOWN_AWAIT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
-                log.warn("[destroy][等待工作流运行线程收尾超时（{} 秒）]", SHUTDOWN_AWAIT_TIMEOUT.getSeconds());
+                log.warn("[destroy][等待工作流运行线程收尾超时({}) 秒]", SHUTDOWN_AWAIT_TIMEOUT.getSeconds());
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -666,7 +693,7 @@ public class AiWorkflowRunExecutor {
             return;
         }
         handle.suspended = true;
-        log.info("[suspend][运行({}) 在节点({}) 第 {} 轮等待确认]", handle.run.getId(), node.getId(), nodeRun.getIterationIndex());
+        log.info("[suspend][运行({}) 在节点({}) 第({}) 轮等待确认]", handle.run.getId(), node.getId(), nodeRun.getIterationIndex());
     }
 
     /**
@@ -1035,7 +1062,7 @@ public class AiWorkflowRunExecutor {
         executor.shutdown();
         try {
             if (!executor.awaitTermination(BRANCH_AWAIT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
-                log.warn("[awaitBranchExecutor][运行({}) 分支线程未在 {} 内退出，强制中断]", handle.run.getId(), BRANCH_AWAIT_TIMEOUT);
+                log.warn("[awaitBranchExecutor][运行({}) 分支线程未在({}) 内退出，强制中断]", handle.run.getId(), BRANCH_AWAIT_TIMEOUT);
                 executor.shutdownNow();
             }
         } catch (InterruptedException ex) {
@@ -1245,7 +1272,7 @@ public class AiWorkflowRunExecutor {
             if (attempt >= maxRetries) {
                 throw error;
             }
-            log.info("[executeNode][运行({}) 节点({}) 第 {} 次失败，重试：{}]", context.getRunId(), context.getNode().getId(),
+            log.info("[executeNode][运行({}) 节点({}) 第({}) 次失败，重试，原因({})]", context.getRunId(), context.getNode().getId(),
                     attempt + 1, buildErrorMessage(error));
         }
     }
@@ -1439,10 +1466,25 @@ public class AiWorkflowRunExecutor {
     @Accessors(fluent = true)
     public static class NodeDebugResult {
 
+        /**
+         * 是否执行成功
+         */
         boolean success;
+        /**
+         * 节点输入
+         */
         Map<String, Object> inputs;
+        /**
+         * 节点输出
+         */
         Map<String, Object> outputs;
+        /**
+         * 错误信息
+         */
         String errorMessage;
+        /**
+         * 执行耗时，单位：毫秒
+         */
         long duration;
 
     }
@@ -1475,6 +1517,9 @@ public class AiWorkflowRunExecutor {
          */
         private static final long NO_DEADLINE = Long.MAX_VALUE;
 
+        /**
+         * 本次执行的运行
+         */
         private final AiWorkflowRunDO run;
         /**
          * 最长执行时长的截止时间戳（毫秒）；未配置最长执行时长时为 {@link #NO_DEADLINE}

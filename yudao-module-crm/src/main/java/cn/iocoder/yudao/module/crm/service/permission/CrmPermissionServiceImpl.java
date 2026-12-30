@@ -22,12 +22,17 @@ import cn.iocoder.yudao.module.crm.util.CrmPermissionUtils;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.*;
@@ -213,7 +218,8 @@ public class CrmPermissionServiceImpl implements CrmPermissionService {
      *
      * @param ids 数据权限编号数组
      */
-    private void validatePermissionExists(Collection<Long> ids) {
+    @VisibleForTesting
+    void validatePermissionExists(Collection<Long> ids) {
         List<CrmPermissionDO> permissionList = permissionMapper.selectByIds(ids);
         if (ObjUtil.notEqual(permissionList.size(), ids.size())) {
             throw exception(CRM_PERMISSION_NOT_EXISTS);
@@ -227,7 +233,8 @@ public class CrmPermissionServiceImpl implements CrmPermissionService {
      *
      * @param createReqBOs 创建信息
      */
-    private void validatePermissionNotExists(Collection<CrmPermissionCreateReqBO> createReqBOs) {
+    @VisibleForTesting
+    void validatePermissionNotExists(Collection<CrmPermissionCreateReqBO> createReqBOs) {
         Set<Integer> bizTypes = convertSet(createReqBOs, CrmPermissionCreateReqBO::getBizType);
         Set<Long> bizIds = convertSet(createReqBOs, CrmPermissionCreateReqBO::getBizId);
         Set<Long> userIds = convertSet(createReqBOs, CrmPermissionCreateReqBO::getUserId);
@@ -338,18 +345,30 @@ public class CrmPermissionServiceImpl implements CrmPermissionService {
 
     @Override
     public void deleteSelfPermission(Long id, Long userId) {
-        // 1.1 校验数据存在且是自己
+        // 1. 校验可以退出团队
+        validateSelfPermissionCanDelete(id, userId);
+
+        // 2. 删除
+        permissionMapper.deleteById(id);
+    }
+
+    /**
+     * 校验数据权限属于本人，且本人不是负责人
+     *
+     * @param id 数据权限编号
+     * @param userId 用户编号
+     */
+    @VisibleForTesting
+    void validateSelfPermissionCanDelete(Long id, Long userId) {
+        // 1. 校验数据存在且是自己
         CrmPermissionDO permission = permissionMapper.selectByIdAndUserId(id, userId);
         if (permission == null) {
             throw exception(CRM_PERMISSION_NOT_EXISTS);
         }
-        // 1.2 校验是否是负责人
+        // 2. 校验是否是负责人
         if (CrmPermissionLevelEnum.isOwner(permission.getLevel())) {
             throw exception(CRM_PERMISSION_DELETE_SELF_PERMISSION_FAIL_EXIST_OWNER);
         }
-
-        // 2. 删除
-        permissionMapper.deleteById(id);
     }
 
     @Override

@@ -6,11 +6,13 @@ import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.collection.SetUtils;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
+import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.ai.enums.agent.AiToolChoiceStrategyEnum;
 import cn.iocoder.yudao.module.ai.enums.model.AiPlatformEnum;
 import cn.iocoder.yudao.module.ai.framework.ai.core.model.openai.OpenAiDelegateChatModel;
+import cn.iocoder.yudao.module.ai.tool.AiToolContext;
 import com.alibaba.cloud.ai.dashscope.chat.DashScopeChatOptions;
 import com.alibaba.cloud.ai.dashscope.common.DashScopeException;
 import com.anthropic.models.messages.OutputConfig;
@@ -22,11 +24,14 @@ import com.anthropic.models.messages.ToolChoiceNone;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.openai.errors.OpenAIServiceException;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
-import org.springframework.ai.chat.messages.*;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
-import org.springframework.ai.deepseek.DeepSeekAssistantMessage;
 import org.springframework.ai.deepseek.DeepSeekChatOptions;
 import org.springframework.ai.deepseek.api.DeepSeekApi;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -36,7 +41,12 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
-import java.util.*;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * AI 对话的工具类
@@ -48,7 +58,13 @@ import java.util.*;
  */
 public class AiChatUtils {
 
+    /**
+     * 工具上下文的键：登录用户
+     */
     public static final String TOOL_CONTEXT_LOGIN_USER = "LOGIN_USER";
+    /**
+     * 工具上下文的键：租户编号
+     */
     public static final String TOOL_CONTEXT_TENANT_ID = "TENANT_ID";
 
     /**
@@ -389,11 +405,37 @@ public class AiChatUtils {
 
     /**
      * 构建通用的工具上下文：当前线程的登录用户、租户编号
+     *
+     * 为 null 的项不写入：关闭多租户时租户编号为 null，没有登录用户的线程登录用户为 null；
+     * 部分平台的 ChatOptions（如 DeepSeek）用 Map.copyOf 复制工具上下文，不接受 null 值
      */
     public static Map<String, Object> buildCommonToolContext() {
         Map<String, Object> context = new HashMap<>();
-        context.put(TOOL_CONTEXT_LOGIN_USER, SecurityFrameworkUtils.getLoginUser());
-        context.put(TOOL_CONTEXT_TENANT_ID, TenantContextHolder.getTenantId());
+        LoginUser loginUser = SecurityFrameworkUtils.getLoginUser();
+        if (loginUser != null) {
+            context.put(TOOL_CONTEXT_LOGIN_USER, loginUser);
+        }
+        Long tenantId = TenantContextHolder.getTenantId();
+        if (tenantId != null) {
+            context.put(TOOL_CONTEXT_TENANT_ID, tenantId);
+        }
+        return context;
+    }
+
+    /**
+     * 构建一次回复的工具上下文：AI 工具上下文，以及其中的租户编号
+     *
+     * 租户编号为 null（关闭多租户）时不写入，原因见 {@link #buildCommonToolContext()}
+     *
+     * @param toolContext AI 工具上下文
+     * @return 工具上下文
+     */
+    public static Map<String, Object> buildToolContext(AiToolContext toolContext) {
+        Map<String, Object> context = new HashMap<>();
+        context.put(AiToolContext.TOOL_CONTEXT_KEY, toolContext);
+        if (toolContext.getTenantId() != null) {
+            context.put(TOOL_CONTEXT_TENANT_ID, toolContext.getTenantId());
+        }
         return context;
     }
 
@@ -427,10 +469,6 @@ public class AiChatUtils {
             return null;
         }
         AssistantMessage output = response.getResult().getOutput();
-        // DeepSeek 通过专属 AssistantMessage 暴露 reasoningContent
-        if (output instanceof DeepSeekAssistantMessage) {
-            return ((DeepSeekAssistantMessage) output).getReasoningContent();
-        }
         // OpenAI 兼容平台：取 OpenAiDelegateChatModel 计算的本次增量
         if (output.getMetadata().containsKey(OpenAiDelegateChatModel.REASONING_CONTENT_DELTA)) {
             return MapUtil.getStr(output.getMetadata(), OpenAiDelegateChatModel.REASONING_CONTENT_DELTA);

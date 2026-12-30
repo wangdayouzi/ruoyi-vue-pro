@@ -1,13 +1,20 @@
 package cn.iocoder.yudao.module.bpm.service.definition;
 
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.core.KeyValue;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.test.core.ut.BaseMockitoUnitTest;
+import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.BpmModelExportRespVO;
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.BpmModelMetaInfoVO;
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.BpmModelSaveReqVO;
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.simple.BpmSimpleModelNodeVO;
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.simple.BpmSimpleModelUpdateReqVO;
+import cn.iocoder.yudao.module.bpm.dal.dataobject.definition.BpmCategoryDO;
+import cn.iocoder.yudao.module.bpm.dal.dataobject.definition.BpmFormDO;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmModelFormTypeEnum;
 import cn.iocoder.yudao.module.bpm.enums.definition.BpmModelTypeEnum;
 import cn.iocoder.yudao.module.bpm.enums.definition.BpmSimpleModelNodeTypeEnum;
 import org.flowable.engine.RepositoryService;
@@ -24,8 +31,12 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServiceException;
+import static cn.iocoder.yudao.framework.test.core.util.RandomUtils.randomPojo;
+import static cn.iocoder.yudao.module.bpm.enums.ErrorCodeConstants.CATEGORY_IS_DISABLE;
+import static cn.iocoder.yudao.module.bpm.enums.ErrorCodeConstants.FORM_IS_DISABLE;
 import static cn.iocoder.yudao.module.bpm.enums.ErrorCodeConstants.MODEL_KEY_EXISTS;
 import static cn.iocoder.yudao.module.bpm.enums.ErrorCodeConstants.MODEL_KEY_VALID;
 import static cn.iocoder.yudao.module.bpm.enums.ErrorCodeConstants.MODEL_NOT_EXISTS;
@@ -41,7 +52,13 @@ import static org.mockito.Mockito.*;
  */
 public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
 
+    /**
+     * 租户编号
+     */
     private static final Long TENANT_ID = 1L;
+    /**
+     * 流程模型编号
+     */
     private static final String MODEL_ID = "model-id";
 
     @InjectMocks
@@ -53,6 +70,10 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
     private ModelQuery modelQuery;
     @Mock
     private BpmProcessDefinitionService processDefinitionService;
+    @Mock
+    private BpmCategoryService categoryService;
+    @Mock
+    private BpmFormService bpmFormService;
 
     @BeforeEach
     public void setUp() {
@@ -74,8 +95,7 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
         when(repositoryService.getModelEditorSource(eq(MODEL_ID))).thenReturn(StrUtil.utf8Bytes(bpmnXml));
 
         // 调用
-        BpmModelSaveReqVO result = modelService.exportModel(MODEL_ID);
-
+        BpmModelExportRespVO result = modelService.exportModel(MODEL_ID);
         // 断言
         assertEquals(model.getKey(), result.getKey());
         assertEquals(model.getName(), result.getName());
@@ -98,14 +118,45 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
                 .thenReturn(JsonUtils.toJsonByte(simpleModel));
 
         // 调用
-        BpmModelSaveReqVO result = modelService.exportModel(MODEL_ID);
-
+        BpmModelExportRespVO result = modelService.exportModel(MODEL_ID);
         // 断言
         assertEquals(BpmModelTypeEnum.SIMPLE.getType(), result.getType());
         assertNotNull(result.getSimpleModel());
         assertEquals(simpleModel.getId(), result.getSimpleModel().getId());
         assertEquals(simpleModel.getType(), result.getSimpleModel().getType());
         assertNull(result.getBpmnXml());
+    }
+
+    @Test
+    public void testExportModel_metaInfoRoundTrip() {
+        // 准备参数
+        BpmModelMetaInfoVO metaInfo = randomPojo(BpmModelMetaInfoVO.class, o -> {
+            o.setType(BpmModelTypeEnum.BPMN.getType());
+            // KeyValue 是泛型类，随机生成的值不能按 JSON 还原，固定为字符串
+            Stream.of(o.getProcessBeforeTriggerSetting(), o.getProcessAfterTriggerSetting(),
+                    o.getTaskBeforeTriggerSetting(), o.getTaskAfterTriggerSetting())
+                    .forEach(setting -> setting.setResponse(Collections.singletonList(new KeyValue<>("reason", "data.reason"))));
+        });
+        Model model = mock(Model.class);
+        when(model.getKey()).thenReturn("test_process");
+        when(model.getName()).thenReturn("测试流程");
+        when(model.getCategory()).thenReturn("OA");
+        when(model.getMetaInfo()).thenReturn(JsonUtils.toJsonString(metaInfo));
+        // mock 方法（repositoryService）
+        mockGetModel(model);
+        when(repositoryService.getModelEditorSource(eq(MODEL_ID))).thenReturn(StrUtil.utf8Bytes("<definitions />"));
+
+        // 调用
+        BpmModelExportRespVO result = modelService.exportModel(MODEL_ID);
+        // 断言：导出结果保留全部元信息
+        String json = JsonUtils.toJsonString(result);
+        assertEquals(metaInfo, JsonUtils.parseObject(json, BpmModelMetaInfoVO.class));
+        // 断言：导出文件按导入入参解析后，保存的元信息与原模型一致
+        BpmModelSaveReqVO importReqVO = JsonUtils.parseObject(json, BpmModelSaveReqVO.class);
+        assertNotNull(importReqVO);
+        assertEquals("test_process", importReqVO.getKey());
+        assertEquals("<definitions />", importReqVO.getBpmnXml());
+        assertEquals(metaInfo, BeanUtils.toBean(importReqVO, BpmModelMetaInfoVO.class));
     }
 
     @Test
@@ -143,7 +194,6 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         String result = modelService.importModel(reqVO);
-
         // 断言
         assertEquals(MODEL_ID, result);
         verify(model).setTenantId(TENANT_ID.toString());
@@ -178,7 +228,6 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         String result = modelService.createModel(reqVO);
-
         // 断言
         assertEquals(MODEL_ID, result);
         verify(repositoryService).saveModel(same(model));
@@ -208,6 +257,103 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
     }
 
     @Test
+    public void testCreateModel_categoryDisable() {
+        // 准备参数
+        BpmModelSaveReqVO reqVO = new BpmModelSaveReqVO().setKey("test_process").setCategory("OA");
+        Model model = mock(Model.class);
+        // mock 方法
+        mockModelKeyNotExists(reqVO.getKey());
+        when(repositoryService.newModel()).thenReturn(model);
+        when(categoryService.getCategoryListByCodes(eq(Collections.singleton("OA")))).thenReturn(Collections.singletonList(
+                new BpmCategoryDO().setCode("OA").setName("办公").setStatus(CommonStatusEnum.DISABLE.getStatus())));
+
+        // 调用，并断言异常
+        assertServiceException(() -> modelService.createModel(reqVO), CATEGORY_IS_DISABLE, "办公");
+        verify(repositoryService, never()).saveModel(any(Model.class));
+    }
+
+    @Test
+    public void testCreateModel_formDisable() {
+        // 准备参数
+        BpmModelSaveReqVO reqVO = new BpmModelSaveReqVO().setKey("test_process").setCategory("OA");
+        reqVO.setFormType(BpmModelFormTypeEnum.NORMAL.getType());
+        reqVO.setFormId(100L);
+        Model model = mock(Model.class);
+        // mock 方法
+        mockModelKeyNotExists(reqVO.getKey());
+        when(repositoryService.newModel()).thenReturn(model);
+        when(categoryService.getCategoryListByCodes(eq(Collections.singleton("OA")))).thenReturn(Collections.singletonList(
+                new BpmCategoryDO().setCode("OA").setName("办公").setStatus(CommonStatusEnum.ENABLE.getStatus())));
+        when(bpmFormService.getForm(eq(100L))).thenReturn(
+                new BpmFormDO().setId(100L).setName("请假表单").setStatus(CommonStatusEnum.DISABLE.getStatus()));
+
+        // 调用，并断言异常
+        assertServiceException(() -> modelService.createModel(reqVO), FORM_IS_DISABLE, "请假表单");
+        verify(repositoryService, never()).saveModel(any(Model.class));
+    }
+
+    @Test
+    public void testUpdateModel_categoryDisable() {
+        // 准备参数
+        BpmModelSaveReqVO reqVO = new BpmModelSaveReqVO().setId(MODEL_ID).setKey("test_process").setCategory("OA");
+        // mock 方法
+        mockManagedModel();
+        when(categoryService.getCategoryListByCodes(eq(Collections.singleton("OA")))).thenReturn(Collections.singletonList(
+                new BpmCategoryDO().setCode("OA").setName("办公").setStatus(CommonStatusEnum.DISABLE.getStatus())));
+
+        // 调用，并断言异常
+        assertServiceException(() -> modelService.updateModel(10L, reqVO), CATEGORY_IS_DISABLE, "办公");
+        verify(repositoryService, never()).saveModel(any(Model.class));
+    }
+
+    @Test
+    public void testUpdateModel_formDisable() {
+        // 准备参数
+        BpmModelSaveReqVO reqVO = new BpmModelSaveReqVO().setId(MODEL_ID).setKey("test_process");
+        reqVO.setFormType(BpmModelFormTypeEnum.NORMAL.getType());
+        reqVO.setFormId(100L);
+        // mock 方法
+        mockManagedModel();
+        when(bpmFormService.getForm(eq(100L))).thenReturn(
+                new BpmFormDO().setId(100L).setName("请假表单").setStatus(CommonStatusEnum.DISABLE.getStatus()));
+
+        // 调用，并断言异常
+        assertServiceException(() -> modelService.updateModel(10L, reqVO), FORM_IS_DISABLE, "请假表单");
+        verify(repositoryService, never()).saveModel(any(Model.class));
+    }
+
+    @Test
+    public void testUpdateModel_draft() {
+        // 准备参数：未配置流程分类、流程表单
+        BpmModelSaveReqVO reqVO = new BpmModelSaveReqVO().setId(MODEL_ID).setKey("test_process");
+        reqVO.setFormType(BpmModelFormTypeEnum.NORMAL.getType());
+        // mock 方法
+        Model model = mockManagedModel();
+
+        // 调用
+        modelService.updateModel(10L, reqVO);
+        // 断言
+        verify(repositoryService).saveModel(same(model));
+        verifyNoInteractions(categoryService, bpmFormService);
+    }
+
+    @Test
+    public void testUpdateModel_customForm() {
+        // 准备参数：业务表单，残留流程表单编号
+        BpmModelSaveReqVO reqVO = new BpmModelSaveReqVO().setId(MODEL_ID).setKey("test_process");
+        reqVO.setFormType(BpmModelFormTypeEnum.CUSTOM.getType());
+        reqVO.setFormId(100L);
+        // mock 方法
+        Model model = mockManagedModel();
+
+        // 调用
+        modelService.updateModel(10L, reqVO);
+        // 断言
+        verify(repositoryService).saveModel(same(model));
+        verifyNoInteractions(bpmFormService);
+    }
+
+    @Test
     public void testGetModelList_nameFilter() {
         // 准备参数
         Model model = mock(Model.class);
@@ -218,7 +364,6 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         List<Model> result = modelService.getModelList("请假");
-
         // 断言
         assertEquals(Collections.singletonList(model), result);
         verify(modelQuery).modelNameLike(eq("%请假%"));
@@ -235,7 +380,6 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         BpmSimpleModelNodeVO result = modelService.getSimpleModel(MODEL_ID);
-
         // 断言
         assertEquals(simpleModel.getId(), result.getId());
         assertEquals(simpleModel.getType(), result.getType());
@@ -259,7 +403,6 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         modelService.updateSimpleModel(10L, reqVO);
-
         // 断言
         verify(repositoryService).addModelEditorSource(eq(MODEL_ID), any(byte[].class));
         verify(repositoryService).addModelEditorSourceExtra(eq(MODEL_ID), aryEq(JsonUtils.toJsonByte(simpleModel)));
@@ -283,7 +426,6 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         modelService.updateModelListSort(1L, ids);
-
         // 断言：所有模型（包括第一个）都更新排序，且按 ids 顺序递增（列表按 sort 升序展示）
         verify(repositoryService, times(3)).saveModel(any(Model.class));
         ArgumentCaptor<String> modelIdCaptor = ArgumentCaptor.forClass(String.class);
@@ -335,6 +477,16 @@ public class BpmModelServiceImplTest extends BaseMockitoUnitTest {
         BpmModelMetaInfoVO metaInfo = new BpmModelMetaInfoVO();
         metaInfo.setManagerUserIds(Collections.singletonList(1L));
         when(model.getMetaInfo()).thenReturn(JsonUtils.toJsonString(metaInfo));
+        return model;
+    }
+
+    private Model mockManagedModel() {
+        Model model = mock(Model.class);
+        when(model.getCreateTime()).thenReturn(new Date(1_000L));
+        BpmModelMetaInfoVO metaInfo = new BpmModelMetaInfoVO();
+        metaInfo.setManagerUserIds(Collections.singletonList(10L));
+        when(model.getMetaInfo()).thenReturn(JsonUtils.toJsonString(metaInfo));
+        mockGetModel(model);
         return model;
     }
 

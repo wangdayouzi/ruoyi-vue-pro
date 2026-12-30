@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.mes.dal.dataobject.pro.process.MesProProcessDO;
 import cn.iocoder.yudao.module.mes.dal.mysql.pro.process.MesProProcessMapper;
 import cn.iocoder.yudao.module.mes.service.pro.route.MesProRouteProcessService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -93,7 +94,7 @@ public class MesProProcessServiceImpl implements MesProProcessService {
         if (process == null) {
             throw exception(PRO_PROCESS_NOT_EXISTS);
         }
-        if (!CommonStatusEnum.isEnable(process.getStatus())) {
+        if (CommonStatusEnum.isDisable(process.getStatus())) {
             throw exception(PRO_PROCESS_IS_DISABLE);
         }
     }
@@ -101,7 +102,8 @@ public class MesProProcessServiceImpl implements MesProProcessService {
     /**
      * 校验工序编码唯一
      */
-    private void validateProcessCodeUnique(Long id, String code) {
+    @VisibleForTesting
+    void validateProcessCodeUnique(Long id, String code) {
         MesProProcessDO process = processMapper.selectByCode(code);
         if (process == null) {
             return;
@@ -114,7 +116,8 @@ public class MesProProcessServiceImpl implements MesProProcessService {
     /**
      * 校验工序名称唯一
      */
-    private void validateProcessNameUnique(Long id, String name) {
+    @VisibleForTesting
+    void validateProcessNameUnique(Long id, String name) {
         MesProProcessDO process = processMapper.selectByName(name);
         if (process == null) {
             return;
@@ -127,7 +130,8 @@ public class MesProProcessServiceImpl implements MesProProcessService {
     /**
      * 校验工序的保存数据：编码、名称唯一
      */
-    private void validateProcessSaveData(MesProProcessSaveReqVO saveReqVO) {
+    @VisibleForTesting
+    void validateProcessSaveData(MesProProcessSaveReqVO saveReqVO) {
         // 1. 校验编码唯一
         validateProcessCodeUnique(saveReqVO.getId(), saveReqVO.getCode());
         // 2. 校验名称唯一
@@ -154,7 +158,7 @@ public class MesProProcessServiceImpl implements MesProProcessService {
 
     @Override
     public List<MesProProcessDO> getProcessListByStatus(Integer status) {
-        return processMapper.selectListByStatus(status);
+        return status == null ? processMapper.selectList() : processMapper.selectListByStatus(status);
     }
 
 }

@@ -88,7 +88,7 @@ public class JsonUtils {
         try {
             return objectMapper.readValue(text, clazz);
         } catch (JacksonException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseObject][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }
@@ -102,7 +102,7 @@ public class JsonUtils {
             JsonNode pathNode = treeNode.path(path);
             return objectMapper.readValue(pathNode.toString(), clazz);
         } catch (JacksonException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseObject][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }
@@ -114,7 +114,7 @@ public class JsonUtils {
         try {
             return objectMapper.readValue(text, objectMapper.getTypeFactory().constructType(type));
         } catch (JacksonException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseObject][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }
@@ -126,14 +126,14 @@ public class JsonUtils {
         try {
             return objectMapper.readValue(text, objectMapper.getTypeFactory().constructType(type));
         } catch (IOException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseObject][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }
 
     /**
      * 将字符串解析成指定类型的对象
-     * 使用 {@link #parseObject(String, Class)} 时，在@JsonTypeInfo(use = JsonTypeInfo.Id.CLASS) 的场景下，
+     * 使用 {@link #parseObject(String, Class)} 时，在 @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS) 的场景下，
      * 如果 text 没有 class 属性，则会报错。此时，使用这个方法，可以解决。
      *
      * @param text 字符串
@@ -154,7 +154,7 @@ public class JsonUtils {
         try {
             return objectMapper.readValue(bytes, clazz);
         } catch (IOException e) {
-            log.error("json parse err,json:{}", bytes, e);
+            log.error("[parseObject][json parse err,json({})]", bytes, e);
             throw new RuntimeException(e);
         }
     }
@@ -163,7 +163,7 @@ public class JsonUtils {
         try {
             return objectMapper.readValue(text, typeReference);
         } catch (JacksonException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseObject][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }
@@ -225,7 +225,7 @@ public class JsonUtils {
         try {
             return objectMapper.readValue(text, objectMapper.getTypeFactory().constructCollectionType(List.class, clazz));
         } catch (JacksonException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseArray][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }
@@ -239,7 +239,7 @@ public class JsonUtils {
             JsonNode pathNode = treeNode.path(path);
             return objectMapper.readValue(pathNode.toString(), objectMapper.getTypeFactory().constructCollectionType(List.class, clazz));
         } catch (JacksonException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseArray][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }
@@ -248,7 +248,7 @@ public class JsonUtils {
         try {
             return objectMapper.readTree(text);
         } catch (JacksonException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseTree][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }
@@ -257,7 +257,7 @@ public class JsonUtils {
         try {
             return objectMapper.readTree(text);
         } catch (IOException e) {
-            log.error("json parse err,json:{}", text, e);
+            log.error("[parseTree][json parse err,json({})]", text, e);
             throw new RuntimeException(e);
         }
     }

@@ -93,18 +93,25 @@ async function getDetail() {
 #else
   const id = props.id
 #end
-  if (!id || deleting.value) return
+  if (!id || deleting.value) {
+    return
+  }
   try {
     toast.loading('加载中...')
 #foreach ($subClassNameVar in $subClassNameVars)
     nextTick(handle${subClassNameVar.substring(0,1).toUpperCase()}${subClassNameVar.substring(1)}Refresh)
 #end
-    detailData.value = await get${simpleClassName}(id)
+    detailData.value = (await get${simpleClassName}(id)) ?? undefined
   } catch (error) {
     handleBack()
     throw error
   } finally {
     toast.close()
+  }
+  // 等加载提示关闭后，再提示记录不存在并返回
+  if (!detailData.value) {
+    toast.warning('记录不存在或已删除')
+    delay(handleBack)
   }
 }
 
@@ -146,7 +153,9 @@ function handle${subClassNameVar.substring(0,1).toUpperCase()}${subClassNameVar.
 #else
   const id = props.id
 #end
-  if (!id) return
+  if (!id) {
+    return
+  }
   const idParam = item?.${subPrimaryColumn.javaField} ? `&id=#[[${]]#item.${subPrimaryColumn.javaField}#[[}]]#` : ''
   uni.navigateTo({ url: `/pages-${frontModuleName}/${frontBusinessName}/${subSimpleClassName_strikeCases.get($index)}/form/index?${subJoinColumn.javaField}=#[[${]]#id#[[}${]]#idParam#[[}]]#` })
 }
@@ -172,7 +181,9 @@ function handleEdit() {
 #else
   const id = props.id
 #end
-  if (!id) return
+  if (!id) {
+    return
+  }
   uni.navigateTo({
     url: `/pages-${frontModuleName}/${frontBusinessName}/form/index?id=#[[${]]#id#[[}]]#`,
   })
@@ -185,7 +196,9 @@ async function handleDelete() {
 #else
   const id = props.id
 #end
-  if (!id) return
+  if (!id) {
+    return
+  }
   try {
     await dialog.confirm({ title: '提示', msg: '确定要删除该${table.classComment}吗？' })
   } catch {

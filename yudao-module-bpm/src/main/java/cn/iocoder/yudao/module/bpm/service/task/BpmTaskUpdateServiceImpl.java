@@ -5,7 +5,12 @@ import cn.hutool.core.convert.Convert;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.lang.Assert;
 import cn.hutool.core.map.MapUtil;
-import cn.hutool.core.util.*;
+import cn.hutool.core.util.BooleanUtil;
+import cn.hutool.core.util.IdUtil;
+import cn.hutool.core.util.ObjUtil;
+import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.util.StrUtil;
+import cn.hutool.core.util.URLUtil;
 import cn.hutool.extra.spring.SpringUtil;
 import cn.iocoder.yudao.framework.common.util.collection.CollectionUtils;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
@@ -14,11 +19,32 @@ import cn.iocoder.yudao.framework.common.util.object.ObjectUtils;
 import cn.iocoder.yudao.framework.datapermission.core.annotation.DataPermission;
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.BpmModelMetaInfoVO;
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.simple.BpmSimpleModelNodeVO;
-import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.*;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskApproveReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskCopyReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskDelegateReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskRejectReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskResubmitReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskReturnReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskSignCreateReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskSignDeleteReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskTransferReqVO;
 import cn.iocoder.yudao.module.bpm.convert.task.BpmTaskConvert;
 import cn.iocoder.yudao.module.bpm.dal.dataobject.definition.BpmProcessDefinitionInfoDO;
-import cn.iocoder.yudao.module.bpm.enums.definition.*;
-import cn.iocoder.yudao.module.bpm.enums.task.*;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmAutoApproveTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmFieldPermissionEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmModelFormTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmModelTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmReturnApproveModeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskApproveTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskAssignEmptyHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskAssignStartUserHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskRejectHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskTimeoutHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.task.BpmAttachmentTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.task.BpmCommentTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.task.BpmReasonEnum;
+import cn.iocoder.yudao.module.bpm.enums.task.BpmTaskSignTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.task.BpmTaskStatusEnum;
 import cn.iocoder.yudao.module.bpm.framework.flowable.core.enums.BpmTaskCandidateStrategyEnum;
 import cn.iocoder.yudao.module.bpm.framework.flowable.core.enums.BpmnVariableConstants;
 import cn.iocoder.yudao.module.bpm.framework.flowable.core.util.BpmHttpRequestUtils;
@@ -38,8 +64,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
-import org.flowable.bpmn.model.*;
+import org.flowable.bpmn.model.Activity;
+import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.EndEvent;
+import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.SequenceFlow;
+import org.flowable.bpmn.model.UserTask;
 import org.flowable.common.engine.impl.identity.Authentication;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.ManagementService;
@@ -61,8 +93,21 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.validation.annotation.Validated;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.Stack;
 import java.util.stream.Stream;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -82,6 +127,7 @@ import static cn.iocoder.yudao.module.bpm.service.task.BpmTaskQueryServiceImpl.i
  */
 @Slf4j
 @Service
+@Validated
 public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
 
     @Resource
@@ -92,7 +138,6 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
     private RuntimeService runtimeService;
     @Resource
     private ManagementService managementService;
-
     @Resource
     private BpmTaskQueryService taskQueryService;
     @Resource
@@ -264,7 +309,8 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
      * @param processInstance   流程实例
      */
     @SuppressWarnings("unchecked")
-    private Map<String, Object> validateAndSetNextAssignees(String taskDefinitionKey, Map<String, Object> variables, BpmnModel bpmnModel,
+    @VisibleForTesting
+    Map<String, Object> validateAndSetNextAssignees(String taskDefinitionKey, Map<String, Object> variables, BpmnModel bpmnModel,
                                                             Map<String, List<Long>> nextAssignees, ProcessInstance processInstance) {
         // simple 设计器第一个节点默认为发起人节点，不校验是否存在审批人
         if (Objects.equals(taskDefinitionKey, START_USER_NODE_ID)) {
@@ -815,7 +861,8 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
      * @param fieldsPermission      退回目标节点的表单字段权限
      * @param processVariables      修改前的流程变量
      */
-    private void validateRevisionVariables(Map<String, Object> variables, BpmProcessDefinitionInfoDO processDefinitionInfo,
+    @VisibleForTesting
+    void validateRevisionVariables(Map<String, Object> variables, BpmProcessDefinitionInfoDO processDefinitionInfo,
                                            BpmnModel bpmnModel, Map<String, String> fieldsPermission,
                                            Map<String, Object> processVariables) {
         if (CollUtil.isEmpty(variables)) {
@@ -864,7 +911,8 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
      * @param oldValue         修改前的值
      * @param fieldsPermission 表单字段权限
      */
-    private static void validateRevisionSubFormValue(String field, JsonNode fieldRule, Object value, Object oldValue,
+    @VisibleForTesting
+    static void validateRevisionSubFormValue(String field, JsonNode fieldRule, Object value, Object oldValue,
                                                      Map<String, String> fieldsPermission) {
         List<JsonNode> subFieldRules = FlowableUtils.getSubFormFieldRules(fieldRule);
         if (subFieldRules == null) {
@@ -968,7 +1016,8 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
      * @param targetKey 目标任务节点 key
      * @return 目标任务节点元素
      */
-    private FlowElement validateTargetTaskCanReturn(BpmnModel bpmnModel, String sourceKey, String targetKey) {
+    @VisibleForTesting
+    FlowElement validateTargetTaskCanReturn(BpmnModel bpmnModel, String sourceKey, String targetKey) {
         // 1.1 获取当前任务节点元素
         FlowElement source = BpmnModelUtils.getFlowElementById(bpmnModel, sourceKey);
         // 1.2 获取跳转的节点元素
@@ -1152,6 +1201,17 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
         taskService.setAssignee(taskId, reqVO.getAssigneeUserId().toString());
     }
 
+    /**
+     * 自动转办，供事务完成后的回调调用
+     *
+     * 事务完成回调执行时，外层事务已提交但连接尚未释放，REQUIRED 会加入该事务：失败时无法回滚，并在连接释放时被隐式提交，所以需要开启新事务
+     */
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    @DataPermission(enable = false)
+    public void transferTaskInternal(Long userId, BpmTaskTransferReqVO reqVO) {
+        transferTask(userId, reqVO);
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     @DataPermission(enable = false) // 关闭数据权限，避免查询不到用户数据。相关案例：https://gitee.com/zhijiantianya/yudao-cloud/issues/ID1UYA
@@ -1237,7 +1297,8 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
      * @param reqVO  请求参数，包含任务 ID 和加签类型
      * @return 当前任务
      */
-    private TaskEntityImpl validateTaskCanCreateSign(Long userId, BpmTaskSignCreateReqVO reqVO) {
+    @VisibleForTesting
+    TaskEntityImpl validateTaskCanCreateSign(Long userId, BpmTaskSignCreateReqVO reqVO) {
         if (BpmTaskSignTypeEnum.of(reqVO.getType()) == null) {
             throw exception(TASK_SIGN_CREATE_TYPE_NOT_EXISTS, reqVO.getType());
         }
@@ -1411,7 +1472,8 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
      * @param id     任务编号
      * @return 任务信息
      */
-    private Task validateTaskCanSignDelete(Long userId, String id) {
+    @VisibleForTesting
+    Task validateTaskCanSignDelete(Long userId, String id) {
         Task task = taskQueryService.validateTaskExists(id);
         if (task.getParentTaskId() == null) {
             throw exception(TASK_SIGN_DELETE_NO_PARENT);
@@ -1463,7 +1525,8 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
      * @param task       任务，需要包含任务变量
      * @param revisionId 前端传递的批次编号
      */
-    private static void validateRevisionId(TaskInfo task, String revisionId) {
+    @VisibleForTesting
+    static void validateRevisionId(TaskInfo task, String revisionId) {
         Object currentRevisionId = task.getTaskLocalVariables().get(BpmnVariableConstants.TASK_VARIABLE_REVISION_ID);
         if (currentRevisionId != null && ObjectUtil.notEqual(currentRevisionId, revisionId)) {
             throw exception(TASK_REVISION_EXPIRED);
@@ -1674,32 +1737,45 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
 
                 // 需要基于 instance 设置租户编号，避免 Flowable 内部异步执行时【例如：超时自动通过】 丢失租户编号
                 FlowableUtils.execute(processInstance.getTenantId(), () -> {
-                    // 自动去重，通过自动审批的方式
                     BpmProcessDefinitionInfoDO processDefinitionInfo = bpmProcessDefinitionService.getProcessDefinitionInfo(task.getProcessDefinitionId());
                     if (processDefinitionInfo == null) {
                         log.error("[processTaskAssigned][taskId({}) 没有找到流程定义({})]", task.getId(), task.getProcessDefinitionId());
                         return;
                     }
-                    if (processDefinitionInfo.getAutoApprovalType() != null) {
+                    BpmnModel bpmnModel = modelService.getBpmnModelByDefinitionId(processInstance.getProcessDefinitionId());
+                    if (bpmnModel == null) {
+                        log.error("[processTaskAssigned][taskId({}) 没有找到流程模型({})]", task.getId(), task.getProcessDefinitionId());
+                        return;
+                    }
+                    FlowElement userTaskElement = BpmnModelUtils.getFlowElementById(bpmnModel, task.getTaskDefinitionKey());
+
+                    // 自动去重，通过自动审批的方式。优先使用节点的配置，未配置时跟随流程
+                    Integer nodeAutoApprovalType = BpmnModelUtils.parseAutoApprovalType(userTaskElement);
+                    Integer autoApprovalType = ObjUtil.defaultIfNull(nodeAutoApprovalType, processDefinitionInfo.getAutoApprovalType());
+                    // 特殊：节点单独配置时，需要签名的任务必须人工审批，不自动去重
+                    if (nodeAutoApprovalType != null && parseSignEnable(bpmnModel, task.getTaskDefinitionKey())) {
+                        autoApprovalType = BpmAutoApproveTypeEnum.NONE.getType();
+                    }
+                    if (ObjectUtils.equalsAny(autoApprovalType, BpmAutoApproveTypeEnum.APPROVE_ALL.getType(),
+                            BpmAutoApproveTypeEnum.APPROVE_SEQUENT.getType())) {
                         HistoricTaskInstanceQuery approvedTaskQuery = historyService.createHistoricTaskInstanceQuery()
                                 .processInstanceId(task.getProcessInstanceId())
                                 .taskVariableValueEquals(BpmnVariableConstants.TASK_VARIABLE_STATUS, BpmTaskStatusEnum.APPROVE.getStatus())
                                 .finished();
-                        if (BpmAutoApproveTypeEnum.APPROVE_ALL.getType().equals(processDefinitionInfo.getAutoApprovalType())
+                        // 特殊：节点单独配置时，只认最近一次退回、撤回之后的审批，避免需要重新审批的任务被自动通过
+                        Date lastReturnTime = nodeAutoApprovalType != null ? getLastReturnTime(task.getProcessInstanceId()) : null;
+                        if (lastReturnTime != null) {
+                            approvedTaskQuery.taskCompletedAfter(lastReturnTime);
+                        }
+                        if (BpmAutoApproveTypeEnum.APPROVE_ALL.getType().equals(autoApprovalType)
                                 && approvedTaskQuery.taskAssignee(task.getAssignee()).count() > 0) {
                             getSelf().approveTaskInternal(Long.valueOf(task.getAssignee()), new BpmTaskApproveReqVO().setId(task.getId())
                                     .setReason(BpmAutoApproveTypeEnum.APPROVE_ALL.getName()));
                             return;
                         }
                         // 连续审批的节点自动通过
-                        if (BpmAutoApproveTypeEnum.APPROVE_SEQUENT.getType().equals(processDefinitionInfo.getAutoApprovalType())) {
-                            BpmnModel bpmnModel = modelService.getBpmnModelByDefinitionId(processInstance.getProcessDefinitionId());
-                            if (bpmnModel == null) {
-                                log.error("[processTaskAssigned][taskId({}) 没有找到流程模型({})]", task.getId(), task.getProcessDefinitionId());
-                                return;
-                            }
-                            List<String> sourceTaskIds = convertList(BpmnModelUtils.getElementIncomingUserTaskFlows( // 获取所有的上一个 UserTask 节点连线
-                                            BpmnModelUtils.getFlowElementById(bpmnModel, task.getTaskDefinitionKey())),
+                        if (BpmAutoApproveTypeEnum.APPROVE_SEQUENT.getType().equals(autoApprovalType)) {
+                            List<String> sourceTaskIds = convertList(BpmnModelUtils.getElementIncomingUserTaskFlows(userTaskElement), // 获取所有的上一个 UserTask 节点连线
                                     SequenceFlow::getSourceRef);
                             approvedTaskQuery.taskDefinitionKeys(sourceTaskIds).orderByTaskCreateTime().desc(); // 设置 taskIds, 并按创建时间倒序排序
                             HistoricTaskInstance firstHisTask = CollUtil.getFirst(approvedTaskQuery.list());
@@ -1711,13 +1787,6 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
                         }
                     }
 
-                    // 获取发起人节点
-                    BpmnModel bpmnModel = modelService.getBpmnModelByDefinitionId(processInstance.getProcessDefinitionId());
-                    if (bpmnModel == null) {
-                        log.error("[processTaskAssigned][taskId({}) 没有找到流程模型]", task.getId());
-                        return;
-                    }
-                    FlowElement userTaskElement = BpmnModelUtils.getFlowElementById(bpmnModel, task.getTaskDefinitionKey());
                     // 判断是否为退回或者驳回：如果是退回或者驳回不走这个策略
                     Boolean returnTaskFlag = runtimeService.getVariable(processInstance.getProcessInstanceId(),
                             String.format(BpmnVariableConstants.PROCESS_INSTANCE_VARIABLE_RETURN_FLAG, task.getTaskDefinitionKey()), Boolean.class);
@@ -1738,14 +1807,14 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
                             Integer assignStartUserHandlerType = BpmnModelUtils.parseAssignStartUserHandlerType(userTaskElement);
 
                             // 情况一：自动跳过
-                            if (ObjectUtils.equalsAny(assignStartUserHandlerType,
+                            if (ObjUtil.equals(assignStartUserHandlerType,
                                     BpmUserTaskAssignStartUserHandlerTypeEnum.SKIP.getType())) {
                                 getSelf().approveTaskInternal(Long.valueOf(task.getAssignee()), new BpmTaskApproveReqVO().setId(task.getId())
                                         .setReason(BpmReasonEnum.ASSIGN_START_USER_APPROVE_WHEN_SKIP.getReason()));
                                 return;
                             }
                             // 情况二：转交给部门负责人审批
-                            if (ObjectUtils.equalsAny(assignStartUserHandlerType,
+                            if (ObjUtil.equals(assignStartUserHandlerType,
                                     BpmUserTaskAssignStartUserHandlerTypeEnum.TRANSFER_DEPT_LEADER.getType())) {
                                 AdminUserRespDTO startUser = adminUserApi.getUser(Long.valueOf(processInstance.getStartUserId()));
                                 Assert.notNull(startUser, "提交人({})信息为空", processInstance.getStartUserId());
@@ -1760,7 +1829,7 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
                                 }
                                 // 找得到部门负责人的情况下，修改负责人
                                 if (ObjectUtil.notEqual(dept.getLeaderUserId(), startUser.getId())) {
-                                    getSelf().transferTask(Long.valueOf(task.getAssignee()), new BpmTaskTransferReqVO()
+                                    getSelf().transferTaskInternal(Long.valueOf(task.getAssignee()), new BpmTaskTransferReqVO()
                                             .setId(task.getId()).setAssigneeUserId(dept.getLeaderUserId())
                                             .setReason(BpmReasonEnum.ASSIGN_START_USER_TRANSFER_DEPT_LEADER.getReason()));
                                     return;
@@ -1777,6 +1846,28 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
             }
 
         });
+    }
+
+    /**
+     * 获得流程实例最近一次退回、撤回的时间，在此之前的审批不作为节点自动去重的依据
+     * <p>
+     * 为什么包含不通过的任务？流程仍在进行中，说明不通过时按配置驳回到了指定节点，也属于退回
+     *
+     * @param processInstanceId 流程实例编号
+     * @return 退回、撤回的时间；没有退回、撤回过时，返回 null
+     */
+    private Date getLastReturnTime(String processInstanceId) {
+        // 排除审批通过的任务，减少读取的历史任务
+        List<HistoricTaskInstance> tasks = historyService.createHistoricTaskInstanceQuery()
+                .finished()
+                .includeTaskLocalVariables()
+                .processInstanceId(processInstanceId)
+                .taskVariableValueNotEquals(BpmnVariableConstants.TASK_VARIABLE_STATUS, BpmTaskStatusEnum.APPROVE.getStatus())
+                .list();
+        List<HistoricTaskInstance> returnTasks = filterList(tasks, task -> ObjectUtils.equalsAny(FlowableUtils.getTaskStatus(task),
+                        BpmTaskStatusEnum.RETURN.getStatus(), BpmTaskStatusEnum.REJECT.getStatus())
+                || BpmReasonEnum.CANCEL_BY_WITHDRAW.getReason().equals(FlowableUtils.getTaskReason(task)));
+        return getMaxValue(returnTasks, HistoricTaskInstance::getEndTime);
     }
 
     @Override
@@ -1934,7 +2025,7 @@ public class BpmTaskUpdateServiceImpl implements BpmTaskUpdateService {
                 .processInstanceId(processInstanceId)
                 .activityId(taskDefineKey).list();
         activityInstances.forEach(activityInstance -> FlowableUtils.execute(activityInstance.getTenantId(),
-                () -> moveTaskToEnd(activityInstance.getCalledProcessInstanceId(), BpmReasonEnum.TIMEOUT_APPROVE.getReason())));
+                () -> getSelf().moveTaskToEnd(activityInstance.getCalledProcessInstanceId(), BpmReasonEnum.TIMEOUT_APPROVE.getReason())));
     }
 
     @Override

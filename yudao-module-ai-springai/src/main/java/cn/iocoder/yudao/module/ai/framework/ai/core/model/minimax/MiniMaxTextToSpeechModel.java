@@ -29,12 +29,19 @@ import java.util.regex.Pattern;
  * 3. 失败不自动重试，也不降级到其它模型
  *
  * @see <a href="https://platform.minimax.cn/docs/api-reference/speech-t2a-http">MiniMax 同步语音合成 HTTP</a>
+ *
  * @author 芋道源码
  */
 @Slf4j
 public class MiniMaxTextToSpeechModel extends AbstractAiTextToSpeechModel {
 
+    /**
+     * 默认的接口地址
+     */
     public static final String DEFAULT_BASE_URL = "https://api.minimax.cn";
+    /**
+     * 接口路径
+     */
     private static final String PATH = "/v1/t2a_v2";
 
     /**
@@ -46,21 +53,36 @@ public class MiniMaxTextToSpeechModel extends AbstractAiTextToSpeechModel {
      * 朗读文本的最大字符数：接口要求小于 10000 字符
      */
     private static final int MAX_TEXT_LENGTH = 9999;
+    /**
+     * 支持的音频格式
+     */
     private static final List<String> FORMATS = ListUtil.of(AiTextToSpeechUtils.FORMAT_MP3, AiTextToSpeechUtils.FORMAT_WAV,
             AiTextToSpeechUtils.FORMAT_FLAC);
+    /**
+     * 最小语速
+     */
     private static final BigDecimal MIN_SPEED = new BigDecimal("0.5");
     /**
      * 合法的十六进制音频：偶数长度，不含空白（HexUtil 会补位、去空白，所以先严格校验）
      */
     private static final Pattern HEX_PATTERN = Pattern.compile("^(?:[0-9a-fA-F]{2})+$");
+    /**
+     * 最大语速
+     */
     private static final BigDecimal MAX_SPEED = new BigDecimal("2");
 
+    /**
+     * 成功的状态码
+     */
     private static final int STATUS_CODE_SUCCESS = 0;
     /**
      * data.status：2 表示合成结束
      */
     private static final int DATA_STATUS_FINISHED = 2;
 
+    /**
+     * 元数据的键：链路编号
+     */
     public static final String METADATA_TRACE_ID = "traceId";
 
     private final String apiKey;
@@ -123,7 +145,7 @@ public class MiniMaxTextToSpeechModel extends AbstractAiTextToSpeechModel {
             if (root == null) {
                 message = "返回格式不正确";
             }
-            log.warn("[MiniMaxSpeech][合成失败，HTTP {}，status_code {}，traceId {}]", result.getStatus(), code, traceId);
+            log.warn("[doCall][MiniMaxSpeech 合成失败，HTTP({})，status_code({})，traceId({})]", result.getStatus(), code, traceId);
             throw new IllegalStateException(StrUtil.format("MiniMax 语音合成失败（HTTP {}，status_code={}）：{}，trace_id={}",
                     result.getStatus(), code, AiTextToSpeechUtils.sanitize(message, apiKey), StrUtil.blankToDefault(traceId, "-")));
         }

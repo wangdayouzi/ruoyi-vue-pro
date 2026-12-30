@@ -27,8 +27,14 @@ import static cn.iocoder.yudao.module.ai.framework.ai.core.model.AiModelTestUtil
  */
 public class DouBaoChatModelTests {
 
+    /**
+     * 豆包 API Key，从环境变量读取
+     */
     private static final String API_KEY = SystemUtil.get("DOUBAO_API_KEY",
             "sk-xxxx"); // 按需改成你的豆包 API Key
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = SystemUtil.get("DOUBAO_MODEL",
             DouBaoChatModel.MODEL_DEFAULT);
 
@@ -47,7 +53,7 @@ public class DouBaoChatModelTests {
     private final DouBaoChatModel chatModel = new DouBaoChatModel(openAiChatModel);
 
     @Test
-    @Disabled
+    @Disabled("需要可用的豆包 API 密钥并访问外网，手动执行")
     public void testCall() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -63,7 +69,7 @@ public class DouBaoChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的豆包 API 密钥并访问外网，手动执行")
     public void testStream() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -81,7 +87,7 @@ public class DouBaoChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的豆包 API 密钥并访问外网，手动执行")
     public void testStream_thinking() {
         validateModelProvider(API_KEY);
         // 准备参数

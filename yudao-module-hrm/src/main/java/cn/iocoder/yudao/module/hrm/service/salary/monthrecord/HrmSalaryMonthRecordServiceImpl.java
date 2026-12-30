@@ -22,6 +22,7 @@ import cn.iocoder.yudao.module.hrm.dal.dataobject.employee.info.HrmEmployeeDO;
 import cn.iocoder.yudao.module.hrm.dal.dataobject.insurance.monthrecord.HrmInsuranceMonthEmployeeRecordDO;
 import cn.iocoder.yudao.module.hrm.dal.dataobject.salary.config.HrmSalaryConfigDO;
 import cn.iocoder.yudao.module.hrm.dal.dataobject.salary.config.HrmSalaryGroupDO;
+import cn.iocoder.yudao.module.hrm.dal.dataobject.salary.employee.HrmSalaryEmployeeInfoDO;
 import cn.iocoder.yudao.module.hrm.dal.dataobject.salary.monthrecord.HrmSalaryMonthEmployeeRecordDO;
 import cn.iocoder.yudao.module.hrm.dal.dataobject.salary.monthrecord.HrmSalaryMonthRecordDO;
 import cn.iocoder.yudao.module.hrm.dal.dataobject.salary.config.HrmSalaryOptionDO;
@@ -91,6 +92,9 @@ import static cn.iocoder.yudao.module.hrm.util.HrmExcelUtils.parseAmount;
 @Validated
 public class HrmSalaryMonthRecordServiceImpl implements HrmSalaryMonthRecordService {
 
+    /**
+     * 工资月表标题模板，参数依次为年、月
+     */
     private static final String MONTH_RECORD_TITLE_TEMPLATE = "%d年%d月工资表";
 
     @Resource
@@ -255,9 +259,9 @@ public class HrmSalaryMonthRecordServiceImpl implements HrmSalaryMonthRecordServ
         for (HrmEmployeeDO employee : payrollEmployees) {
             // 3.1 获得本周期生效薪资；没有薪资档案时继承上月可维护薪资项
             String jobNumber = employee.getJobNumber();
-            List<HrmSalaryOptionValueVO> values = BeanUtils.toBean(
-                    salaryEmployeeInfoService.getEffectiveSalaryOptionList(employee, salaryTimes),
-                    HrmSalaryOptionValueVO.class);
+            List<HrmSalaryEmployeeInfoDO.SalaryOption> salaryOptions = salaryEmployeeInfoService.getEffectiveSalaryOptionList(
+                    employee, salaryTimes);
+            List<HrmSalaryOptionValueVO> values = BeanUtils.toBean(salaryOptions, HrmSalaryOptionValueVO.class);
             if (CollUtil.isEmpty(values)) {
                 YearMonth previousMonth = YearMonth.of(monthRecord.getYear(), monthRecord.getMonth()).minusMonths(1);
                 HrmSalaryMonthEmployeeRecordDO previousEmployeeRecord = monthEmployeeRecordService

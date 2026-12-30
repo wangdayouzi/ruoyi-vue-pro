@@ -20,6 +20,7 @@ import cn.iocoder.yudao.module.member.service.level.MemberLevelService;
 import cn.iocoder.yudao.module.member.service.point.MemberPointRecordService;
 import cn.iocoder.yudao.module.member.service.user.MemberUserService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,10 +57,10 @@ public class MemberSignInRecordServiceImpl implements MemberSignInRecordService 
     @Override
     public AppMemberSignInRecordSummaryRespVO getSignInRecordSummary(Long userId) {
         // 1. 初始化默认返回信息
-        AppMemberSignInRecordSummaryRespVO summary = new AppMemberSignInRecordSummaryRespVO();
-        summary.setTotalDay(0);
-        summary.setContinuousDay(0);
-        summary.setTodaySignIn(false);
+        AppMemberSignInRecordSummaryRespVO summary = new AppMemberSignInRecordSummaryRespVO()
+                .setTotalDay(0)
+                .setContinuousDay(0)
+                .setTodaySignIn(false);
 
         // 2. 获取用户签到的记录数
         Long signCount = signInRecordMapper.selectCountByUserId(userId);
@@ -138,7 +139,8 @@ public class MemberSignInRecordServiceImpl implements MemberSignInRecordService 
      *
      * @param signInRecordDO 用户最近的一条签到记录；从未签到时为空
      */
-    private void validateSigned(MemberSignInRecordDO signInRecordDO) {
+    @VisibleForTesting
+    void validateSigned(MemberSignInRecordDO signInRecordDO) {
         if (signInRecordDO == null) {
             return;
         }

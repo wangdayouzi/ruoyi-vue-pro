@@ -2,13 +2,16 @@ package cn.iocoder.yudao.module.wms.service.md.item;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.wms.controller.admin.md.item.vo.item.WmsItemListReqVO;
 import cn.iocoder.yudao.module.wms.controller.admin.md.item.vo.item.WmsItemPageReqVO;
 import cn.iocoder.yudao.module.wms.controller.admin.md.item.vo.item.WmsItemSaveReqVO;
+import cn.iocoder.yudao.module.wms.dal.dataobject.md.item.WmsItemCategoryDO;
 import cn.iocoder.yudao.module.wms.dal.dataobject.md.item.WmsItemDO;
 import cn.iocoder.yudao.module.wms.dal.mysql.md.item.WmsItemMapper;
+import com.google.common.annotations.VisibleForTesting;
 import jakarta.annotation.Resource;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -73,17 +76,18 @@ public class WmsItemServiceImpl implements WmsItemService {
     }
 
     /**
-     * 校验商品的保存数据：商品编号、商品名称唯一，商品分类、商品品牌存在
+     * 校验商品的保存数据：商品编号、商品名称唯一，商品分类存在且未停用，商品品牌存在
      *
      * @param reqVO 商品保存信息
      */
-    private void validateItemSaveData(WmsItemSaveReqVO reqVO) {
+    @VisibleForTesting
+    void validateItemSaveData(WmsItemSaveReqVO reqVO) {
         // 校验商品编号唯一
         validateItemCodeUnique(reqVO.getId(), reqVO.getCode());
         // 校验商品名称唯一
         validateItemNameUnique(reqVO.getId(), reqVO.getName());
-        // 校验商品分类存在
-        validateCategoryExists(reqVO.getCategoryId());
+        // 校验商品分类存在且未停用
+        validateCategoryEnable(reqVO.getCategoryId());
         // 校验商品品牌存在
         validateBrandExists(reqVO.getBrandId());
     }
@@ -94,7 +98,8 @@ public class WmsItemServiceImpl implements WmsItemService {
      * @param id 主键，新增时为空
      * @param code 商品编号
      */
-    private void validateItemCodeUnique(Long id, String code) {
+    @VisibleForTesting
+    void validateItemCodeUnique(Long id, String code) {
         WmsItemDO item = itemMapper.selectByCode(code);
         if (item == null) {
             return;
@@ -110,7 +115,8 @@ public class WmsItemServiceImpl implements WmsItemService {
      * @param id 主键，新增时为空
      * @param name 商品名称
      */
-    private void validateItemNameUnique(Long id, String name) {
+    @VisibleForTesting
+    void validateItemNameUnique(Long id, String name) {
         WmsItemDO item = itemMapper.selectByName(name);
         if (item == null) {
             return;
@@ -121,12 +127,16 @@ public class WmsItemServiceImpl implements WmsItemService {
     }
 
     /**
-     * 校验商品分类存在
+     * 校验商品分类存在且未停用
      *
      * @param categoryId 商品分类编号
      */
-    private void validateCategoryExists(Long categoryId) {
-        categoryService.validateItemCategoryExists(categoryId);
+    @VisibleForTesting
+    void validateCategoryEnable(Long categoryId) {
+        WmsItemCategoryDO category = categoryService.validateItemCategoryExists(categoryId);
+        if (CommonStatusEnum.isDisable(category.getStatus())) {
+            throw exception(ITEM_CATEGORY_IS_DISABLE);
+        }
     }
 
     /**
@@ -134,7 +144,8 @@ public class WmsItemServiceImpl implements WmsItemService {
      *
      * @param brandId 商品品牌编号
      */
-    private void validateBrandExists(Long brandId) {
+    @VisibleForTesting
+    void validateBrandExists(Long brandId) {
         if (brandId == null) {
             return;
         }

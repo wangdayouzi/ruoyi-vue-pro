@@ -41,6 +41,9 @@ public class AiParallelWebSearchClientTest {
      * 服务端错误信息中的私有内容，不能出现在异常中
      */
     private static final String PRIVATE_MARKER = "CLIENT_PRIVATE_MARKER_215";
+    /**
+     * 搜索工具的返回结果
+     */
     private static final String SEARCH_RESULT = "{\"content\":[],\"structuredContent\":{\"results\":["
             + "{\"url\":\"https://example.com/a\",\"title\":\"A\",\"excerpts\":[\"摘录 A\"]}]}}";
 
@@ -161,6 +164,7 @@ public class AiParallelWebSearchClientTest {
         // 调用，并断言异常：只返回工具名，不返回错误文本
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> client.search(new AiWebSearchRequest().setQuery("yudao").setCount(5)));
+        // 断言
         assertTrue(ex.getMessage().contains("web_search"), ex.getMessage());
         assertFalse(ex.getMessage().contains("Rate limit exceeded"), ex.getMessage());
         assertNoPrivateMarker(ex);
@@ -176,6 +180,7 @@ public class AiParallelWebSearchClientTest {
         // 调用，并断言异常
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> client.search(new AiWebSearchRequest().setQuery("yudao").setCount(5)));
+        // 断言
         assertTrue(ex.getMessage().contains("格式无效"), ex.getMessage());
         // 断言
         assertSessionClosed();
@@ -189,6 +194,7 @@ public class AiParallelWebSearchClientTest {
         // 调用，并断言异常：只返回状态码，失败时仍关闭会话
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> client.search(new AiWebSearchRequest().setQuery("yudao").setCount(5)));
+        // 断言
         assertTrue(ex.getMessage().contains("status = 500"), ex.getMessage());
         assertNoPrivateMarker(ex);
         // 断言
@@ -204,6 +210,7 @@ public class AiParallelWebSearchClientTest {
         // 调用，并断言异常：只返回状态码
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> client.search(new AiWebSearchRequest().setQuery("yudao").setCount(5)));
+        // 断言
         assertTrue(ex.getMessage().contains("status = 500"), ex.getMessage());
         assertNoPrivateMarker(ex);
         // 断言：不等响应体结束，已关闭 tools/call 的连接
@@ -219,6 +226,7 @@ public class AiParallelWebSearchClientTest {
         // 调用，并断言异常：只返回错误码，失败时仍关闭会话
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> client.search(new AiWebSearchRequest().setQuery("yudao").setCount(5)));
+        // 断言
         assertTrue(ex.getMessage().contains("code = -32000"), ex.getMessage());
         assertNoPrivateMarker(ex);
         // 断言
@@ -233,6 +241,7 @@ public class AiParallelWebSearchClientTest {
         // 调用，并断言异常：不返回非整数的错误码
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> client.search(new AiWebSearchRequest().setQuery("yudao").setCount(5)));
+        // 断言
         assertTrue(ex.getMessage().contains("rpc error"), ex.getMessage());
         assertNoPrivateMarker(ex);
         // 断言
@@ -320,6 +329,7 @@ public class AiParallelWebSearchClientTest {
         // 调用，并断言异常：只返回 HTTP 状态码
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> client.fetch("https://example.invalid/"));
+        // 断言
         assertTrue(ex.getMessage().contains("httpStatusCode = 404"), ex.getMessage());
         assertFalse(ex.getMessage().contains("example.invalid"), ex.getMessage());
         assertNoPrivateMarker(ex);
@@ -337,6 +347,7 @@ public class AiParallelWebSearchClientTest {
         // 调用，并断言异常：结果格式无效，不返回私有内容
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> client.fetch("https://example.invalid/"));
+        // 断言
         assertTrue(ex.getMessage().contains("读取结果格式无效"), ex.getMessage());
         assertNoPrivateMarker(ex);
         // 断言
@@ -570,10 +581,25 @@ public class AiParallelWebSearchClientTest {
 
     private static class Request {
 
+        /**
+         * 请求方法
+         */
         private final String method;
+        /**
+         * User-Agent 请求头
+         */
         private final String userAgent;
+        /**
+         * MCP 会话编号
+         */
         private final String sessionId;
+        /**
+         * MCP 协议版本
+         */
         private final String protocolVersion;
+        /**
+         * 请求内容
+         */
         private final JsonNode body;
 
         private Request(String method, String userAgent, String sessionId, String protocolVersion, JsonNode body) {

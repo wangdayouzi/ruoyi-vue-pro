@@ -21,7 +21,7 @@ public class ImPrivateMessageSendReqVO {
     @NotNull(message = "接收人编号不能为空")
     private Long receiverId;
 
-    @Schema(description = "消息类型，参见 ImContentTypeEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "0")
+    @Schema(description = "消息类型，参见 ImContentTypeEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "101")
     @NotNull(message = "消息类型不能为空")
     @InEnum(ImContentTypeEnum.class)
     private Integer type;
@@ -39,7 +39,8 @@ public class ImPrivateMessageSendReqVO {
     @AssertTrue(message = "消息类型不允许")
     @JsonIgnore
     public boolean isTypeNormal() {
-        return type == null || ImContentTypeEnum.validate(type).isNormal();
+        ImContentTypeEnum contentType = ImContentTypeEnum.valueOf(type);
+        return contentType == null || contentType.isNormal();
     }
 
 }

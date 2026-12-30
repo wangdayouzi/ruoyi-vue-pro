@@ -52,14 +52,29 @@ import static org.mockito.Mockito.*;
  */
 public class AiMindMapServiceImplTest extends BaseMockitoUnitTest {
 
+    /**
+     * 租户编号
+     */
     private static final Long TENANT_ID = 1L;
+    /**
+     * 用户编号
+     */
     private static final Long USER_ID = 1L;
+    /**
+     * 模型编号
+     */
     private static final Long MODEL_ID = 10L;
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = "gpt-4o-mini";
     /**
      * 思维导图编号：mock insert 时分配
      */
     private static final Long MIND_MAP_ID = 100L;
+    /**
+     * 等待流式结果的超时时间
+     */
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
     @InjectMocks
@@ -303,8 +318,6 @@ public class AiMindMapServiceImplTest extends BaseMockitoUnitTest {
         assertFinish(AiRequestLogStatusEnum.SUCCESS, "kept", null, 2L, 1L, 3L);
     }
 
-    // ========== 调用 ==========
-
     private List<CommonResult<AiMindMapGenerateRespVO>> generate() {
         List<CommonResult<AiMindMapGenerateRespVO>> results = mindMapService.generateMindMap(buildReqVO(), USER_ID)
                 .collectList().block(TIMEOUT);
@@ -349,8 +362,6 @@ public class AiMindMapServiceImplTest extends BaseMockitoUnitTest {
     private static String joinData(List<CommonResult<AiMindMapGenerateRespVO>> results) {
         return results.stream().map(result -> result.getData().getContent()).collect(Collectors.joining());
     }
-
-    // ========== 断言 ==========
 
     /**
      * 断言流式返回的一帧：业务编号、本次内容片段、当前用量快照

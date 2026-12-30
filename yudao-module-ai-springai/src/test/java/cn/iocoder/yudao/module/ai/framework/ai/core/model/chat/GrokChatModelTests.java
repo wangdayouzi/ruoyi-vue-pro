@@ -26,8 +26,14 @@ import static cn.iocoder.yudao.module.ai.framework.ai.core.model.AiModelTestUtil
  */
 public class GrokChatModelTests {
 
+    /**
+     * Grok API Key，从环境变量读取
+     */
     private static final String API_KEY = SystemUtil.get("GROK_API_KEY",
             "sk-xxxx");
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = SystemUtil.get("GROK_MODEL",
             GrokChatModel.MODEL_DEFAULT);
 
@@ -41,7 +47,7 @@ public class GrokChatModelTests {
             .build());
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 Grok API 密钥并访问外网，手动执行")
     public void testCall() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -57,7 +63,7 @@ public class GrokChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 Grok API 密钥并访问外网，手动执行")
     public void testStream() {
         validateModelProvider(API_KEY);
         // 准备参数

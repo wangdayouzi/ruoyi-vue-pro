@@ -28,11 +28,26 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class DouBaoTextToSpeechModelTest {
 
+    /**
+     * 测试用的 API Key
+     */
     private static final String API_KEY = "doubao-test-key";
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = "seed-tts-2.0";
+    /**
+     * 测试用的音色
+     */
     private static final String SPEAKER = "zh_female_vv_uranus_bigtts";
 
+    /**
+     * 第一段音频
+     */
     private static final byte[] PART1 = SpeechMockServer.mp3(10);
+    /**
+     * 第二段音频
+     */
     private static final byte[] PART2 = new byte[]{1, 2, 3, 4, 5, 6, 7};
 
     private static DouBaoTextToSpeechModel createModel(SpeechMockServer server, Duration timeout) {
@@ -52,6 +67,9 @@ public class DouBaoTextToSpeechModelTest {
      */
     private static final String SENTENCE_FRAME = "{\"code\":0,\"message\":\"\",\"data\":null,"
             + "\"sentence\":{\"text\":\"他说\\\"{你好}\\\"，世界\",\"words\":[{\"word\":\"他\",\"startTime\":0.1}]}}";
+    /**
+     * 合成结束的数据帧
+     */
     private static final String FINISH_FRAME = "{\"code\":20000000,\"message\":\"ok\",\"data\":null,\"usage\":{\"text_words\":4}}";
 
     private static byte[] bytes(String... frames) {
@@ -271,7 +289,10 @@ public class DouBaoTextToSpeechModelTest {
     @Test
     public void testCall_validateBeforePaidCall() throws Exception {
         try (SpeechMockServer server = new SpeechMockServer((request, out) -> SpeechMockServer.writeJson(out, 500, "{}"))) {
+            // 准备参数
             DouBaoTextToSpeechModel model = createModel(server, Duration.ofSeconds(5));
+
+            // 调用，并断言异常
             assertThrows(IllegalArgumentException.class, () -> model.call(prompt("你好", "wav", null)));
             assertThrows(IllegalArgumentException.class, () -> model.call(prompt("你好", "pcm", null)));
             assertThrows(IllegalArgumentException.class, () -> model.call(prompt("你好", null, 2.01)));
@@ -279,9 +300,14 @@ public class DouBaoTextToSpeechModelTest {
             assertThrows(IllegalArgumentException.class, () -> model.call(prompt(StrUtil.repeat("字", 10001), null, null)));
             assertThrows(IllegalArgumentException.class, () -> model.call(new TextToSpeechPrompt("你好",
                     TextToSpeechOptions.builder().model("seed-tts-1.0").voice(SPEAKER).build())));
+            // 断言：未发出请求
             assertEquals(0, server.requests().size());
         }
-        // 声音复刻资源不在本次范围
+    }
+
+    @Test
+    public void testConstructor_unsupportedModel() {
+        // 调用，并断言异常：声音复刻资源不在本次范围
         assertThrows(IllegalArgumentException.class, () -> new DouBaoTextToSpeechModel(null, API_KEY, "seed-icl-2.0"));
     }
 

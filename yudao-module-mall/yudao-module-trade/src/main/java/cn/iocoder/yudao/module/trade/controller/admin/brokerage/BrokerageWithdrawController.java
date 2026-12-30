@@ -2,13 +2,13 @@ package cn.iocoder.yudao.module.trade.controller.admin.brokerage;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.member.api.user.MemberUserApi;
 import cn.iocoder.yudao.module.member.api.user.dto.MemberUserRespDTO;
 import cn.iocoder.yudao.module.pay.api.notify.dto.PayTransferNotifyReqDTO;
 import cn.iocoder.yudao.module.trade.controller.admin.brokerage.vo.withdraw.BrokerageWithdrawRejectReqVO;
 import cn.iocoder.yudao.module.trade.controller.admin.brokerage.vo.withdraw.BrokerageWithdrawPageReqVO;
 import cn.iocoder.yudao.module.trade.controller.admin.brokerage.vo.withdraw.BrokerageWithdrawRespVO;
-import cn.iocoder.yudao.module.trade.convert.brokerage.BrokerageWithdrawConvert;
 import cn.iocoder.yudao.module.trade.dal.dataobject.brokerage.BrokerageWithdrawDO;
 import cn.iocoder.yudao.module.trade.enums.brokerage.BrokerageWithdrawStatusEnum;
 import cn.iocoder.yudao.module.trade.service.brokerage.BrokerageWithdrawService;
@@ -19,7 +19,13 @@ import jakarta.annotation.security.PermitAll;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
@@ -27,6 +33,7 @@ import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
+import static cn.iocoder.yudao.framework.common.util.collection.MapUtils.findAndThen;
 import static cn.iocoder.yudao.framework.common.util.servlet.ServletUtils.getClientIP;
 
 @Tag(name = "管理后台 - 佣金提现")
@@ -66,7 +73,7 @@ public class BrokerageWithdrawController {
     @PreAuthorize("@ss.hasPermission('trade:brokerage-withdraw:query')")
     public CommonResult<BrokerageWithdrawRespVO> getBrokerageWithdraw(@RequestParam("id") Long id) {
         BrokerageWithdrawDO brokerageWithdraw = brokerageWithdrawService.getBrokerageWithdraw(id);
-        return success(BrokerageWithdrawConvert.INSTANCE.convert(brokerageWithdraw));
+        return success(BeanUtils.toBean(brokerageWithdraw, BrokerageWithdrawRespVO.class));
     }
 
     @GetMapping("/page")
@@ -79,14 +86,15 @@ public class BrokerageWithdrawController {
         // 拼接信息
         Map<Long, MemberUserRespDTO> userMap = memberUserApi.getUserMap(
                 convertSet(pageResult.getList(), BrokerageWithdrawDO::getUserId));
-        return success(BrokerageWithdrawConvert.INSTANCE.convertPage(pageResult, userMap));
+        return success(BeanUtils.toBean(pageResult, BrokerageWithdrawRespVO.class, withdraw ->
+                findAndThen(userMap, withdraw.getUserId(), user -> withdraw.setUserNickname(user.getNickname()))));
     }
 
     @PostMapping("/update-transferred")
     @Operation(summary = "更新佣金提现的转账结果") // 由 pay-module 支付服务，进行回调，可见 PayNotifyJob
     @PermitAll // 无需登录，安全由 BrokerageWithdrawService 内部校验实现
-    public CommonResult<Boolean> updateBrokerageWithdrawTransferred(@RequestBody PayTransferNotifyReqDTO notifyReqDTO) {
-        log.info("[updateBrokerageWithdrawTransferred][notifyReqDTO({})]", notifyReqDTO);
+    public CommonResult<Boolean> updateBrokerageWithdrawTransferred(@Valid @RequestBody PayTransferNotifyReqDTO notifyReqDTO) {
+        log.info("[updateBrokerageWithdrawTransferred][收到佣金提现转账回调 notifyReqDTO({})]", notifyReqDTO);
         brokerageWithdrawService.updateBrokerageWithdrawTransferred(
                 Long.parseLong(notifyReqDTO.getMerchantTransferId()), notifyReqDTO.getPayTransferId());
         return success(true);

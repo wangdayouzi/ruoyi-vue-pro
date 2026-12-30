@@ -19,6 +19,9 @@ import static org.mockito.Mockito.*;
  */
 public class TencentTextToSpeechModelTest {
 
+    /**
+     * 最小的 mp3 样本：ID3 文件头
+     */
     private static final byte[] MP3 = new byte[]{'I', 'D', '3'};
 
     private final TencentTtsApi api = mock(TencentTtsApi.class);
@@ -56,6 +59,7 @@ public class TencentTextToSpeechModelTest {
         // 调用，并断言异常：抛出任务的错误信息；任务编号已经交出
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> speechModel.synthesize("长文本", "101001", "mp3", null, taskIds::add));
+        // 断言
         assertEquals("VoiceType 不存在", ex.getMessage());
         // 断言
         assertEquals("task-1", taskIds.get(0));

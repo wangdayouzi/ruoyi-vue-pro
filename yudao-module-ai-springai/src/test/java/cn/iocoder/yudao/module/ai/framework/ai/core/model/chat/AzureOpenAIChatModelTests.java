@@ -22,6 +22,9 @@ import java.util.List;
 public class AzureOpenAIChatModelTests {
 
     // TODO @芋艿：晚点在调整
+    /**
+     * Azure 的模型部署名
+     */
     private static final String DEPLOYMENT_NAME = "gpt-4o";
 
     private final OpenAiChatModel chatModel = OpenAiChatModel.builder()
@@ -35,7 +38,7 @@ public class AzureOpenAIChatModelTests {
             .build();
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 Azure OpenAI 资源地址、密钥与模型部署，手动执行")
     public void testCall() {
         // 准备参数
         List<Message> messages = new ArrayList<>();
@@ -50,7 +53,7 @@ public class AzureOpenAIChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 Azure OpenAI 资源地址、密钥与模型部署，手动执行")
     public void testStream() {
         // 准备参数
         List<Message> messages = new ArrayList<>();

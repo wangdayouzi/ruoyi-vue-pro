@@ -25,13 +25,18 @@ import cn.iocoder.yudao.module.mes.service.wm.outsourcereceipt.MesWmOutsourceRec
 import cn.iocoder.yudao.module.mes.util.MesQcDefectUtils;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertMap;
 
@@ -75,7 +80,7 @@ public class MesQcIqcServiceImpl implements MesQcIqcService {
     @Transactional(rollbackFor = Exception.class)
     public Long createIqc(MesQcIqcSaveReqVO createReqVO) {
         // 1.1 校验数据
-        validateIqcSaveData(createReqVO);
+        validateIqcSaveData(createReqVO, null);
         // 1.2 校验来源单据参数，并验证数据存在
         String sourceDocCode = validateAndGetSourceDocCode(
                 createReqVO.getSourceDocType(), createReqVO.getSourceDocId(), createReqVO.getSourceLineId());
@@ -100,9 +105,9 @@ public class MesQcIqcServiceImpl implements MesQcIqcService {
     @Override
     public void updateIqc(MesQcIqcSaveReqVO updateReqVO) {
         // 1.1 校验存在 + 草稿状态
-        validateIqcStatusPrepare(updateReqVO.getId());
+        MesQcIqcDO iqc = validateIqcStatusPrepare(updateReqVO.getId());
         // 1.2 校验数据
-        validateIqcSaveData(updateReqVO);
+        validateIqcSaveData(updateReqVO, iqc);
 
         // 2. 更新主表
         MesQcIqcDO updateObj = BeanUtils.toBean(updateReqVO, MesQcIqcDO.class);
@@ -114,14 +119,31 @@ public class MesQcIqcServiceImpl implements MesQcIqcService {
     }
 
     /**
-     * 校验来料检验单的保存数据：编码唯一，供应商、物料、检测人员存在
+     * 校验来料检验单的保存数据：编码唯一，供应商、物料存在且启用，检测人员存在
+     *
+     * 供应商、物料由来源单据带入时，只校验存在，避免停用后无法完成既有单据
+     *
+     * @param reqVO 保存信息
+     * @param iqc 已有的来料检验单，新增时为空
      */
-    private void validateIqcSaveData(MesQcIqcSaveReqVO reqVO) {
+    @VisibleForTesting
+    void validateIqcSaveData(MesQcIqcSaveReqVO reqVO, MesQcIqcDO iqc) {
         // 校验编号唯一
         validateIqcCodeUnique(reqVO.getId(), reqVO.getCode());
-        // 校验供应商、物料、检测人员存在
-        vendorService.validateVendorExists(reqVO.getVendorId());
-        itemService.validateItemExists(reqVO.getItemId());
+        // 校验供应商：编辑时改选供应商，不属于来源单据带入
+        boolean fromSource = iqc == null ? reqVO.getSourceDocType() != null : iqc.getSourceDocType() != null;
+        if (fromSource && (iqc == null || Objects.equals(iqc.getVendorId(), reqVO.getVendorId()))) {
+            vendorService.validateVendorExists(reqVO.getVendorId());
+        } else {
+            vendorService.validateVendorExistsAndEnable(reqVO.getVendorId());
+        }
+        // 校验物料
+        if (fromSource) {
+            itemService.validateItemExists(reqVO.getItemId());
+        } else {
+            itemService.validateItemExistsAndEnable(reqVO.getItemId());
+        }
+        // 校验检测人员存在
         adminUserApi.validateUser(reqVO.getInspectorUserId());
     }
 
@@ -202,7 +224,8 @@ public class MesQcIqcServiceImpl implements MesQcIqcService {
      * @param id 来料检验单 ID
      * @return 来料检验单
      */
-    private MesQcIqcDO validateIqcStatusPrepare(Long id) {
+    @VisibleForTesting
+    MesQcIqcDO validateIqcStatusPrepare(Long id) {
         MesQcIqcDO iqc = validateIqcExists(id);
         if (ObjUtil.notEqual(iqc.getStatus(), MesQcStatusEnum.DRAFT.getStatus())) {
             throw exception(QC_IQC_NOT_PREPARE);
@@ -213,7 +236,8 @@ public class MesQcIqcServiceImpl implements MesQcIqcService {
     /**
      * 校验来料检验单（IQC）编码唯一
      */
-    private void validateIqcCodeUnique(Long id, String code) {
+    @VisibleForTesting
+    void validateIqcCodeUnique(Long id, String code) {
         MesQcIqcDO iqc = iqcMapper.selectByCode(code);
         if (iqc == null) {
             return;
@@ -230,7 +254,8 @@ public class MesQcIqcServiceImpl implements MesQcIqcService {
      * @param sourceDocId 来源单据 ID
      * @param sourceLineId 来源单据行 ID
      */
-    private String validateAndGetSourceDocCode(Integer sourceDocType, Long sourceDocId, Long sourceLineId) {
+    @VisibleForTesting
+    String validateAndGetSourceDocCode(Integer sourceDocType, Long sourceDocId, Long sourceLineId) {
         if (sourceDocType == null) {
             return null;
         }

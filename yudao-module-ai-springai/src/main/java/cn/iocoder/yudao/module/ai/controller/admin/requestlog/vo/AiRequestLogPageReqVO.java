@@ -2,9 +2,11 @@ package cn.iocoder.yudao.module.ai.controller.admin.requestlog.vo;
 
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.validation.InEnum;
+import cn.iocoder.yudao.module.ai.enums.model.AiPlatformEnum;
 import cn.iocoder.yudao.module.ai.enums.requestlog.AiRequestLogBizTypeEnum;
 import cn.iocoder.yudao.module.ai.enums.requestlog.AiRequestLogStatusEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -33,6 +35,7 @@ public class AiRequestLogPageReqVO extends PageParam {
     private Long sessionId;
 
     @Schema(description = "平台，参见 AiPlatformEnum 枚举", example = "ALIBABA")
+    @InEnum(value = AiPlatformEnum.class, message = "平台必须是 {value}")
     private String platform;
 
     @Schema(description = "模型编号", example = "2048")
@@ -47,6 +50,7 @@ public class AiRequestLogPageReqVO extends PageParam {
 
     @Schema(description = "开始时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "开始时间范围格式不正确")
     private LocalDateTime[] beginTime;
 
 }

@@ -239,22 +239,22 @@ public class AiModelFactoryImplChatModelTest {
         stream(modelFactory.getOrCreateChatModel(AiPlatformEnum.OPENAI, "", null, uniqueHeaders(), null), null);
         stream(modelFactory.getOrCreateChatModel(AiPlatformEnum.DEEPSEEK, fakeApiKey(), null, null, null), null);
         // 断言：使用平台默认型号，不再发送占位型号 default
-        assertEquals("gpt-5-mini", body(recordingTransport.requests.get(0)).path("model").asText());
-        assertEquals("deepseek-v4-flash", body(recordingTransport.requests.get(1)).path("model").asText());
+        assertEquals("gpt-6-luna", body(recordingTransport.requests.get(0)).path("model").asText());
+        assertEquals("deepseek-flash", body(recordingTransport.requests.get(1)).path("model").asText());
 
         // 调用：OpenAI 官方端点（Responses，openai-java 自带 HTTP 客户端）、通义、Anthropic 按型号路由，没有型号时的客户端
         Model openAi = modelFactory.getOrCreateChatModel(AiPlatformEnum.OPENAI, fakeApiKey(), null, null, null);
         Model alibaba = modelFactory.getOrCreateChatModel(AiPlatformEnum.ALIBABA, fakeApiKey(), null, null, null);
         Model anthropic = modelFactory.getOrCreateChatModel(AiPlatformEnum.ANTHROPIC, fakeApiKey(), null, null, null);
         // 断言：没有型号时的客户端型号为平台默认型号
-        assertEquals("gpt-5-mini", openAi.getModelName());
-        assertEquals("qwen-plus", alibaba.getModelName());
-        assertEquals("claude-haiku-4-5", anthropic.getModelName());
+        assertEquals("gpt-6-luna", openAi.getModelName());
+        assertEquals("qwen3.8-flash", alibaba.getModelName());
+        assertEquals("claude-haiku-5-5", anthropic.getModelName());
     }
 
     @Test
     public void testGetOrCreateChatModel_azureInvalidUrl() {
-        // 调用，并断言：Azure 未填写 endpoint、endpoint 带查询参数时直接拒绝，不回落到 OpenAI 官方地址
+        // 调用，并断言异常：Azure 未填写 endpoint、endpoint 带查询参数时直接拒绝，不回落到 OpenAI 官方地址
         assertThrows(IllegalArgumentException.class, () -> modelFactory.getOrCreateChatModel(AiPlatformEnum.AZURE,
                 fakeApiKey(), null, null, null));
         assertThrows(IllegalArgumentException.class, () -> modelFactory.getOrCreateChatModel(AiPlatformEnum.AZURE,
@@ -454,7 +454,7 @@ public class AiModelFactoryImplChatModelTest {
         Model model = modelFactory.getOrCreateChatModel(AiPlatformEnum.AZURE, fakeApiKey(),
                 "https://demo.openai.azure.com", null, null);
 
-        // 调用，并断言：根地址的请求没有部署名、部署名为相对路径或带斜杠时拒绝，不发出请求
+        // 调用，并断言异常：根地址的请求没有部署名、部署名为相对路径或带斜杠时拒绝，不发出请求
         assertThrows(IllegalArgumentException.class, () -> AiChatUtils.streamText(model, MESSAGES, null)
                 .collectList().block(Duration.ofSeconds(20)));
         assertThrows(IllegalArgumentException.class, () -> AiChatUtils.streamText(model, MESSAGES,
@@ -463,6 +463,7 @@ public class AiModelFactoryImplChatModelTest {
                 GenerateOptions.builder().modelName("..").build()).collectList().block(Duration.ofSeconds(20)));
         assertThrows(IllegalArgumentException.class, () -> AiChatUtils.streamText(model, MESSAGES,
                 GenerateOptions.builder().modelName("a/b").build()).collectList().block(Duration.ofSeconds(20)));
+        // 断言
         assertTrue(recordingTransport.requests.isEmpty());
     }
 
@@ -581,12 +582,10 @@ public class AiModelFactoryImplChatModelTest {
 
     @Test
     public void testGetOrCreateChatModel_headersNotSupported() {
-        // 调用，并断言：不支持自定义 Header 的平台仍直接拒绝
+        // 调用，并断言异常：不支持自定义 Header 的平台仍直接拒绝
         assertThrows(RuntimeException.class, () -> modelFactory.getOrCreateChatModel(AiPlatformEnum.ZHIPU,
                 fakeApiKey(), null, ImmutableMap.of("X-Trace", "trace"), null));
     }
-
-    // ========== 工具方法 ==========
 
     private static String fakeApiKey() {
         return "fake-" + IdUtil.fastSimpleUUID();

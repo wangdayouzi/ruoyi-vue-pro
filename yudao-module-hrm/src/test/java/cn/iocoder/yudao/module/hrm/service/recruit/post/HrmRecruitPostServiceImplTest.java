@@ -34,6 +34,7 @@ import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServic
 import static cn.iocoder.yudao.framework.test.core.util.RandomUtils.*;
 import static cn.iocoder.yudao.module.hrm.enums.ErrorCodeConstants.EMPLOYEE_NOT_EXISTS;
 import static cn.iocoder.yudao.module.hrm.enums.ErrorCodeConstants.RECRUIT_POST_NOT_EXISTS;
+import static cn.iocoder.yudao.module.hrm.enums.ErrorCodeConstants.RECRUIT_POST_TYPE_DISABLED;
 import static cn.iocoder.yudao.module.hrm.enums.ErrorCodeConstants.RECRUIT_POST_TYPE_NOT_EXISTS;
 import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.DEPT_NOT_FOUND;
 import static java.util.Arrays.asList;
@@ -77,13 +78,12 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         Long postId = recruitPostService.createRecruitPost(reqVO);
-
         // 断言
         assertNotNull(postId);
         HrmRecruitPostDO recruitPost = recruitPostMapper.selectById(postId);
         assertPojoEquals(reqVO, recruitPost, "id", "status");
         assertEquals(HrmRecruitPostStatusEnum.RECRUITING.getStatus(), recruitPost.getStatus());
-        verify(recruitPostTypeService).validateRecruitPostTypeExists(reqVO.getPostTypeId());
+        verify(recruitPostTypeService).validateRecruitPostTypeExistsAndEnable(reqVO.getPostTypeId());
         verify(deptApi).validateDeptList(singleton(reqVO.getDeptId()));
         verify(employeeService).validateEmployeeListByEntryStatus(
                 new HashSet<>(asList(reqVO.getOwnerEmployeeId(), 201L, 202L)),
@@ -96,10 +96,11 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
         HrmRecruitPostSaveReqVO reqVO = randomRecruitPostSaveReqVO();
         // mock 方法
         doThrow(exception(RECRUIT_POST_TYPE_NOT_EXISTS)).when(recruitPostTypeService)
-                .validateRecruitPostTypeExists(reqVO.getPostTypeId());
+                .validateRecruitPostTypeExistsAndEnable(reqVO.getPostTypeId());
 
         // 调用，并断言异常
         assertServiceException(() -> recruitPostService.createRecruitPost(reqVO), RECRUIT_POST_TYPE_NOT_EXISTS);
+        // 断言
         assertEquals(0L, recruitPostMapper.selectCount());
     }
 
@@ -114,6 +115,7 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用，并断言异常
         assertServiceException(() -> recruitPostService.createRecruitPost(reqVO), EMPLOYEE_NOT_EXISTS);
+        // 断言
         assertEquals(0L, recruitPostMapper.selectCount());
     }
 
@@ -127,6 +129,7 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用，并断言异常
         assertServiceException(() -> recruitPostService.createRecruitPost(reqVO), DEPT_NOT_FOUND);
+        // 断言
         assertEquals(0L, recruitPostMapper.selectCount());
     }
 
@@ -141,12 +144,29 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         recruitPostService.updateRecruitPost(reqVO);
-
         // 断言
         HrmRecruitPostDO recruitPost = recruitPostMapper.selectById(dbRecruitPost.getId());
         assertPojoEquals(reqVO, recruitPost);
         assertEquals(HrmRecruitPostStatusEnum.STOPPED.getStatus(), recruitPost.getStatus());
-        verify(recruitPostTypeService).validateRecruitPostTypeExists(reqVO.getPostTypeId());
+        verify(recruitPostTypeService).validateRecruitPostTypeExistsAndEnable(reqVO.getPostTypeId());
+    }
+
+    @Test
+    public void testUpdateRecruitPost_postTypeDisabled() {
+        // mock 数据
+        HrmRecruitPostDO dbRecruitPost = randomRecruitPostDO();
+        recruitPostMapper.insert(dbRecruitPost);
+        // 准备参数：职位类型保持原值
+        HrmRecruitPostSaveReqVO reqVO = randomRecruitPostSaveReqVO(o -> o.setId(dbRecruitPost.getId())
+                .setPostTypeId(dbRecruitPost.getPostTypeId()));
+        // mock 方法
+        doThrow(exception(RECRUIT_POST_TYPE_DISABLED)).when(recruitPostTypeService)
+                .validateRecruitPostTypeExistsAndEnable(reqVO.getPostTypeId());
+
+        // 调用，并断言异常
+        assertServiceException(() -> recruitPostService.updateRecruitPost(reqVO), RECRUIT_POST_TYPE_DISABLED);
+        // 断言
+        assertPojoEquals(dbRecruitPost, recruitPostMapper.selectById(dbRecruitPost.getId()));
     }
 
     @Test
@@ -164,7 +184,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         recruitPostService.updateRecruitPost(reqVO);
-
         // 断言
         HrmRecruitPostDO recruitPost = recruitPostMapper.selectById(dbRecruitPost.getId());
         assertNull(recruitPost.getDeptId());
@@ -195,7 +214,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         HrmRecruitPostDO recruitPost = recruitPostService.getRecruitPost(dbRecruitPost.getId());
-
         // 断言
         assertPojoEquals(dbRecruitPost, recruitPost);
     }
@@ -208,7 +226,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         HrmRecruitPostDO recruitPost = recruitPostService.validateRecruitPostExists(dbRecruitPost.getId());
-
         // 断言
         assertPojoEquals(dbRecruitPost, recruitPost);
     }
@@ -236,7 +253,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         List<HrmRecruitPostDO> posts = recruitPostService.getRecruitPostList(ids);
-
         // 断言
         assertEquals(2, posts.size());
         assertEquals(new HashSet<>(ids), convertSet(posts, HrmRecruitPostDO::getId));
@@ -246,7 +262,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
     public void testGetRecruitPostList_empty() {
         // 调用
         List<HrmRecruitPostDO> posts = recruitPostService.getRecruitPostList(emptyList());
-
         // 断言
         assertTrue(posts.isEmpty());
     }
@@ -290,7 +305,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         PageResult<HrmRecruitPostDO> pageResult = recruitPostService.getRecruitPostPage(reqVO);
-
         // 断言
         assertEquals(1L, pageResult.getTotal());
         assertEquals(1, pageResult.getList().size());
@@ -312,7 +326,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         List<HrmRecruitPostDO> posts = recruitPostService.getRecruitPostSimpleList();
-
         // 断言
         assertEquals(new HashSet<>(asList(firstPost.getId(), secondPost.getId())),
                 convertSet(posts, HrmRecruitPostDO::getId));
@@ -332,7 +345,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         recruitPostService.updateRecruitPostStatus(reqVO);
-
         // 断言
         HrmRecruitPostDO recruitPost = recruitPostMapper.selectById(dbRecruitPost.getId());
         assertEquals(reqVO.getStatus(), recruitPost.getStatus());
@@ -351,7 +363,6 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         recruitPostService.updateRecruitPostStatus(reqVO);
-
         // 断言
         HrmRecruitPostDO recruitPost = recruitPostMapper.selectById(dbRecruitPost.getId());
         assertEquals(reqVO.getStatus(), recruitPost.getStatus());
@@ -387,13 +398,10 @@ public class HrmRecruitPostServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         Map<Integer, Long> countMap = recruitPostService.getRecruitPostStatusCount(reqVO);
-
         // 断言
         assertEquals(2L, countMap.get(HrmRecruitPostStatusEnum.RECRUITING.getStatus()));
         assertEquals(1L, countMap.get(HrmRecruitPostStatusEnum.STOPPED.getStatus()));
     }
-
-    // ========== 随机对象 ==========
 
     @SafeVarargs
     private static HrmRecruitPostDO randomRecruitPostDO(Consumer<HrmRecruitPostDO>... consumers) {

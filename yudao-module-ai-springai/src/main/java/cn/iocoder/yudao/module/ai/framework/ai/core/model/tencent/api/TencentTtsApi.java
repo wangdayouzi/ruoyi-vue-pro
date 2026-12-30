@@ -41,19 +41,32 @@ import java.util.regex.Pattern;
  *
  * @see <a href="https://cloud.tencent.com/document/api/1073/57373">长文本语音合成请求</a>
  * @see <a href="https://cloud.tencent.com/document/api/1073/57372">长文本语音合成结果查询</a>
+ *
  * @author 芋道源码
  */
 @Slf4j
 public class TencentTtsApi {
 
+    /**
+     * 默认的接口域名
+     */
     public static final String DEFAULT_ENDPOINT = "tts.tencentcloudapi.com";
 
     /**
      * 朗读文本的最大字符数：接口上限 10 万字符（产品上限由业务层另行校验）
      */
     public static final int MAX_TEXT_LENGTH = 100000;
+    /**
+     * 支持的音频格式
+     */
     public static final List<String> FORMATS = ListUtil.of(AiTextToSpeechUtils.FORMAT_MP3, AiTextToSpeechUtils.FORMAT_WAV);
+    /**
+     * 最小语速
+     */
     public static final BigDecimal MIN_SPEED = new BigDecimal("0.6");
+    /**
+     * 最大语速
+     */
     public static final BigDecimal MAX_SPEED = new BigDecimal("2.5");
 
     /**
@@ -284,7 +297,7 @@ public class TencentTtsApi {
                     return result;
                 }
             } catch (IllegalStateException ex) {
-                log.warn("[waitTask][task({}) 查询失败，继续等待：{}]", taskId, ex.getMessage());
+                log.warn("[waitTask][task({}) 查询失败，继续等待，原因({})]", taskId, ex.getMessage());
             }
             // 2. 时限内，间隔后再查询
             long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
@@ -303,7 +316,7 @@ public class TencentTtsApi {
     private IllegalStateException buildException(String action, TencentCloudSDKException ex, boolean billable) {
         String code = StrUtil.blankToDefault(ex.getErrorCode(), "-");
         String requestId = StrUtil.blankToDefault(ex.getRequestId(), "-");
-        log.warn("[TencentTts][{}失败，code {}，requestId {}]", action, code, requestId);
+        log.warn("[buildException][操作({}) 失败，code({}) requestId({})]", action, code, requestId);
         // 网络异常（含超时）：请求可能已到达服务端
         if (ex.getCause() instanceof IOException) {
             return new IllegalStateException(StrUtil.format("{}失败：网络异常（{}）{}", action,
@@ -357,6 +370,9 @@ public class TencentTtsApi {
         SUCCESS(2),
         FAILED(3);
 
+        /**
+         * 任务状态
+         */
         private final long status;
 
         TtsTaskStatus(long status) {

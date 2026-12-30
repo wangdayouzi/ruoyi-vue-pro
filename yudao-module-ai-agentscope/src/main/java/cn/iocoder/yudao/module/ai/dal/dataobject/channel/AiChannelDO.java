@@ -58,7 +58,7 @@ public class AiChannelDO extends TenantBaseDO {
     /**
      * 所属用户编号
      *
-     * 关联 AdminUserDO 的 id 编号
+     * 关联 AdminUserDO 的 id 字段
      */
     private Long userId;
     /**

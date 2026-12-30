@@ -35,6 +35,7 @@ import cn.iocoder.yudao.module.mes.service.wm.productproduce.MesWmProductProduce
 import cn.iocoder.yudao.module.mes.util.MesQcDefectUtils;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,34 +66,26 @@ public class MesQcIpqcServiceImpl implements MesQcIpqcService {
     @Resource
     private MesQcIpqcLineService ipqcLineService;
     @Resource
-    @Lazy
     private MesProWorkOrderService workOrderService;
     @Resource
-    @Lazy
     private MesMdWorkstationService workstationService;
     @Resource
-    @Lazy
     private MesMdItemService itemService;
     @Resource
     @Lazy // 延迟加载，避免循环依赖
     private MesQcDefectRecordService defectRecordService;
     @Resource
-    @Lazy
     private MesProRouteProductService routeProductService;
     @Resource
-    @Lazy
     private MesProRouteProcessService routeProcessService;
     @Resource
-    @Lazy
     private MesProTaskService taskService;
     @Resource
-    @Lazy
     private MesProFeedbackService feedbackService;
     @Resource
     @Lazy // 延迟加载，避免循环依赖
     private MesQcIndicatorResultService indicatorResultService;
     @Resource
-    @Lazy
     private MesWmProductProduceLineService productProduceLineService;
 
     @Resource
@@ -102,7 +95,7 @@ public class MesQcIpqcServiceImpl implements MesQcIpqcService {
     @Transactional(rollbackFor = Exception.class)
     public Long createIpqc(MesQcIpqcSaveReqVO createReqVO) {
         // 1.1 校验数据
-        MesMdWorkstationDO workstation = validateIpqcSaveData(createReqVO);
+        MesMdWorkstationDO workstation = validateIpqcSaveData(createReqVO, null);
         // 1.2 校验工单存在
         MesProWorkOrderDO workOrder = workOrderService.validateWorkOrderExists(createReqVO.getWorkOrderId());
         // 1.3 根据产品 + 检验类型自动匹配模板
@@ -130,12 +123,11 @@ public class MesQcIpqcServiceImpl implements MesQcIpqcService {
     @Override
     public void updateIpqc(MesQcIpqcSaveReqVO updateReqVO) {
         // 1.1 校验存在 + 草稿状态
-        validateIpqcStatusPrepare(updateReqVO.getId());
+        MesQcIpqcDO existIpqc = validateIpqcStatusPrepare(updateReqVO.getId());
         // 1.2 校验数据
-        MesMdWorkstationDO workstation = validateIpqcSaveData(updateReqVO);
+        MesMdWorkstationDO workstation = validateIpqcSaveData(updateReqVO, existIpqc);
 
         // 2. 更新主表
-        MesQcIpqcDO existIpqc = validateIpqcExists(updateReqVO.getId());
         MesQcIpqcDO updateObj = BeanUtils.toBean(updateReqVO, MesQcIpqcDO.class);
         updateObj.setSourceDocType(null).setSourceDocId(null).setSourceLineId(null); // 不允许修改来源单据
         updateObj.setTemplateId(null); // 不允许修改模板
@@ -148,13 +140,29 @@ public class MesQcIpqcServiceImpl implements MesQcIpqcService {
     /**
      * 校验过程检验单的保存数据，并返回工作站
      *
-     * 编码唯一；工作站、检测人员存在；工单已确认且产品一致；工序与工作站一致；指定任务时，任务未结束且与检验单的工单、工作站、工序、产品一致
+     * 编码唯一；工作站存在且启用，检测人员存在；工单已确认且产品一致；工序与工作站一致；指定任务时，任务未结束且与检验单的工单、工作站、工序、产品一致
+     *
+     * 工作站由来源单据带入时，只校验存在，避免停用后无法完成既有单据
+     *
+     * @param reqVO 保存信息
+     * @param ipqc 已有的过程检验单，新增时为空
+     * @return 工作站
      */
-    private MesMdWorkstationDO validateIpqcSaveData(MesQcIpqcSaveReqVO reqVO) {
+    @VisibleForTesting
+    MesMdWorkstationDO validateIpqcSaveData(MesQcIpqcSaveReqVO reqVO, MesQcIpqcDO ipqc) {
         // 校验编号唯一
         validateIpqcCodeUnique(reqVO.getId(), reqVO.getCode());
-        // 校验工位、检测人员存在
-        MesMdWorkstationDO workstation = workstationService.validateWorkstationExists(reqVO.getWorkstationId());
+        // 校验工作站：编辑时改选工作站，不属于来源单据带入
+        boolean fromSource = ipqc == null
+                ? !ObjUtil.hasNull(reqVO.getSourceDocType(), reqVO.getSourceDocId())
+                : !ObjUtil.hasNull(ipqc.getSourceDocType(), ipqc.getSourceDocId());
+        MesMdWorkstationDO workstation;
+        if (fromSource && (ipqc == null || Objects.equals(ipqc.getWorkstationId(), reqVO.getWorkstationId()))) {
+            workstation = workstationService.validateWorkstationExists(reqVO.getWorkstationId());
+        } else {
+            workstation = workstationService.validateWorkstationExistsAndEnable(reqVO.getWorkstationId());
+        }
+        // 校验检测人员存在
         adminUserApi.validateUser(reqVO.getInspectorUserId());
         // 校验工单存在
         MesProWorkOrderDO workOrder = workOrderService.validateWorkOrderConfirmed(reqVO.getWorkOrderId());
@@ -175,7 +183,8 @@ public class MesQcIpqcServiceImpl implements MesQcIpqcService {
     /**
      * 校验生产任务与检验单一致：同一工单、同一工作站、同一工序、同一产品
      */
-    private void validateTaskRelation(MesProTaskDO task, MesMdWorkstationDO workstation,
+    @VisibleForTesting
+    void validateTaskRelation(MesProTaskDO task, MesMdWorkstationDO workstation,
                                       MesProWorkOrderDO workOrder, MesQcIpqcSaveReqVO reqVO) {
         if (ObjUtil.notEqual(task.getWorkOrderId(), workOrder.getId())) {
             throw exception(PRO_TASK_WORK_ORDER_MISMATCH);
@@ -270,7 +279,8 @@ public class MesQcIpqcServiceImpl implements MesQcIpqcService {
      * @param id 过程检验单 ID
      * @return 过程检验单
      */
-    private MesQcIpqcDO validateIpqcStatusPrepare(Long id) {
+    @VisibleForTesting
+    MesQcIpqcDO validateIpqcStatusPrepare(Long id) {
         MesQcIpqcDO ipqc = validateIpqcExists(id);
         if (ObjUtil.notEqual(ipqc.getStatus(), MesQcStatusEnum.DRAFT.getStatus())) {
             throw exception(QC_IPQC_NOT_PREPARE);
@@ -281,7 +291,8 @@ public class MesQcIpqcServiceImpl implements MesQcIpqcService {
     /**
      * 校验过程检验单（IPQC）编码唯一
      */
-    private void validateIpqcCodeUnique(Long id, String code) {
+    @VisibleForTesting
+    void validateIpqcCodeUnique(Long id, String code) {
         MesQcIpqcDO ipqc = ipqcMapper.selectByCode(code);
         if (ipqc == null) {
             return;
@@ -296,7 +307,8 @@ public class MesQcIpqcServiceImpl implements MesQcIpqcService {
      *
      * 目前只支持生产报工：来源行必填，必须是该报工的产出行，且为待检验状态；其它来源类型直接报错
      */
-    private String validateAndGetSourceDocCode(Integer sourceDocType, Long sourceDocId, Long sourceLineId) {
+    @VisibleForTesting
+    String validateAndGetSourceDocCode(Integer sourceDocType, Long sourceDocId, Long sourceLineId) {
         if (sourceDocType == null || sourceDocId == null) {
             return null;
         }

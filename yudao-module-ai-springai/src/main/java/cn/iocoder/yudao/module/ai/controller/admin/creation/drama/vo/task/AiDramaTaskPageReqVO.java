@@ -2,8 +2,10 @@ package cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.task;
 
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.validation.InEnum;
+import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaStatusEnum;
 import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaTaskTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -20,6 +22,7 @@ public class AiDramaTaskPageReqVO extends PageParam {
     private Integer type;
 
     @Schema(description = "状态，参见 AiDramaStatusEnum 枚举", example = "50")
+    @InEnum(AiDramaStatusEnum.class)
     private Integer status;
 
     @Schema(description = "用户编号", example = "1")
@@ -33,6 +36,7 @@ public class AiDramaTaskPageReqVO extends PageParam {
 
     @Schema(description = "更新时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "更新时间范围格式不正确")
     private LocalDateTime[] updateTime;
 
 }

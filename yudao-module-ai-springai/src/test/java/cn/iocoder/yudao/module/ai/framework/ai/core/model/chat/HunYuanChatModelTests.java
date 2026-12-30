@@ -27,8 +27,14 @@ import static cn.iocoder.yudao.module.ai.framework.ai.core.model.AiModelTestUtil
  */
 public class HunYuanChatModelTests {
 
+    /**
+     * 腾讯混元 API Key，从环境变量读取
+     */
     private static final String API_KEY = SystemUtil.get("HUNYUAN_API_KEY",
             "sk-xxxx");
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = SystemUtil.get("HUNYUAN_MODEL",
             HunYuanChatModel.MODEL_DEFAULT);
 
@@ -47,7 +53,7 @@ public class HunYuanChatModelTests {
     private final HunYuanChatModel chatModel = new HunYuanChatModel(openAiChatModel);
 
     @Test
-    @Disabled
+    @Disabled("需要可用的腾讯混元 API 密钥并访问外网，手动执行")
     public void testCall() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -62,7 +68,7 @@ public class HunYuanChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的腾讯混元 API 密钥并访问外网，手动执行")
     public void testStream() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -77,7 +83,7 @@ public class HunYuanChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的腾讯混元 API 密钥并访问外网，手动执行")
     public void testStream_thinking() {
         validateModelProvider(API_KEY);
         // 准备参数

@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.hrm.controller.admin.performance.vo.resulttemplat
 import cn.iocoder.yudao.module.hrm.dal.dataobject.performance.config.HrmPerformanceResultTemplateDO;
 import cn.iocoder.yudao.module.hrm.dal.mysql.performance.config.HrmPerformanceResultTemplateMapper;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,7 +37,7 @@ public class HrmPerformanceResultTemplateServiceImpl implements HrmPerformanceRe
     private HrmPerformanceResultTemplateMapper resultTemplateMapper;
 
     @Resource
-    @Lazy
+    @Lazy // 延迟，避免循环依赖报错
     private HrmPerformancePlanService performancePlanService;
 
     @Override
@@ -69,8 +70,7 @@ public class HrmPerformanceResultTemplateServiceImpl implements HrmPerformanceRe
         HrmPerformanceResultTemplateDO template = BeanUtils.toBean(
                 updateReqVO, HrmPerformanceResultTemplateDO.class)
                 .setId(null).setStatus(CommonStatusEnum.ENABLE.getStatus());
-        template.setCreator(oldTemplate.getCreator());
-        template.setCreateTime(oldTemplate.getCreateTime());
+        template.setCreator(oldTemplate.getCreator()).setCreateTime(oldTemplate.getCreateTime());
         resultTemplateMapper.insert(template);
     }
 
@@ -134,13 +134,14 @@ public class HrmPerformanceResultTemplateServiceImpl implements HrmPerformanceRe
     @Override
     public HrmPerformanceResultTemplateDO validatePerformanceResultTemplateEnabled(Long id) {
         HrmPerformanceResultTemplateDO template = validatePerformanceResultTemplateExists(id);
-        if (ObjectUtil.notEqual(template.getStatus(), CommonStatusEnum.ENABLE.getStatus())) {
+        if (CommonStatusEnum.isDisable(template.getStatus())) {
             throw exception(PERFORMANCE_RESULT_TEMPLATE_NOT_EXISTS);
         }
         return template;
     }
 
-    private void validateResultTemplateNameUnique(Long id, String name) {
+    @VisibleForTesting
+    void validateResultTemplateNameUnique(Long id, String name) {
         HrmPerformanceResultTemplateDO template = resultTemplateMapper.selectByName(name);
         if (template != null && ObjectUtil.notEqual(template.getId(), id)) {
             throw exception(PERFORMANCE_RESULT_TEMPLATE_NAME_DUPLICATE);

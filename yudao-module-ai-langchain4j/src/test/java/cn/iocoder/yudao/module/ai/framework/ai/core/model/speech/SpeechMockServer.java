@@ -32,12 +32,21 @@ public class SpeechMockServer implements AutoCloseable {
      */
     public static final class Request {
 
+        /**
+         * 请求方法
+         */
         private final String method;
+        /**
+         * 请求目标：路径与查询参数
+         */
         private final String target;
         /**
          * 请求头，key 为小写
          */
         private final Map<String, String> headers;
+        /**
+         * 请求内容
+         */
         private final byte[] body;
 
         Request(String method, String target, Map<String, String> headers, byte[] body) {
@@ -228,8 +237,6 @@ public class SpeechMockServer implements AutoCloseable {
         return new String(line.toByteArray(), StandardCharsets.ISO_8859_1);
     }
 
-    // ========== 响应 ==========
-
     /**
      * 写完整响应
      *
@@ -312,8 +319,6 @@ public class SpeechMockServer implements AutoCloseable {
         chunks.add(Arrays.copyOfRange(data, start, data.length));
         return chunks;
     }
-
-    // ========== 音频样本 ==========
 
     /**
      * 最小的 mp3 样本：MPEG 帧同步头 + 填充

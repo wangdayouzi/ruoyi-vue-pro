@@ -56,6 +56,7 @@ import cn.iocoder.yudao.module.system.api.dept.dto.DeptRespDTO;
 import cn.iocoder.yudao.module.system.enums.common.SexEnum;
 import cn.iocoder.yudao.module.hrm.enums.recruit.candidate.HrmRecruitInterviewResultEnum;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -153,9 +154,9 @@ public class HrmHomeServiceImpl implements HrmHomeService {
                 employee -> HrmEmployeeEntryStatusEnum.ACTIVE_STATUSES.contains(employee.getEntryStatus()));
 
         // 2. 统计本月团队人数变动
-        HrmTeamHomeStatisticsRespVO summary = new HrmTeamHomeStatisticsRespVO();
-        summary.setLeaderEmployeeId(loginEmployee == null ? null : loginEmployee.getId());
-        summary.setTeamOverview(buildTeamOverview(teamEmployees, activeTeamEmployees));
+        HrmTeamHomeStatisticsRespVO summary = new HrmTeamHomeStatisticsRespVO()
+                .setLeaderEmployeeId(loginEmployee == null ? null : loginEmployee.getId())
+                .setTeamOverview(buildTeamOverview(teamEmployees, activeTeamEmployees));
 
         // 3. 统计当前在职团队的人员结构
         summary.setTeamSurvey(buildTeamSurvey(activeTeamEmployees));
@@ -610,7 +611,8 @@ public class HrmHomeServiceImpl implements HrmHomeService {
                 .thenComparing(HrmHomeCalendarItemRespVO::getContent));
     }
 
-    private void validateDateRange(LocalDate startDate, LocalDate endDate) {
+    @VisibleForTesting
+    void validateDateRange(LocalDate startDate, LocalDate endDate) {
         if (startDate == null || endDate == null || endDate.isBefore(startDate)
                 || ChronoUnit.DAYS.between(startDate, endDate) > 370) {
             throw exception(HOME_CALENDAR_DATE_RANGE_ILLEGAL);

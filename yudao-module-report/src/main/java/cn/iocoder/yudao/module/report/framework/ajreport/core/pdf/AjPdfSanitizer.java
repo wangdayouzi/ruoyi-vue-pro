@@ -13,7 +13,17 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.pdmodel.interactive.form.PDAcroForm;
 
 import java.io.IOException;
-import java.util.*;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 去掉 PDF 里的活动内容，只留下打印用的静态页面：导入的底图、导出时叠加前的底图都先经过这里
@@ -47,7 +57,13 @@ public final class AjPdfSanitizer {
      * 关联文件（PDF 2.0）、PDF 包
      */
     private static final COSName AF = COSName.getPDFName("AF");
+    /**
+     * PDF 文档目录中的附件集合键
+     */
     private static final COSName COLLECTION = COSName.getPDFName("Collection");
+    /**
+     * 文档内跳转动作
+     */
     private static final COSName GO_TO = COSName.getPDFName("GoTo");
 
     private AjPdfSanitizer() {

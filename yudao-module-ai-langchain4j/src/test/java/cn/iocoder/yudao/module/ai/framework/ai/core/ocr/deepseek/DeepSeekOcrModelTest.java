@@ -26,8 +26,14 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class DeepSeekOcrModelTest {
 
+    /**
+     * 测试用的 API Key
+     */
     private static final String API_KEY = "sk-deepseek-test-key-789";
 
+    /**
+     * 测试用的图片
+     */
     private static final byte[] IMAGE = ResourceUtil.readBytes("ocr/yudao-ocr-2026.png");
 
     private OcrStubServer server;
@@ -90,6 +96,7 @@ public class DeepSeekOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(null).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.TIMEOUT, ex.getType());
         assertEquals("gateway_timeout_error", ex.getVendorCode());
         assertTrue(ex.getMessage().contains("OCR did not finish in time"));
@@ -104,6 +111,7 @@ public class DeepSeekOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(null).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.RATE_LIMITED, ex.getType());
         assertFalse(ex.getMessage().contains(API_KEY));
     }

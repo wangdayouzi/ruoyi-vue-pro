@@ -1,7 +1,10 @@
 package cn.iocoder.yudao.module.mes.controller.admin.dv.checkplan.vo;
 
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.validation.InEnum;
+import cn.iocoder.yudao.module.mes.enums.dv.MesDvCheckPlanStatusEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -23,10 +26,12 @@ public class MesDvCheckPlanPageReqVO extends PageParam {
     private Integer type;
 
     @Schema(description = "状态，参见 MesDvCheckPlanStatusEnum 枚举", example = "0")
+    @InEnum(MesDvCheckPlanStatusEnum.class)
     private Integer status;
 
     @Schema(description = "创建时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "创建时间范围格式不正确")
     private LocalDateTime[] createTime;
 
 }

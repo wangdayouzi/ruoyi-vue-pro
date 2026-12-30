@@ -18,7 +18,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
 
@@ -46,10 +52,25 @@ public class IotDevicePropertyIoTDBDAO implements IotDevicePropertyDAO {
      */
     public static final String COLUMN_PREFIX = "p_";
 
+    /**
+     * 字段类型：32 位整数
+     */
     public static final String TYPE_INT32 = "INT32";
+    /**
+     * 字段类型：单精度浮点
+     */
     public static final String TYPE_FLOAT = "FLOAT";
+    /**
+     * 字段类型：双精度浮点
+     */
     public static final String TYPE_DOUBLE = "DOUBLE";
+    /**
+     * 字段类型：字符串
+     */
     public static final String TYPE_STRING = "STRING";
+    /**
+     * 字段类型：时间戳
+     */
     public static final String TYPE_TIMESTAMP = "TIMESTAMP";
 
     /**
@@ -116,7 +137,7 @@ public class IotDevicePropertyIoTDBDAO implements IotDevicePropertyDAO {
             }
             // 2.2.3 物理类型变化的列：IoTDB 不支持修改列类型，只能 DROP + ADD，旧列的数据不会保留
             if (!StrUtil.equalsIgnoreCase(oldType, column.getType())) {
-                log.warn("[defineProductPropertyTable][productId({}) 列({}) 类型从 {} 变为 {}，删除后重建，历史数据不保留]",
+                log.warn("[defineProductPropertyTable][productId({}) 列({}) 类型从({}) 变为({})，删除后重建，历史数据不保留]",
                         productId, column.getName(), oldType, column.getType());
                 devicePropertyMapper.dropColumn(productId, column.getName());
                 devicePropertyMapper.addColumn(productId, column);

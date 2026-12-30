@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.iot.service.ota;
 
+import cn.hutool.core.collection.CollUtil;
 import cn.hutool.crypto.digest.DigestAlgorithm;
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.hutool.http.HttpUtil;
@@ -44,7 +45,7 @@ public class IotOtaFirmwareServiceImpl implements IotOtaFirmwareService {
     @Resource
     private IotOtaTaskMapper otaTaskMapper;
 
-    @Lazy
+    @Lazy // 延迟加载，避免循环依赖
     @Resource
     private IotProductService productService;
 
@@ -105,7 +106,7 @@ public class IotOtaFirmwareServiceImpl implements IotOtaFirmwareService {
 
     @Override
     public List<IotOtaFirmwareDO> getOtaFirmwareList(Collection<Long> ids) {
-        if (ids == null || ids.isEmpty()) {
+        if (CollUtil.isEmpty(ids)) {
             return Collections.emptyList();
         }
         return otaFirmwareMapper.selectByIds(ids);
