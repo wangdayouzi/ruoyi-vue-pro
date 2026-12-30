@@ -2,9 +2,14 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.iocoder.yudao.module.kb.dal.postgresql.KbShareMapper">
 
+    <!-- 永久链接使用 PostgreSQL 的 infinity，保留非空约束和按到期时间统计、撤销的逻辑。 -->
+    <sql id="shareColumns">
+        id,node_id,share_scope,access_code_hash,NULLIF(expires_at,'infinity'::timestamptz) AS expires_at,revoked_at
+    </sql>
+
     <select id="create" resultType="java.lang.Long" affectData="true" flushCache="true" useCache="false">
         INSERT INTO kb_share(node_id,token_digest,share_scope,access_code_hash,expires_at,created_by)
-        VALUES (#{id},#{tokenDigest},#{scope},#{hash},#{expiresAt},#{userId}) RETURNING id
+        VALUES (#{id},#{tokenDigest},#{scope},#{hash},COALESCE(#{expiresAt},'infinity'::timestamptz),#{userId}) RETURNING id
     </select>
 
     <insert id="addRecipients">
@@ -15,7 +20,7 @@
     </insert>
 
     <select id="list" resultType="cn.iocoder.yudao.module.kb.operation.KbShareService$Share">
-        SELECT id,node_id,share_scope,access_code_hash,expires_at,revoked_at FROM kb_share WHERE node_id=#{id} ORDER BY id DESC
+        SELECT <include refid="shareColumns"/> FROM kb_share WHERE node_id=#{id} ORDER BY id DESC
     </select>
 
     <update id="revoke">
@@ -24,7 +29,7 @@
     </update>
 
     <select id="fromTicket" resultType="cn.iocoder.yudao.module.kb.operation.KbShareService$Share">
-        SELECT id,node_id,share_scope,access_code_hash,expires_at,revoked_at FROM kb_share WHERE id=#{shareId}
+        SELECT <include refid="shareColumns"/> FROM kb_share WHERE id=#{shareId}
     </select>
 
     <select id="recordAttempt" resultType="java.lang.Integer" affectData="true" flushCache="true" useCache="false">
@@ -41,7 +46,7 @@
     </delete>
 
     <select id="findByToken" resultType="cn.iocoder.yudao.module.kb.operation.KbShareService$Share">
-        SELECT id,node_id,share_scope,access_code_hash,expires_at,revoked_at FROM kb_share WHERE token_digest=#{tokenDigest}
+        SELECT <include refid="shareColumns"/> FROM kb_share WHERE token_digest=#{tokenDigest}
     </select>
 
     <select id="isRecipient" resultType="java.lang.Boolean">

@@ -44,9 +44,13 @@ public class KbShareService {
     private static final BCryptPasswordEncoder PASSWORDS = new BCryptPasswordEncoder(10);
 
     public enum Scope { PUBLIC, MEMBER }
-    public record Create(@NotNull Scope scope, @NotNull Instant expiresAt,
+    public record Create(@NotNull Scope scope, Instant expiresAt,
                          @Size(max = 32) String accessCode,
-                         @NotNull @Size(max = 100) List<@NotNull @Positive Long> recipients) {
+                         @NotNull @Size(max = 100) List<@NotNull @Positive Long> recipients,
+                         boolean permanent) {
+        public Create(Scope scope, Instant expiresAt, String accessCode, List<Long> recipients) {
+            this(scope, expiresAt, accessCode, recipients, false);
+        }
     }
     public record Created(long id, String token) {
     }
@@ -71,7 +75,12 @@ public class KbShareService {
     public Created create(Principal actor, long id, Create input) {
         var node = nodes.requireLocked(actor, id, Action.SHARE);
         if (node.draft() || documents.document(id) == null) throw exception(INVALID);
-        if (!input.expiresAt().isAfter(Instant.now()) || input.expiresAt().isAfter(Instant.now().plus(Duration.ofDays(365)))) {
+        Instant now = Instant.now();
+        if (input.permanent() && input.expiresAt() != null) {
+            throw invalidParamException("永久有效的分享不能设置到期时间");
+        }
+        if (!input.permanent() && (input.expiresAt() == null || !input.expiresAt().isAfter(now)
+                || input.expiresAt().isAfter(now.plus(Duration.ofDays(365))))) {
             throw invalidParamException("分享有效期须在未来 365 天内");
         }
         List<Long> recipients = input.recipients().stream().distinct().toList();
@@ -190,7 +199,10 @@ public class KbShareService {
     }
 
     private void requireActive(Share share, Long userId, Action action) {
-        if (share == null || share.revokedAt() != null || !share.expiresAt().isAfter(Instant.now())) throw exception(INVALID);
+        if (share == null || share.revokedAt() != null
+                || (share.expiresAt() != null && !share.expiresAt().isAfter(Instant.now()))) {
+            throw exception(INVALID);
+        }
         var node = nodeStore.find(share.nodeId());
         var document = documents.document(share.nodeId());
         if (node == null || store.space(node.spaceId(), false) == null || node.recycledAt() != null || node.draft() || document == null

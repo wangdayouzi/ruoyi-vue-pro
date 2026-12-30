@@ -105,6 +105,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -796,6 +797,68 @@ class KbSpacePostgresTest {
     }
 
     @Test
+    void permanentManualLinkFollowsPublishedVersionsAndCanBeRevoked() throws Exception {
+        var owner = identity.resolve(10);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(20)));
+        long id = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(space, null, "使用说明",
+                UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "第一版", null, true)));
+        var input = new ObjectMapper().readValue("""
+                {"scope":"PUBLIC","permanent":true,"recipients":[]}
+                """, KbShareService.Create.class);
+        var link = tx.execute(s -> shares.create(owner, id, input));
+        var member = tx.execute(s -> shares.create(owner, id, new KbShareService.Create(
+                KbShareService.Scope.MEMBER, null, null, List.of(20L), true)));
+        assertEquals(2, shares.list(owner, id).size());
+        assertTrue(shares.list(owner, id).stream().allMatch(row -> row.expiresAt() == null));
+        assertEquals(1, service.activePublicShares(owner, space));
+        assertEquals(new KbShareService.AccessStatus(false, false), shares.accessStatus(link.token(), null));
+        assertThrows(ServiceException.class, () -> shares.read(member.token(), null, null));
+        assertThrows(ServiceException.class, () -> shares.read(member.token(), null, 30L));
+        tx.execute(s -> documents.update(owner, id, new KbDocumentService.Update(1, "使用说明", "草稿", null, false)));
+        assertEquals("第一版", shares.read(link.token(), null, null).body());
+        tx.execute(s -> documents.update(owner, id, new KbDocumentService.Update(1, "使用说明", "第二版", null, true)));
+        assertEquals("第二版", shares.read(link.token(), null, null).body());
+        assertEquals("第二版", shares.read(member.token(), null, 20L).body());
+        tx.executeWithoutResult(s -> nodes.updateAcl(owner, id, new KbNodeService.UpdateAcl(
+                nodes.get(owner, id).revision(), KbNodeStore.AclMode.EXPLICIT, null, false, true)));
+        assertEquals(0, service.activePublicShares(owner, space));
+        assertThrows(ServiceException.class, () -> shares.read(link.token(), null, null));
+        assertEquals("第二版", shares.read(member.token(), null, 20L).body());
+        tx.executeWithoutResult(s -> service.replaceGrants(owner, space,
+                new KbSpaceService.UpdateGrants(service.get(owner, space).revision(), List.of(allActions(10)), false)));
+        assertThrows(ServiceException.class, () -> shares.read(member.token(), null, 20L));
+    }
+
+    @Test
+    void onlyExplicitPermanentSharesCanOmitExpiration() throws Exception {
+        var owner = identity.resolve(10);
+        long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10)));
+        long id = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(space, null, "限时分享",
+                UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "说明", null, true)));
+        var json = new ObjectMapper().findAndRegisterModules();
+        var missing = json.readValue("""
+                {"scope":"PUBLIC","recipients":[]}
+                """, KbShareService.Create.class);
+        var scope = KbShareService.Scope.PUBLIC;
+        Instant expiry = Instant.now().plusSeconds(600).truncatedTo(ChronoUnit.SECONDS);
+        for (var invalid : List.of(missing,
+                new KbShareService.Create(scope, expiry, null, List.of(), true),
+                new KbShareService.Create(scope, Instant.now().minusSeconds(1), null, List.of()),
+                new KbShareService.Create(scope, Instant.now().plus(Duration.ofDays(366)), null, List.of()))) {
+            assertThrows(ServiceException.class, () -> tx.execute(s -> shares.create(owner, id, invalid)));
+        }
+        var timed = json.readValue("""
+                {"scope":"PUBLIC","expiresAt":"%s","recipients":[]}
+                """.formatted(expiry), KbShareService.Create.class);
+        var link = tx.execute(s -> shares.create(owner, id, timed));
+        assertEquals(expiry, shares.list(owner, id).get(0).expiresAt());
+        assertEquals("说明", shares.read(link.token(), null, null).body());
+        jdbc.update("UPDATE kb_share SET expires_at=CURRENT_TIMESTAMP WHERE id=?", link.id());
+        assertThrows(ServiceException.class, () -> shares.read(link.token(), null, null));
+        assertEquals(0, service.activePublicShares(owner, space));
+    }
+
+    @Test
     void validatesMemberShareRevocationAndRecycleLifecycle() {
         Principal owner = identity.resolve(10);
         long space = create(owner, group, 10, Visibility.GRANTED, List.of(allActions(10), allActions(20)));
@@ -828,7 +891,7 @@ class KbSpacePostgresTest {
         assertEquals(0, service.activePublicShares(owner, space));
         assertThrows(ServiceException.class, () -> shares.read(publicShare.token(), null, null));
         var rootRevokeOnlyShare = tx.execute(status -> shares.create(owner, id,
-                new KbShareService.Create(KbShareService.Scope.PUBLIC, expiry, null, List.of())));
+                new KbShareService.Create(KbShareService.Scope.PUBLIC, null, null, List.of(), true)));
         long defaultRevision = service.get(owner, space).revision();
         tx.executeWithoutResult(status -> nodes.setDefaultAcl(owner, space, defaultRevision, null, true));
         assertEquals(defaultRevision, service.get(owner, space).revision());
@@ -1422,7 +1485,7 @@ class KbSpacePostgresTest {
         long document = tx.execute(s -> documents.create(owner, new KbDocumentService.Create(source, project,
                 "公开说明", UUID.randomUUID(), KbDocumentStore.DocumentType.RICH_TEXT, "说明", null, true)));
         tx.executeWithoutResult(s -> shares.create(owner, document, new KbShareService.Create(
-                KbShareService.Scope.PUBLIC, Instant.now().plusSeconds(600), null, List.of())));
+                KbShareService.Scope.PUBLIC, null, null, List.of(), true)));
         var move = new KbNodeService.Move(2, target, parent);
         var impact = preview.moveImpact(owner, project, move);
         assertEquals(1, impact.publicLinks());
@@ -1754,8 +1817,7 @@ class KbSpacePostgresTest {
         assertEquals(404, assertThrows(ServiceException.class, () -> preview.resolve(ticket, null)).getCode());
         assertEquals(staged.id(), preview.resolve(ticket, authorization).id());
         var shared = tx.execute(status -> shares.create(owner, id,
-                new KbShareService.Create(KbShareService.Scope.PUBLIC, Instant.now().plusSeconds(600),
-                        "访问码123", List.of())));
+                new KbShareService.Create(KbShareService.Scope.PUBLIC, null, "访问码123", List.of(), true)));
         assertThrows(ServiceException.class, () -> shares.preview(shared.token(), "错误码", null));
         var readAccess = shares.preview(shared.token(), "访问码123", null);
         var sharedResponse = preview.shareConfiguration(readAccess.shareId(), readAccess.version(), null, readAccess.attachment());
