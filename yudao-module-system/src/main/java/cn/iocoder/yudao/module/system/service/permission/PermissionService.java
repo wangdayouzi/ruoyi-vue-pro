@@ -27,6 +27,9 @@ public interface PermissionService {
      */
     boolean hasAnyPermissions(Long userId, String... permissions);
 
+    /** 查询具有全部权限的启用用户。只匹配当前租户的启用角色，允许不同角色分别提供权限。 */
+    Set<Long> getEnabledUserIdsWithAllPermissions(Collection<Long> userIds, Set<String> permissions);
+
     /**
      * 判断是否有角色，任一一个即可
      *

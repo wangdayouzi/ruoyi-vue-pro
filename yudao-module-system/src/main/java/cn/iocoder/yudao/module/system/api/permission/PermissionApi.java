@@ -21,6 +21,11 @@ public interface PermissionApi extends PermissionCommonApi {
     Set<Long> getUserRoleIdListByRoleIds(Collection<Long> roleIds);
 
     /**
+     * 批量查询当前租户中拥有全部指定权限的启用用户。候选编号为 null 时查询全租户，为空时返回空集。
+     */
+    Set<Long> getEnabledUserIdsWithAllPermissions(Collection<Long> userIds, Set<String> permissions);
+
+    /**
      * 查询用户拥有的、开启状态的角色标识集合
      *
      * @param userId 用户编号

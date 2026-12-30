@@ -54,12 +54,18 @@ final class QualityMonthlySheet {
         return s;
     }
 
-    void write(List<Map<String,Object>> findings) {
+    void write(List<Map<String,Object>> findings, String scope) {
         Row title=next(0);
         for(int i=1;i<=5;i++) title.createCell(i).setCellStyle(centered);
         title.getCell(1).setCellValue(period+" 质量指标相关数据统计");
-        title.setHeightInPoints(28);
+        title.setHeightInPoints(60);
         sheet.addMergedRegion(new CellRangeAddress(0,0,1,5));
+        Cell range = title.createCell(6);
+        range.setCellStyle(text);
+        String rule = full ? "报告数量按本类涉及的审核报告去重统计，含无发现报告。"
+                : "涉及报告数量仅按本次导出的本类发现项去重统计，不含无发现报告。";
+        range.setCellValue(scope + "\n" + rule + "同一报告可涉及多类，各类份数不可直接相加。");
+        sheet.addMergedRegion(new CellRangeAddress(0,0,6,9));
         section("DTS","DTS",findings);
         section("REPORT","报告",findings);
         if(findings.stream().anyMatch(r->"OTHER".equals(r.get("findingType"))) ||
@@ -77,7 +83,7 @@ final class QualityMonthlySheet {
 
     private void section(String type,String title,List<Map<String,Object>> findings) {
         Row header=next(9);
-        String[] labels={"错误类型","来源","报告人","错误数量","报告数量","专题负责人","项目号","错误描述","回复"};
+        String[] labels={"错误类型","来源","报告人","错误数量",full?"报告数量":"涉及报告数量","专题负责人","项目号","错误描述","回复"};
         for(int i=0;i<labels.length;i++) header.getCell(i).setCellValue(labels[i]);
         header.setHeightInPoints(32);
         Row qa=next(9);
@@ -162,7 +168,10 @@ final class QualityMonthlySheet {
     }
 
     private void merge(int from,int to,int col) {
-        if(to>from) sheet.addMergedRegion(new CellRangeAddress(from,to,col,col));
+        // Each section appends rows. Per-report columns (2,5,6) never overlap the
+        // section columns (0,1,3,4). Let the layout test validate the whole sheet once
+        // instead of having POI rescan every earlier region for every report.
+        if (to > from) sheet.addMergedRegionUnsafe(new CellRangeAddress(from, to, col, col));
     }
 
     private void put(Row row,int col,Object value) {

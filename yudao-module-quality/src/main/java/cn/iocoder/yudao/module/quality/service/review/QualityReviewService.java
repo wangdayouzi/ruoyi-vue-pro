@@ -1,15 +1,25 @@
 package cn.iocoder.yudao.module.quality.service.review;
 
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
-import cn.iocoder.yudao.module.infra.api.number.NumberRuleApi;
 import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm;
 import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.*;
+import cn.iocoder.yudao.module.quality.dal.dataobject.QualityReviewDO;
+import cn.iocoder.yudao.module.quality.dal.dataobject.QualityVersionDO;
+import cn.iocoder.yudao.module.quality.dal.postgresql.QualityEventMapper;
+import cn.iocoder.yudao.module.quality.dal.postgresql.QualityRequestMapper;
+import cn.iocoder.yudao.module.quality.dal.postgresql.QualityReviewMapper;
+import cn.iocoder.yudao.module.quality.dal.postgresql.QualityVersionMapper;
 import cn.iocoder.yudao.module.quality.service.QualityAccess;
-import cn.iocoder.yudao.module.reagent.api.item.ReagentItemApi;
+import cn.iocoder.yudao.module.quality.service.export.QualityReportFiles;
+import cn.iocoder.yudao.module.quality.service.export.QualityTemplateService;
 import cn.iocoder.yudao.module.system.api.dict.DictDataApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import com.fasterxml.jackson.annotation.JsonFormat;
+import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -17,376 +27,445 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.DigestUtils;
 
 import java.nio.charset.StandardCharsets;
-import java.sql.Date;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.stream.Stream;
 
-import static cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.*;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+import static cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.check;
+import static cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.checkDocumentText;
+import static cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.filled;
+import static cn.iocoder.yudao.module.system.service.tenant.CompanyTenantAccountScope.NINGBO_TENANT_ID;
+import static cn.iocoder.yudao.module.system.service.tenant.CompanyTenantAccountScope.SHANGHAI_TENANT_ID;
 
 @Service
 @RequiredArgsConstructor
 public class QualityReviewService {
-    private final JdbcTemplate db;
-    private final QualityAccess access;
-    private final ReagentItemApi projects;
-    private final DictDataApi dictionaries;
-    private final AdminUserApi users;
-    private final NumberRuleApi numbers;
 
-    public record Review(long id, long owner, Long project, String reportNo, String status,
+    private static final DateTimeFormatter REPLY_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private final QualityReviewMapper reviewMapper;
+    private final QualityVersionMapper versionMapper;
+    private final QualityRequestMapper requestMapper;
+    private final QualityEventMapper eventMapper;
+    private final QualityAccess access;
+    private final QualityProjectService projects;
+    private final AdminUserApi users;
+    private final QualityProjectNumberService numbers;
+    private final QualityReportFiles files;
+    private final ApplicationEventPublisher events;
+    private final DictDataApi dictionaries;
+    private final QualityTemplateService templates;
+    private final QualityResponderService responders;
+
+    public List<Long> responderIds() {
+        access.require("review:query");
+        return responders.responderIds();
+    }
+
+    public record Review(long id, long owner, String baseId, String reportNo, String status,
                          Long current, int lockVersion) {}
-    public record Version(long id, int number, Long previous, long editor, String status, String templateVersion, Snapshot snapshot) {}
-    public record Detail(Review review, Version version) {}
+    public record Version(long id, int number, Long previous, long editor, String status, String templateVersion, Snapshot snapshot,
+                          @JsonFormat(shape = JsonFormat.Shape.STRING) LocalDate frozenOn) {
+        public Version(long id, int number, Long previous, long editor, String status, String templateVersion, Snapshot snapshot) {
+            this(id, number, previous, editor, status, templateVersion, snapshot, null);
+        }
+    }
+    public record Detail(Review review, Version version) {
+        public Map<UUID, Timing> getFindingTimings() {
+            var form = version.snapshot().form();
+            var today = version.frozenOn() != null ? version.frozenOn() : ReviewForm.today();
+            Map<UUID, Timing> timings = new LinkedHashMap<>();
+            if (version.number() > 0) {
+                for (var row : form.findings()) timings.put(row.findingKey(), row.timing(form.dueDate(), today));
+            }
+            return timings;
+        }
+    }
+    public record Platform(String value, String label) {}
+
+    private static final List<Platform> DEFAULT_PLATFORMS = List.of(
+            new Platform("IMMUNE", "免疫"), new Platform("GENE", "基因"), new Platform("FLOW", "流式"));
+    private static final Map<Long, String> PLATFORM_DICTIONARIES = Map.of(
+            SHANGHAI_TENANT_ID, "quality_platform_sh", NINGBO_TENANT_ID, "quality_platform_nb");
+
+    public List<Platform> platformOptions() {
+        if (!access.can("review:query")) {
+            access.require("statistics:query");
+        }
+        String type = PLATFORM_DICTIONARIES.get(access.tenant());
+        if (type == null) return DEFAULT_PLATFORMS;
+        // 系统字典跨租户共享，字典类型只由访问租户决定。沿用字典排序，排除停用项。
+        var options = dictionaries.getDictDataList(type).stream()
+                .filter(item -> Objects.equals(item.getStatus(), 0) && filled(item.getValue()) && filled(item.getLabel()))
+                .map(item -> new Platform(item.getValue(), item.getLabel()))
+                .toList();
+        check(!options.isEmpty(), "请先在字典管理中维护当前租户的 QC 统计平台：" + type);
+        return options;
+    }
 
     public Review read(long id, boolean lock) {
         access.require("review:query");
-        var result=lookup(id,lock);
-        if(result.owner()!=access.actor() && !access.all("review"))
+        Review report = lookup(id, lock);
+        if (report.owner() != access.actor() && !access.all("review")) {
             throw new AccessDeniedException("报告不存在或无访问权限");
-        return result;
+        }
+        return report;
     }
 
-    private Review lookup(long id,boolean lock) {
-        var rows = db.query("""
-                SELECT * FROM quality_review WHERE tenant_id=? AND id=? AND deleted=0
-                """ + (lock ? " FOR UPDATE" : ""), (r,n) -> new Review(id,r.getLong("owner_user_id"),
-                r.getObject("project_id",Long.class),r.getString("report_no"),r.getString("status"),
-                r.getObject("current_version_id",Long.class),r.getInt("lock_version")),access.tenant(),id);
-        if (rows.isEmpty())
+    private Review lookup(long id, boolean lock) {
+        var row = reviewMapper.selectReview(access.tenant(), id, lock);
+        if (row == null) {
             throw new AccessDeniedException("报告不存在或无访问权限");
-        return rows.get(0);
+        }
+        return new Review(row.getId(), row.getOwnerUserId(), row.getBaseId(), row.getReportNo(), row.getStatus(),
+                row.getCurrentVersionId(), row.getLockVersion());
     }
 
-    private Version load(long review, Long version) {
-        var rows = db.query("""
-                SELECT * FROM quality_review_version WHERE tenant_id=? AND review_id=?
-                """ + (version==null ? " AND status='EDITING'" : " AND id=? AND status<>'DISCARDED'"),
-                (r,n) -> new Version(r.getLong("id"),r.getInt("version_no"),r.getObject("previous_version_id",Long.class),
-                        r.getLong("editor_user_id"),r.getString("status"),r.getString("template_version"),JsonUtils.parseObject(r.getString("data"),Snapshot.class)),
-                version==null ? new Object[]{access.tenant(),review} : new Object[]{access.tenant(),review,version});
-        if (version!=null) check(!rows.isEmpty(),"版本不存在");
-        return rows.isEmpty() ? null : rows.get(0);
+    private Version load(long reviewId, Long versionId) {
+        var row = versionMapper.selectVersion(access.tenant(), reviewId, versionId);
+        if (row == null) {
+            check(versionId == null, "版本不存在");
+            return null;
+        }
+        return new Version(row.getId(), Objects.requireNonNullElse(row.getVersionNo(), 0), row.getPreviousVersionId(),
+                row.getEditorUserId(), row.getStatus(), row.getTemplateVersion(), JsonUtils.parseObject(row.getData(), Snapshot.class), row.getFrozenOn());
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Detail detail(long id, Long versionId, Long draftId) {
-        var r = read(id,false);
-        if (versionId!=null || "VOID".equals(r.status())) access.require("review:history");
-        var v = load(id,draftId!=null ? draftId : versionId!=null ? versionId : r.current());
-        check(v!=null,"找不到编辑稿");
-        if ("EDITING".equals(v.status())) {
-            check(versionId==null && v.editor()==access.actor(),"编辑稿仅编辑人可见");
-        } else check(draftId==null,"该编辑稿已经失效");
-        return new Detail(r,v);
+        Review report = read(id, false);
+        if ("DRAFT".equals(report.status())) {
+            check(report.current() == null && versionId == null, "草稿尚未提交");
+            Version draft = load(id, null);
+            check(draft != null && (draftId == null || draftId == draft.id()), "草稿已变化");
+            check(draft.editor() == access.actor(), "草稿仅编辑人可见");
+            return new Detail(report, draft);
+        }
+        check(draftId == null && report.current() != null, "请刷新后查看正式报告");
+        if (versionId != null || "VOID".equals(report.status())) {
+            access.require("review:history");
+        }
+        return new Detail(report, load(id, versionId != null ? versionId : report.current()));
     }
 
-    public List<ReviewDiff.Change> diff(long id, Long versionId, Long draftId) {
-        access.require(draftId==null ? "review:history" : "review:revise");
-        var v = detail(id,versionId,draftId).version();
-        return ReviewDiff.display(v.previous()==null ? null : load(id,v.previous()).snapshot(),v.snapshot());
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<ReviewDiff.Change> diff(long id, long versionId) {
+        Version version = detail(id, versionId, null).version();
+        Snapshot previous = version.previous() == null ? null : load(id, version.previous()).snapshot();
+        return ReviewDiff.display(previous, version.snapshot());
     }
 
-    public List<Map<String,Object>> history(long id, int pageNo, int pageSize) {
-        var r = read(id,false);
+    public List<Map<String, Object>> history(long id, int pageNo, int pageSize, Long beforeId) {
+        read(id, false);
         access.require("review:history");
-        check(pageNo>=1 && pageSize>0 && pageSize<=100,"分页参数错误");
-        return db.queryForList("""
-                SELECT e.id,e.action,e.operator_name AS "operatorName",e.create_time AS "createdAt",
-                       e.reason,v.version_no AS "versionNo",v.id AS "versionId"
-                FROM quality_review_event e LEFT JOIN quality_review_version v
-                 ON v.id=e.version_id AND v.tenant_id=e.tenant_id AND v.review_id=e.review_id
-                   AND e.action IN ('确认','修改生效')
-                WHERE e.tenant_id=? AND (e.review_id=? OR (e.project_id=? AND e.action='更正平台'))
-                ORDER BY e.id DESC LIMIT ? OFFSET ?
-                """,access.tenant(),id,r.project(),pageSize,(long)(pageNo-1)*pageSize);
+        check(pageNo >= 1 && pageSize > 0 && pageSize <= 100 && (beforeId == null || beforeId > 0), "分页参数错误");
+        // 下载会新增一条事件。向前翻页用游标，兼容只传页码的客户端。
+        var page = new Page<>(beforeId == null ? pageNo : 1, pageSize, false);
+        return eventMapper.selectHistory(page, access.tenant(), id, beforeId);
     }
 
-    public Map<String,Object> options(String keyword,int pageNo,int pageSize) {
-        if (!access.can("review:query")) access.require("statistics:query");
-        var page = projects.search(keyword,pageNo,pageSize);
-        var ids = page.getList().stream().map(ReagentItemApi.Item::id).toList();
-        // P001..P999 are assigned on first confirmation. Editing or replying to an
-        // older report must not make it the newest report for the project.
-        var defaults=ids.isEmpty()? List.of() : db.queryForList("""
-                SELECT DISTINCT ON (r.project_id) r.project_id AS "projectId",
-                       v.data#>>'{form,platformCode}' AS "platformCode"
-                FROM quality_review r JOIN quality_review_version v
-                  ON v.tenant_id=r.tenant_id AND v.review_id=r.id AND v.id=r.current_version_id
-                WHERE r.tenant_id=? AND r.status='CONFIRMED' AND r.deleted=0 AND v.status='EFFECTIVE'
-                  AND r.project_id IN (
-                """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY r.project_id, right(r.report_no,3) DESC, r.id DESC",
-                Stream.concat(Stream.of(access.tenant()),ids.stream()).toArray());
-        return Map.of("list",page.getList(),"total",page.getTotal(),"defaults",defaults);
+    public Map<String, Object> options(String keyword, int pageNo, int pageSize, boolean includeDefaults) {
+        boolean review = access.can("review:query");
+        if (!review) {
+            access.require("statistics:query");
+        }
+        var page = projects.search(keyword, pageNo, pageSize);
+        List<Map<String, Object>> defaults = List.of();
+        if (includeDefaults && review && !page.getList().isEmpty()) {
+            defaults = reviewMapper.selectLastPlatforms(access.tenant(), page.getList());
+        }
+        return Map.of("list", page.getList(), "total", page.getTotal(), "defaults", defaults);
     }
 
     private String platform(String code) {
-        return dictionaries.getDictDataList("quality_platform").stream()
-                .filter(x -> Objects.equals(x.getValue(),code) && Objects.equals(x.getStatus(),0))
-                .map(x -> x.getLabel()).findFirst().orElseThrow(() -> invalidParamException("平台不存在或已停用"));
+        return platformOptions().stream()
+                .filter(option -> option.value().equals(code))
+                .map(Platform::label).findFirst()
+                .orElseThrow(() -> invalidParamException("请选择当前租户可用的统计平台"));
     }
 
-    private String name(Long id) {
-        if (id==null) return null;
-        var u=users.getUser(id);
-        check(u!=null && Objects.equals(u.getStatus(),0),"人员不存在或已停用");
-        return u.getNickname();
+    private static String name(AdminUserRespDTO user) {
+        check(user != null && Objects.equals(user.getStatus(), 0), "人员不存在或已停用");
+        check(filled(user.getNickname()), "请先维护人员姓名");
+        checkDocumentText(user.getNickname(), "人员姓名");
+        return user.getNickname();
     }
 
-    private Snapshot snapshot(ReviewForm f) {
-        check(f!=null,"表单不能为空");
-        f.validate();
-        var response=f.response();
-        if(response!=null) {
-            List<Long> ids=response.required() && response.userIds()!=null
-                    ? response.userIds().stream().distinct().toList() : List.of();
-            check(ids.stream().allMatch(id->id!=null && id>0),"请选择有效回复人");
-            String names=String.join("、",ids.stream().map(this::name).toList());
-            // QC can prefill text, but only the reply endpoint can sign a response.
-            f=f.withResponse(new Response(response.required(),ids,null,false,names,null,null,null));
-        }
-        var p=f.projectId()==null?null:projects.get(f.projectId());
-        check(f.projectId()==null || p!=null && Objects.equals(p.status(),0) && filled(p.baseId()),"项目不存在或已停用");
-        String label=filled(f.platformCode()) ? platform(f.platformCode()) : null;
-        date(f.dueDate());
-        return new Snapshot(f,p==null?null:p.baseId(),p==null?null:p.cityId(),label,name(f.sdUserId()),name(f.qcUserId()));
+    private Snapshot snapshot(ReviewForm f, Snapshot previous) {
+        check(f != null, "表单不能为空");
+        f.validate(access.tenant() == SHANGHAI_TENANT_ID);
+        // 项目号直接取表单文本，原有平台及人员名称沿用快照。
+        ReviewForm old = previous == null ? null : previous.form();
+        String label = old != null && old.platformCode().equals(f.platformCode())
+                ? previous.platformName() : platform(f.platformCode());
+        List<Long> assigned = f.hasFinding() ? f.response().userIds().stream().distinct().toList() : List.of();
+        check(assigned.stream().allMatch(id -> id != null && id > 0), "请选择有效回复人");
+        if (f.hasFinding()) responders.validate(assigned);
+        boolean keepSd = old != null && old.sdUserId().equals(f.sdUserId());
+        boolean keepQc = old != null && old.qcUserId().equals(f.qcUserId());
+        Set<Long> ids = new LinkedHashSet<>(assigned);
+        if (!keepSd) ids.add(f.sdUserId());
+        if (!keepQc) ids.add(f.qcUserId());
+        var people = users.getUserMap(ids);
+        String names = String.join("、", assigned.stream().map(id -> name(people.get(id))).toList());
+        check(names.length() <= 32767, "指定回复人姓名超过 Excel 单元格长度上限");
+        var response = f.hasFinding() ? new Response(true, assigned, null, false, names, null, null, null) : null;
+        return new Snapshot(f.withResponse(response), label,
+                keepSd ? previous.sdName() : name(people.get(f.sdUserId())),
+                keepQc ? previous.qcName() : name(people.get(f.qcUserId())));
     }
 
-    private static Date date(String value) {
-        if (!filled(value)) return null;
-        try { return Date.valueOf(LocalDate.parse(value)); }
-        catch (RuntimeException e) { throw invalidParamException("日期格式应为 yyyy-MM-dd"); }
-    }
-
-    @Transactional(rollbackFor=Exception.class)
-    public Result write(String action, Command c) {
+    @Transactional(rollbackFor = Exception.class)
+    public Result write(String action, Command command) {
         access.require("review:query");
-        check(c.requestId()!=null,"缺少请求标识");
-        long t=access.tenant(), u=access.actor();
-        String digest=DigestUtils.md5DigestAsHex(JsonUtils.toJsonString(c).getBytes(StandardCharsets.UTF_8));
-        int inserted=db.update("""
-                INSERT INTO quality_request(tenant_id,actor,action,request_id,digest) VALUES (?,?,?,?,?)
-                ON CONFLICT DO NOTHING
-                """,t,u,action,c.requestId(),digest);
-        if (inserted==0) {
-            var saved=db.queryForMap("SELECT digest,result FROM quality_request WHERE tenant_id=? AND actor=? AND action=? AND request_id=?",
-                    t,u,action,c.requestId());
-            check(digest.equals(saved.get("digest")),"请求标识已被使用");
-            var prior=JsonUtils.parseObject(saved.get("result").toString(),Result.class);
-            if(prior.reviewId()!=null && !"discard-draft".equals(action)) read(prior.reviewId(),false);
-            return prior;
+        if ("remind".equals(action)) access.require("review:confirm");
+        check(command != null && command.requestId() != null, "缺少请求标识");
+        var key = new QualityRequestMapper.Key(access.tenant(), access.actor(), action, command.requestId().toString());
+        String digest = DigestUtils.md5DigestAsHex(JsonUtils.toJsonString(command).getBytes(StandardCharsets.UTF_8));
+        if (requestMapper.claim(key, digest) == 0) {
+            return previousResult(key, digest);
         }
+
         Result result;
-        if ("save-draft".equals(action) && c.reviewId()==null) {
+        if ("save-draft".equals(action) && command.reviewId() == null) {
             access.require("review:create");
-            Long id=db.queryForObject("INSERT INTO quality_review(tenant_id,owner_user_id) VALUES (?,?) RETURNING id",Long.class,t,u);
-            result=save(new Review(id,u,null,null,"DRAFT",null,0),null,snapshot(c.form()),"新建草稿");
+            check(command.draftId() == null && command.versionId() == null, "新建报告不能指定已有版本");
+            Snapshot data = snapshot(command.form(), null);
+            var report = new QualityReviewDO().setTenantId(key.tenantId()).setOwnerUserId(key.actor()).setBaseId(data.baseId());
+            check(reviewMapper.insertDraft(report) == 1 && report.getId() != null, "新建报告失败");
+            result = save(new Review(report.getId(), key.actor(), data.baseId(), null, "DRAFT", null, 0), null, data, "新建草稿");
         } else {
-            check(c.reviewId()!=null,"缺少报告 ID");
-            Review r=read(c.reviewId(),true);
-            check(Objects.equals(c.lockVersion(),r.lockVersion()),"记录已变化，请重新加载，当前输入尚未提交");
-            check(!r.status().equals("VOID"),"已作废报告只读");
-            result=modify(action,c,r,load(r.id(),null));
+            check(command.reviewId() != null, "缺少报告 ID");
+            Review report = read(command.reviewId(), true);
+            check(Objects.equals(command.lockVersion(), report.lockVersion()), "记录已变化，请重新加载，当前输入尚未提交");
+            check(!"VOID".equals(report.status()), "已作废报告只读");
+            result = modify(action, command, report);
         }
-        db.update("UPDATE quality_request SET result=?::jsonb WHERE tenant_id=? AND actor=? AND action=? AND request_id=?",
-                JsonUtils.toJsonString(result),t,u,action,c.requestId());
+        check(requestMapper.complete(key, JsonUtils.toJsonString(result)) == 1, "请求状态已变化，请刷新后重试");
         return result;
     }
 
-    private Result modify(String action,Command c,Review r,Version draft) {
-        long t=access.tenant();
-        boolean revision=r.current()!=null;
-        if ("update-confirmed".equals(action)) {
-            access.require("review:revise");
-            access.require("review:confirm");
-            check(revision && Objects.equals(r.current(),c.versionId()),"请刷新后修改当前版本");
-            check(draft==null ? c.draftId()==null : draft.editor()==access.actor()
-                    && Objects.equals(c.draftId(),draft.id()) && Objects.equals(draft.previous(),r.current()),"编辑稿已变化");
-            var data=snapshot(c.form());
-            check(Objects.equals(r.project(),data.form().projectId()),"已确认报告不可更换项目");
-            long id=storeDraft(r,draft,data);
-            return confirm(c,r,load(r.id(),id),true);
-        }
-        if ("revise".equals(action)) {
-            access.require("review:revise");
-            check(revision && Objects.equals(r.current(),c.versionId()),"请刷新后选择当前生效版本");
-            if (draft!=null) {
-                check(draft.editor()==access.actor(),"其他人员正在修改");
-                return new Result(r.id(),draft.id(),r.lockVersion(),r.current(),null,r.reportNo());
+    private Result previousResult(QualityRequestMapper.Key key, String digest) {
+        var saved = requestMapper.selectReceipt(key);
+        check(saved != null && digest.equals(saved.digest()), "请求标识已被使用");
+        check(saved.result() != null, "请求处理中，请稍后再试");
+        Result result = JsonUtils.parseObject(saved.result(), Result.class);
+        if (result.reviewId() != null && !"discard-draft".equals(key.action())) {
+            var current = read(result.reviewId(), false);
+            // 重试不重复提交。顺延后旧回执关联的仍是同一份报告，展示其当前编号。
+            if (result.reportNo() != null && !result.reportNo().equals(current.reportNo())) {
+                return new Result(result.reviewId(), result.draftId(), result.lockVersion(), result.versionId(),
+                        result.versionNo(), current.reportNo());
             }
-            var base=load(r.id(),r.current()).snapshot();
-            return save(r,null,base,"开始修改");
         }
-        if ("void".equals(action)) {
-            access.require("review:void");
-            check(revision && draft==null && filled(c.reason()),"请先取消修订稿并填写作废原因");
-            db.update("""
-                    UPDATE quality_review SET status='VOID',void_time=now(),void_user_id=?,void_reason=?,
-                    lock_version=lock_version+1,update_time=now() WHERE tenant_id=? AND id=?
-                    """,access.actor(),c.reason(),t,r.id());
-            access.log("作废",r.project(),r.id(),r.current(),c.reason());
-            return new Result(r.id(),null,r.lockVersion()+1,r.current(),null,r.reportNo());
+        return result;
+    }
+
+    private Result modify(String action, Command command, Review report) {
+        return switch (action) {
+            case "remind" -> remind(command, report);
+            case "update-confirmed" -> updateConfirmed(command, report);
+            case "void" -> voidReport(command, report);
+            case "discard-draft", "save-draft", "confirm" -> editDraft(action, command, report);
+            default -> throw invalidParamException("未知操作");
+        };
+    }
+
+    private Result remind(Command command, Review report) {
+        check("CONFIRMED".equals(report.status()) && report.current() != null
+                && report.current().equals(command.versionId()), "请刷新后对当前生效报告发送提醒");
+        Version version = load(report.id(), report.current());
+        ReviewForm form = version.snapshot().form();
+        check("EFFECTIVE".equals(version.status()), "请刷新后对当前生效报告发送提醒");
+        // 收件人和邮件参数只取已锁定的生效版。补发不发布新版本。
+        if (Boolean.FALSE.equals(form.hasFinding()) && form.findings().isEmpty()) {
+            var sd = form.sdUserId() == null ? null : users.getUser(form.sdUserId());
+            check(sd != null && CommonStatusEnum.isEnable(sd.getStatus()), "SD 已停用或不存在，请先更换专题负责人");
+        } else {
+            check(Boolean.TRUE.equals(form.hasFinding()) && form.findings().stream().anyMatch(f -> !f.answered()
+                    || f.missingDelay(form.dueDate(), ReviewForm.today())),
+                    "报告没有待回复或待补延期信息的发现项");
+            Response assignment = form.response();
+            check(assignment != null && assignment.required() && assignment.userIds() != null
+                    && !assignment.userIds().isEmpty(), "报告未指定回复人");
+            check(!responders.eligibleIds(assignment.userIds()).isEmpty(), "指定回复人均已停用或无回复权限，请先重新指定回复人");
         }
-        check(draft!=null && Objects.equals(c.draftId(),draft.id()) && Objects.equals(draft.previous(),r.current()),"编辑稿已变化");
-        if ("discard-draft".equals(action)) {
-            access.require(revision ? "review:revise":"review:delete");
-            if(draft.editor()!=access.actor()) check(access.all("review") && filled(c.reason()),"代取消须填写原因");
-            db.update("UPDATE quality_review_version SET status='DISCARDED' WHERE tenant_id=? AND id=?",t,draft.id());
-            db.update("UPDATE quality_review SET deleted=?,lock_version=lock_version+1,update_time=now() WHERE tenant_id=? AND id=?",
-                    revision ? 0:1,t,r.id());
-            access.log(revision?"取消修改":"删除草稿",r.project(),r.id(),draft.id(),c.reason());
-            return new Result(r.id(),null,r.lockVersion()+1,r.current(),null,r.reportNo());
-        }
-        check(draft.editor()==access.actor(),"仅编辑本人可保存");
-        if(revision) access.require("review:revise");
-        if ("save-draft".equals(action)) {
-            if(!revision) access.require("review:update");
-            var data=snapshot(c.form());
-            check(!revision || Objects.equals(r.project(),data.form().projectId()),"已确认报告不可更换项目");
-            return save(r,draft,data,"保存草稿");
-        }
-        check("confirm".equals(action),"未知操作");
+        requestNotice(report.id(), report.reportNo(), form);
+        access.log("邮件提醒", report.baseId(), report.id(), version.id(),
+                form.hasFinding() ? "已提交对指定回复人的邮件提醒" : "已提交对 SD 的无发现项通知");
+        return new Result(report.id(), null, report.lockVersion(), version.id(), version.number(), report.reportNo());
+    }
+
+    private Result updateConfirmed(Command command, Review report) {
+        access.require("review:revise");
         access.require("review:confirm");
-        return confirm(c,r,draft,false);
-    }
-
-    private long storeDraft(Review r,Version draft,Snapshot data) {
-        long t=access.tenant();
-        ReviewForm f=data.form();
-        Long v=draft==null ? db.queryForObject("""
-                INSERT INTO quality_review_version(tenant_id,review_id,previous_version_id,editor_user_id,data)
-                VALUES (?,?,?,?,'{}') RETURNING id
-                """,Long.class,t,r.id(),r.current(),access.actor()) : draft.id();
-        db.update("""
-                UPDATE quality_review_version SET data=?::jsonb,review_date=?,sent_date=?,sd_user_id=?,qc_user_id=?
-                WHERE tenant_id=? AND id=? AND status='EDITING'
-                """,JsonUtils.toJsonString(data),date(f.reviewDate()),date(f.sentDate()),f.sdUserId(),f.qcUserId(),t,v);
-        return v;
-    }
-
-    private Result save(Review r,Version draft,Snapshot data,String action) {
-        long t=access.tenant();
-        var f=data.form();
-        long v=storeDraft(r,draft,data);
-        db.update("UPDATE quality_review SET project_id=?,lock_version=lock_version+1,update_time=now() WHERE tenant_id=? AND id=?",
-                f.projectId(),t,r.id());
-        access.log(action,f.projectId(),r.id(),v,null);
-        return new Result(r.id(),v,r.lockVersion()+1,r.current(),null,r.reportNo());
-    }
-
-    private Result confirm(Command c,Review r,Version draft,boolean direct) {
-        long t=access.tenant();
-        var data=snapshot(draft.snapshot().form());
-        var f=data.form();
-        var previous=r.current()==null ? null : load(r.id(),r.current());
-        if(previous!=null) {
-            if(!direct) check(filled(c.reason()),"请填写修改原因");
-            check(Objects.equals(r.project(),f.projectId()) && previous.snapshot().baseId().equals(data.baseId()),"项目编号不可变更");
+        check("CONFIRMED".equals(report.status()) && report.current() != null
+                && report.current().equals(command.versionId()) && command.draftId() == null, "请刷新后修改当前版本");
+        Version previous = load(report.id(), report.current());
+        Snapshot data = snapshot(command.form(), previous.snapshot());
+        check(Objects.equals(previous.snapshot().baseId(), data.baseId()), "项目编号不可变更");
+        ReviewForm prior = previous.snapshot().form();
+        if (QualityTemplateService.requiresDeadline(previous.templateVersion())) {
+            check(filled(data.form().dueDate()), "请选择回复截止日期");
         }
-        check(Objects.equals(data.baseId(),draft.snapshot().baseId()),"项目号已变更，请重新核对");
-        if (previous == null) {
-            check(!projects.hasOtherActiveProject(r.project(),data.baseId()),
-                    "项目号 " + data.baseId() + " 对应多个启用项目，请先核对基础数据");
+        data = data.withForm(FindingReplies.retain(data.form(), prior));
+        check(!ReviewDiff.compare(prior, data.form()).isEmpty(), "内容未修改");
+        return publish(report, null, previous, data, command.reason());
+    }
+
+    private Result voidReport(Command command, Review report) {
+        access.require("review:void");
+        check("CONFIRMED".equals(report.status()) && report.current() != null, "仅已提交的报告可作废");
+        check(filled(command.reason()), "请填写作废原因");
+        check(reviewMapper.voidReview(access.tenant(), report.id(), access.actor(), command.reason()) == 1, "报告状态已变化");
+        access.log("作废", report.baseId(), report.id(), report.current(), command.reason());
+        return new Result(report.id(), null, report.lockVersion() + 1, report.current(), null, report.reportNo());
+    }
+
+    private Result editDraft(String action, Command command, Review report) {
+        check("DRAFT".equals(report.status()) && report.current() == null && command.versionId() == null,
+                "仅未提交的报告可操作草稿");
+        Version draft = load(report.id(), null);
+        check(draft != null && Objects.equals(command.draftId(), draft.id()), "草稿已变化");
+        if ("discard-draft".equals(action)) {
+            access.require("review:delete");
+            if (draft.editor() != access.actor()) {
+                check(access.all("review") && filled(command.reason()), "代删除草稿须填写原因");
+            }
+            long tenantId = access.tenant();
+            check(versionMapper.discardDraft(tenantId, report.id(), draft.id()) == 1, "草稿已变化");
+            check(reviewMapper.discardDraft(tenantId, report.id()) == 1, "报告状态已变化");
+            access.log("删除草稿", report.baseId(), report.id(), draft.id(), command.reason());
+            return new Result(report.id(), null, report.lockVersion() + 1, null, null, null);
         }
-        String no=previous==null ? numbers.issueScopedByCode("QC_REVIEW_REPORT",r.project().toString(),data.baseId()+"/QC/P",r.id()) : r.reportNo();
-        var response=f.response();
-        var old=previous==null ? null : previous.snapshot().form().response();
-        check(old==null || !f.hasFinding() || response!=null,"请刷新页面后修改报告回复");
-        if(response!=null && response.required() && old!=null && old.submitted()
-                && previous.snapshot().form().sameReplyContent(f)) {
-            data=withResponse(data,new Response(true,response.userIds(),null,true,response.names(),
-                    old.authorId(),old.author(),old.answeredAt()));
+
+        check(draft.editor() == access.actor(), "仅编辑本人可保存或提交草稿");
+        if ("save-draft".equals(action)) {
+            access.require("review:update");
+            return save(report, draft, snapshot(command.form(), draft.snapshot()), "保存草稿");
         }
-        if(previous!=null) check(!ReviewDiff.compare(previous.snapshot().form(),data.form()).isEmpty(),"内容未修改");
-        return publish(r,draft.id(),previous,data,no,c.reason());
+        access.require("review:confirm");
+        Snapshot data = snapshot(draft.snapshot().form(), draft.snapshot());
+        return publish(report, draft, null, data, command.reason());
     }
 
-    private Response signed(Response response) {
-        return new Response(true,response.userIds(),null,true,response.names(),access.actor(),name(access.actor()),
-                LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-    }
-
-    private static Snapshot withResponse(Snapshot base,Response response) {
-        return new Snapshot(base.form().withResponse(response),base.baseId(),base.cityId(),base.platformName(),base.sdName(),base.qcName());
-    }
-
-    private Result publish(Review r,long versionId,Version previous,Snapshot data,String no,String reason) {
-        long t=access.tenant();
-        var f=data.form();
-        int version=previous==null ? 1 : previous.number()+1;
-        if(previous!=null) db.update("UPDATE quality_review_version SET status='SUPERSEDED' WHERE tenant_id=? AND id=?",t,r.current());
-        db.update("""
-                UPDATE quality_review_version SET status='EFFECTIVE',data=?::jsonb,version_no=?,reason=?,confirmed_at=now(),
-                 confirmed_by=? WHERE tenant_id=? AND id=?
-                """,JsonUtils.toJsonString(data),version,reason,access.actor(),t,versionId);
-        // Immutable rows for aggregation, materialized only when a version takes effect.
-        Map<UUID,Long> refs=new HashMap<>();
-        for (Item row:f.items()) {
-            refs.put(row.itemKey(),db.queryForObject("""
-                    INSERT INTO quality_review_item(tenant_id,version_id,item_key,item_type,content,sort_no)
-                    VALUES(?,?,?,?,?,?) RETURNING id
-                    """,Long.class,t,versionId,row.itemKey(),row.itemType(),row.content(),refs.size()+1));
+    private QualityVersionDO versionRow(Review report, Version draft, Snapshot data) {
+        ReviewForm form = data.form();
+        var row = new QualityVersionDO().setTenantId(access.tenant()).setReviewId(report.id())
+                .setPreviousVersionId(report.current()).setEditorUserId(access.actor())
+                .setData(JsonUtils.toJsonString(data)).setReviewDate(LocalDate.parse(form.reviewDate()))
+                .setSentDate(LocalDate.parse(form.sentDate())).setSdUserId(form.sdUserId()).setQcUserId(form.qcUserId());
+        if (draft != null) {
+            row.setId(draft.id()).setTemplateVersion(draft.templateVersion());
         }
-        int i=0;
-        for(Finding row:f.findings()) db.update("""
-                INSERT INTO quality_finding(tenant_id,version_id,item_id,finding_no,finding_key,finding_type,description,reply)
-                VALUES(?,?,?,?,?,?,?,?)
-                """,t,versionId,refs.get(row.itemKey()),++i,row.findingKey(),row.findingType(),row.description(),row.reply());
-        db.update("""
-                UPDATE quality_review SET report_no=?,current_version_id=?,status='CONFIRMED',lock_version=lock_version+1,
-                 update_time=now() WHERE tenant_id=? AND id=?
-                """,no,versionId,t,r.id());
-        access.log(previous==null?"确认":"修改生效",r.project(),r.id(),versionId,reason);
-        return new Result(r.id(),null,r.lockVersion()+1,versionId,version,no);
+        return row;
     }
 
-    private Detail assigned(long id,boolean lock) {
+    private Result save(Review report, Version draft, Snapshot data, String action) {
+        var row = versionRow(report, draft, data);
+        int written = draft == null ? versionMapper.insertDraft(row) : versionMapper.updateDraft(row);
+        check(written == 1 && row.getId() != null, "草稿已变化");
+        if (draft != null) {
+            check(reviewMapper.updateProject(row.getTenantId(), report.id(), data.baseId()) == 1, "报告状态已变化");
+        }
+        access.log(action, data.baseId(), report.id(), row.getId(), null);
+        return new Result(report.id(), row.getId(), report.lockVersion() + 1, report.current(), null, report.reportNo());
+    }
+
+    private void requestNotice(long reviewId, String number, ReviewForm form) {
+        if (form.hasFinding()) {
+            events.publishEvent(new QualityReplyReminderEvent(access.tenant(), reviewId, number,
+                    form.dueDate(), form.findings().size(), form.response().userIds()));
+        } else {
+            events.publishEvent(new QualityNoFindingNoticeEvent(access.tenant(), reviewId, number, form.sdUserId()));
+        }
+    }
+
+    private Result publish(Review report, Version draft, Version previous, Snapshot data, String reason) {
+        check(Objects.equals(report.baseId(), data.baseId()), "报告项目号与版本内容不一致，请核对项目号");
+        // 仅草稿首次提交取号。修订、回复和逾期调整只更新版本，绝不重写已发编号。
+        String number = previous == null ? numbers.issue(report.baseId()) : report.reportNo();
+        var row = versionRow(report, draft, data);
+        long tenantId = row.getTenantId();
+        int versionNo = previous == null ? 1 : previous.number() + 1;
+        if (previous != null) {
+            check(versionMapper.supersede(tenantId, report.id(), previous.id()) == 1, "报告版本已变化");
+        }
+        // 首次提交时固定模板。后续补充回复和修订继续使用该报告的原版式。
+        row.setVersionNo(versionNo).setReason(reason)
+                .setTemplateVersion(previous == null ? templates.currentVersion() : previous.templateVersion());
+        int written = draft == null ? versionMapper.insertPublished(row) : versionMapper.publishDraft(row);
+        check(written == 1 && row.getId() != null && filled(row.getTemplateVersion()), "报告版本已变化");
+        long versionId = row.getId();
+        check(versionMapper.insertDetails(tenantId, versionId) == data.form().findings().size(),
+                "发现项与审核内容关联不完整");
+        check(reviewMapper.publish(tenantId, report.id(), previous == null ? number : null, versionId) == 1, "报告状态已变化");
+        access.log(previous == null ? "确认" : "修改生效", report.baseId(), report.id(), versionId, reason);
+        files.prepareAfterCommit(new QualityReportFiles.Source(tenantId, versionId, versionNo, number,
+                row.getTemplateVersion(), data));
+        // 首次提交或审核结论在有、无发现项之间切换时通知。普通修订、回复和逾期调整不重复通知。
+        if (previous == null || !Objects.equals(previous.snapshot().form().hasFinding(), data.form().hasFinding())) {
+            requestNotice(report.id(), number, data.form());
+        }
+        return new Result(report.id(), null, report.lockVersion() + 1, versionId, versionNo, number);
+    }
+
+    private Detail assigned(long id, boolean lock) {
         access.require("reply:query");
-        var r=lookup(id,lock);
-        if(!"CONFIRMED".equals(r.status()) || r.current()==null) throw new AccessDeniedException("报告不可回复");
-        var version=load(id,r.current());
-        var response=version.snapshot().form().response();
-        if(response==null || !response.required() || !response.userIds().contains(access.actor()))
+        Review report = lookup(id, lock);
+        if (!"CONFIRMED".equals(report.status()) || report.current() == null) {
+            throw new AccessDeniedException("报告不可回复");
+        }
+        Version version = load(id, report.current());
+        Response assignment = version.snapshot().form().response();
+        if (assignment == null || !assignment.required() || assignment.userIds() == null
+                || !assignment.userIds().contains(access.actor())) {
             throw new AccessDeniedException("仅指定回复人可访问");
-        return new Detail(r,version);
+        }
+        return new Detail(report, version);
     }
 
-    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Detail replyDetail(long id) {
-        return assigned(id,false);
+        return assigned(id, false);
     }
 
-    @Transactional(rollbackFor=Exception.class)
+    @Transactional(rollbackFor = Exception.class)
     public Result answer(Answer command) {
         access.require("reply:submit");
-        var detail=assigned(command.reviewId(),true);
-        var r=detail.review();
-        check(command.lockVersion()==r.lockVersion(),"报告或回复已更新，请重新打开后核对");
-        check(load(r.id(),null)==null,"报告存在旧版编辑稿，请联系 QC 先保存修改");
-        var before=detail.version();
-        var old=before.snapshot().form().response();
-        var base=before.snapshot();
-        var form=base.form();
-        check(command.replies()!=null && command.replies().size()==form.findings().size(),"请核对报告中的发现项");
-        Map<UUID,String> replies=new HashMap<>();
-        for(var entry:command.replies()) {
-            check(entry!=null && entry.findingKey()!=null && !replies.containsKey(entry.findingKey()),"发现项标识重复或为空");
-            check(entry.reply()==null || entry.reply().length()<=32767,"回复超过 Excel 单元格长度上限");
-            replies.put(entry.findingKey(),entry.reply());
+        check(command != null, "请选择需要回复的报告");
+        Detail detail = assigned(command.reviewId(), true);
+        Review report = detail.review();
+        check(command.lockVersion() == report.lockVersion(), "报告或回复已更新，请重新打开后核对");
+
+        Snapshot before = detail.version().snapshot();
+        long actor = access.actor();
+        ReviewForm updated = FindingReplies.apply(before.form(), command.replies(), actor,
+                name(users.getUser(actor)), LocalDateTime.now(ReviewForm.BUSINESS_ZONE).format(REPLY_TIME));
+        String reason = FindingReplies.describe(before.form(), updated);
+        return publish(report, null, detail.version(), before.withForm(updated), reason);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Result adjustOverdue(OverdueAdjustment command) {
+        access.require("review:adjust-overdue");
+        check(command != null && command.findingKey() != null, "请选择要调整的发现项");
+        Review report = read(command.reviewId(), true);
+        check("CONFIRMED".equals(report.status()) && report.current() != null, "只能调整已确认的报告");
+        check(Objects.equals(command.lockVersion(), report.lockVersion()), "报告或回复已更新，请重新打开后核对");
+        Version current = load(report.id(), report.current());
+        var form = current.snapshot().form();
+        var rows = new ArrayList<>(form.findings());
+        for (int i = 0; i < rows.size(); i++) {
+            Finding old = rows.get(i);
+            if (!old.findingKey().equals(command.findingKey())) continue;
+            Finding adjusted = FindingReplies.adjust(old, command);
+            rows.set(i, adjusted);
+            String reason = "调整发现项 " + (i + 1) + " 逾期判定，" + FindingReplies.label(old.mode())
+                    + " → " + FindingReplies.label(adjusted.mode()) + "，" + adjusted.adjustmentReason();
+            return publish(report, null, current, current.snapshot().withForm(form.withFindings(rows)), reason);
         }
-        // Only the reply is client-editable. Always rebuild from the locked version.
-        List<Finding> lines=new ArrayList<>();
-        for(var item:form.findings()) {
-            check(replies.containsKey(item.findingKey()),"发现项已变化，请重新打开报告");
-            lines.add(new Finding(item.findingKey(),item.itemKey(),item.findingType(),item.description(),replies.get(item.findingKey())));
-        }
-        var updated=form.withFindings(lines);
-        check(!updated.repliesByKey().isEmpty(),"请至少填写一条发现项回复");
-        check(!old.submitted() || !updated.repliesByKey().equals(form.repliesByKey()),"回复内容没有变化");
-        var data=new Snapshot(updated.withResponse(signed(old)),base.baseId(),base.cityId(),base.platformName(),base.sdName(),base.qcName());
-        long versionId=storeDraft(r,null,data);
-        return publish(r,versionId,before,data,r.reportNo(),old.submitted()?"修改报告回复":"提交报告回复");
+        throw invalidParamException("发现项已变化，请重新打开报告");
     }
 }

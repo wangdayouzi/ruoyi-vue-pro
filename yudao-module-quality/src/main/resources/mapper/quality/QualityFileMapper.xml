@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.quality.dal.postgresql.QualityFileMapper">
+
+    <select id="selectIndex" resultType="cn.iocoder.yudao.module.quality.dal.postgresql.QualityFileMapper$FileIndex">
+        SELECT byte_size, sha256
+        FROM quality_review_file
+        WHERE tenant_id = #{tenantId} AND version_id = #{versionId} AND format = #{format} AND relative_path = #{path}
+        <if test="validFrom != null">AND create_time >= #{validFrom}</if>
+    </select>
+
+    <!-- 后台排队中的旧编号任务不能在顺延后覆盖其他报告的同名文件。 -->
+    <select id="lockReportNumber" resultType="long" useCache="false" flushCache="true">
+        SELECT id FROM quality_review
+        WHERE tenant_id = #{tenantId} AND report_no = #{reportNo} AND deleted = 0
+          AND id = (SELECT review_id FROM quality_review_version
+                    WHERE tenant_id = #{tenantId} AND id = #{versionId})
+        FOR SHARE
+    </select>
+
+    <insert id="upsert">
+        INSERT INTO quality_review_file (tenant_id, version_id, format, relative_path, byte_size, sha256, create_time)
+        VALUES (#{tenantId}, #{versionId}, #{format}, #{path}, #{index.byteSize}, #{index.sha256}, #{generatedAt})
+        ON CONFLICT (tenant_id, version_id, format) DO UPDATE
+        SET relative_path = excluded.relative_path, byte_size = excluded.byte_size,
+            sha256 = excluded.sha256, create_time = excluded.create_time
+    </insert>
+    <!-- 缓存只按新编号重新生成。不直接操作用户在浏览器里选择的归档文件夹。 -->
+    <delete id="invalidateReports">
+        DELETE FROM quality_review_file
+        WHERE tenant_id = #{tenantId} AND version_id IN (
+            SELECT id FROM quality_review_version WHERE tenant_id = #{tenantId} AND review_id IN
+            <foreach collection="reviewIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        )
+    </delete>
+</mapper>

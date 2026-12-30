@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.quality.dal.postgresql.QualityReviewMapper">
+
+    <sql id="currentReport">
+        tenant_id = #{tenantId} AND id = #{reviewId} AND deleted = 0
+    </sql>
+
+    <!-- 锁定读必须到数据库获取当前行，不能沿用 SqlSession 中的旧对象。 -->
+    <select id="selectReview" resultType="cn.iocoder.yudao.module.quality.dal.dataobject.QualityReviewDO"
+            flushCache="true" useCache="false">
+        SELECT id, tenant_id, owner_user_id, base_id, report_no, status, current_version_id, lock_version
+        FROM quality_review
+        WHERE <include refid="currentReport"/>
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <!-- 只锁已发号报告，未发号的草稿在首次提交时通过项目计数行互斥。 -->
+    <select id="selectNumberedReviews" useCache="false" flushCache="true"
+            resultType="cn.iocoder.yudao.module.quality.dal.postgresql.QualityReviewMapper$NumberedReview">
+        SELECT r.id, r.report_no, r.status, coalesce(r.current_version_id, 0) AS version_id,
+               coalesce((SELECT v.version_no FROM quality_review_version v
+                         WHERE v.tenant_id = r.tenant_id AND v.review_id = r.id
+                           AND v.id = r.current_version_id AND v.status = 'EFFECTIVE'), 0) AS version_no,
+               r.lock_version
+        FROM quality_review r
+        WHERE r.tenant_id = #{tenantId} AND r.base_id = #{baseId} AND r.deleted = 0
+          AND (r.report_no IS NOT NULL OR r.status IN ('CONFIRMED', 'VOID'))
+        ORDER BY right(r.report_no, 3), r.id
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <update id="changeNumber">
+        UPDATE quality_review SET report_no = #{newNo}, <include refid="advanceLock"/>
+        WHERE <include refid="currentReport"/> AND base_id = #{baseId}
+          AND report_no = #{oldNo} AND status IN ('CONFIRMED', 'VOID')
+    </update>
+
+    <!-- 按首次发出的 P001 至 P999 判断先后，修改或回复旧报告不改变项目默认平台。 -->
+    <select id="selectLastPlatforms" resultType="java.util.LinkedHashMap">
+        SELECT DISTINCT ON (r.base_id) r.base_id AS "baseId",
+               v.data #>> '{form,platformCode}' AS "platformCode"
+        FROM quality_review r
+        JOIN quality_review_version v
+          ON v.tenant_id = r.tenant_id AND v.review_id = r.id AND v.id = r.current_version_id
+        WHERE r.tenant_id = #{tenantId} AND r.status = 'CONFIRMED' AND r.deleted = 0 AND v.status = 'EFFECTIVE'
+          AND r.base_id IN
+            <foreach collection="baseIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        ORDER BY r.base_id, right(r.report_no, 3) DESC, r.id DESC
+    </select>
+
+    <insert id="insertDraft" useGeneratedKeys="true" keyColumn="id" keyProperty="id">
+        INSERT INTO quality_review (tenant_id, owner_user_id, base_id, lock_version)
+        VALUES (#{tenantId}, #{ownerUserId}, #{baseId}, 1)
+    </insert>
+
+    <sql id="advanceLock">
+        lock_version = lock_version + 1, update_time = now()
+    </sql>
+
+    <update id="updateProject">
+        UPDATE quality_review SET base_id = #{baseId}, <include refid="advanceLock"/>
+        WHERE <include refid="currentReport"/>
+          AND status = 'DRAFT' AND current_version_id IS NULL
+    </update>
+
+    <update id="discardDraft">
+        UPDATE quality_review SET deleted = 1, <include refid="advanceLock"/>
+        WHERE <include refid="currentReport"/>
+          AND status = 'DRAFT' AND current_version_id IS NULL
+    </update>
+
+    <update id="publish">
+        UPDATE quality_review
+        SET <if test="firstNumber != null">report_no = #{firstNumber}, status = 'CONFIRMED',</if>
+            current_version_id = #{versionId},
+            <include refid="advanceLock"/>
+        WHERE <include refid="currentReport"/>
+        <choose>
+            <when test="firstNumber != null">AND status = 'DRAFT' AND report_no IS NULL</when>
+            <otherwise>AND status = 'CONFIRMED' AND report_no IS NOT NULL</otherwise>
+        </choose>
+    </update>
+
+    <update id="voidReview">
+        UPDATE quality_review
+        SET status = 'VOID', void_time = timezone('Asia/Shanghai', statement_timestamp()), void_user_id = #{actorId}, void_reason = #{reason},
+            <include refid="advanceLock"/>
+        WHERE <include refid="currentReport"/>
+          AND status = 'CONFIRMED'
+    </update>
+</mapper>

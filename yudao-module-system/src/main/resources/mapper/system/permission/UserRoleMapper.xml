@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.system.dal.mysql.permission.UserRoleMapper">
+    <!-- 用户可以通过几个启用角色合并获得权限。超管即使没有显式菜单授权也保留。 -->
+    <select id="selectEnabledUserIdsWithAllPermissions" resultType="long">
+        <bind name="requiredCount" value="permissions.size()"/>
+        SELECT u.id
+        FROM system_users u
+        JOIN system_user_role ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND ur.deleted = 0
+        JOIN system_role r ON r.tenant_id = u.tenant_id AND r.id = ur.role_id AND r.status = 0 AND r.deleted = 0
+        LEFT JOIN system_role_menu rm ON rm.tenant_id = u.tenant_id AND rm.role_id = r.id AND rm.deleted = 0
+        LEFT JOIN system_menu m ON m.id = rm.menu_id AND m.deleted = 0 AND m.status = 0
+            AND m.permission IN
+            <foreach collection="permissions" item="permission" open="(" separator="," close=")">#{permission}</foreach>
+        WHERE u.tenant_id = #{tenantId} AND u.status = 0 AND u.deleted = 0
+        <if test="userIds != null">
+            AND u.id IN <foreach collection="userIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+        GROUP BY u.id
+        HAVING count(DISTINCT m.permission) = #{requiredCount}
+            OR max(CASE WHEN r.code = #{superAdminCode} THEN 1 ELSE 0 END) = 1
+    </select>
+</mapper>

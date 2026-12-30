@@ -8,6 +8,7 @@ import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.util.collection.CollectionUtils;
 import cn.iocoder.yudao.framework.datapermission.core.annotation.DataPermission;
 import cn.iocoder.yudao.framework.common.biz.system.permission.dto.DeptDataPermissionRespDTO;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.MenuDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.RoleDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.RoleMenuDO;
@@ -16,6 +17,7 @@ import cn.iocoder.yudao.module.system.dal.mysql.permission.RoleMenuMapper;
 import cn.iocoder.yudao.module.system.dal.mysql.permission.UserRoleMapper;
 import cn.iocoder.yudao.module.system.dal.redis.RedisKeyConstants;
 import cn.iocoder.yudao.module.system.enums.permission.DataScopeEnum;
+import cn.iocoder.yudao.module.system.enums.permission.RoleCodeEnum;
 import cn.iocoder.yudao.module.system.service.dept.DeptService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.baomidou.dynamic.datasource.annotation.DSTransactional;
@@ -239,6 +241,16 @@ public class PermissionServiceImpl implements PermissionService {
     @Override
     public Set<Long> getUserIdListByRoleIds(Collection<Long> roleIds) {
         return convertSet(userRoleMapper.selectListByRoleIds(roleIds), UserRoleDO::getUserId);
+    }
+
+    @Override
+    @DataPermission(enable = false) // 业务指派可跨部门，租户范围由当前上下文限定。
+    public Set<Long> getEnabledUserIdsWithAllPermissions(Collection<Long> userIds, Set<String> permissions) {
+        if (CollUtil.isEmpty(permissions) || (userIds != null && userIds.isEmpty())) {
+            return Set.of();
+        }
+        return userRoleMapper.selectEnabledUserIdsWithAllPermissions(TenantContextHolder.getRequiredTenantId(),
+                userIds, permissions, RoleCodeEnum.SUPER_ADMIN.getCode());
     }
 
     /**

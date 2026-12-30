@@ -330,6 +330,9 @@ kb:
     index: ${KB_SEARCH_INDEX:kb-document-v1}
 
 yudao:
+  quality:
+    # QC 私有目录，容器部署请指定可写持久卷。下级目录按租户、年份、平台、项目组织。
+    archive-root: ${YUDAO_QUALITY_ARCHIVE_ROOT:${user.home}/quality}
   document:
     converter: ${YUDAO_DOCUMENT_CONVERTER:aspose} # aspose / onlyoffice
   kb:

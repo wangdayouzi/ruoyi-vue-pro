@@ -4,9 +4,11 @@ import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.module.system.dal.dataobject.permission.UserRoleDO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 用户和角色关联 Mapper
@@ -15,6 +17,11 @@ import java.util.List;
  */
 @Mapper
 public interface UserRoleMapper extends BaseMapperX<UserRoleDO> {
+
+    Set<Long> selectEnabledUserIdsWithAllPermissions(@Param("tenantId") Long tenantId,
+                                                     @Param("userIds") Collection<Long> userIds,
+                                                     @Param("permissions") Set<String> permissions,
+                                                     @Param("superAdminCode") String superAdminCode);
 
     default List<UserRoleDO> selectListByUserId(Long userId) {
         return selectList(UserRoleDO::getUserId, userId);

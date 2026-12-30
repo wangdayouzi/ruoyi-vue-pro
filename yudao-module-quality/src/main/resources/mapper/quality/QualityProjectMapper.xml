@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.quality.dal.postgresql.QualityProjectMapper">
+    <!-- 只返回项目号。共享基础数据和本租户已设置期初、已发号的项目去重。 -->
+    <select id="selectPage" resultType="string">
+        SELECT p.base_id
+        FROM (
+            SELECT btrim(base_id, #{spaces}) AS base_id FROM reagent_item
+            WHERE deleted = 0 AND status = 0
+            <if test="pattern != null">
+                AND (base_id ILIKE #{pattern} ESCAPE '!' OR clinical_number ILIKE #{pattern} ESCAPE '!'
+                    OR clinical_name ILIKE #{pattern} ESCAPE '!')
+            </if>
+            UNION
+            SELECT base_id FROM quality_project_counter
+            WHERE tenant_id = #{tenantId}
+            <if test="pattern != null">AND base_id ILIKE #{pattern} ESCAPE '!'</if>
+        ) p
+        WHERE char_length(p.base_id) BETWEEN 1 AND #{maxLength}
+        ORDER BY
+        <if test="pattern != null">(p.base_id = #{exact}) DESC,</if>
+        p.base_id DESC
+    </select>
+</mapper>

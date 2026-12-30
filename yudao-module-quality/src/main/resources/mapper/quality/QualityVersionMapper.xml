@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.quality.dal.postgresql.QualityVersionMapper">
+
+    <select id="selectVersion" resultType="cn.iocoder.yudao.module.quality.dal.dataobject.QualityVersionDO">
+        SELECT v.id, v.version_no, v.previous_version_id, v.editor_user_id, v.status, v.template_version,
+               v.data::text AS data,
+               CASE
+                   WHEN v.status = 'SUPERSEDED' THEN coalesce(successor.confirmed_at, v.confirmed_at)::date
+                   WHEN r.status = 'VOID' AND r.current_version_id = v.id THEN coalesce(r.void_time, v.confirmed_at)::date
+               END AS frozen_on
+        FROM quality_review_version v
+        JOIN quality_review r ON r.tenant_id = v.tenant_id AND r.id = v.review_id
+        LEFT JOIN quality_review_version successor
+          ON v.status = 'SUPERSEDED' AND successor.tenant_id = v.tenant_id AND successor.review_id = v.review_id
+         AND successor.version_no = v.version_no + 1 AND successor.previous_version_id = v.id
+         AND successor.status IN ('SUPERSEDED', 'EFFECTIVE')
+        WHERE v.tenant_id = #{tenantId} AND v.review_id = #{reviewId}
+        <choose>
+            <when test="versionId != null">AND v.id = #{versionId} AND v.status IN ('EFFECTIVE', 'SUPERSEDED')</when>
+            <otherwise>AND v.status = 'EDITING' AND v.previous_version_id IS NULL</otherwise>
+        </choose>
+    </select>
+
+    <sql id="contentColumns">
+        tenant_id, review_id, previous_version_id, editor_user_id, data, review_date, sent_date, sd_user_id, qc_user_id
+    </sql>
+
+    <sql id="contentValues">
+        #{tenantId}, #{reviewId}, #{previousVersionId}, #{editorUserId},
+        CAST(#{data} AS jsonb), #{reviewDate}, #{sentDate}, #{sdUserId}, #{qcUserId}
+    </sql>
+
+    <sql id="updateContent">
+        data = CAST(#{data} AS jsonb), review_date = #{reviewDate}, sent_date = #{sentDate},
+        sd_user_id = #{sdUserId}, qc_user_id = #{qcUserId}
+    </sql>
+
+    <sql id="ownedDraft">
+        tenant_id = #{tenantId} AND review_id = #{reviewId} AND id = #{id}
+        AND editor_user_id = #{editorUserId} AND status = 'EDITING' AND previous_version_id IS NULL
+    </sql>
+
+    <insert id="insertDraft" useGeneratedKeys="true" keyColumn="id" keyProperty="id">
+        INSERT INTO quality_review_version (<include refid="contentColumns"/>)
+        VALUES (<include refid="contentValues"/>)
+    </insert>
+
+    <update id="updateDraft">
+        UPDATE quality_review_version SET <include refid="updateContent"/>
+        WHERE <include refid="ownedDraft"/>
+    </update>
+
+    <update id="discardDraft">
+        UPDATE quality_review_version SET status = 'DISCARDED'
+        WHERE tenant_id = #{tenantId} AND review_id = #{reviewId} AND id = #{draftId} AND status = 'EDITING'
+          AND previous_version_id IS NULL
+    </update>
+
+    <update id="supersede">
+        UPDATE quality_review_version SET status = 'SUPERSEDED'
+        WHERE tenant_id = #{tenantId} AND review_id = #{reviewId} AND id = #{versionId} AND status = 'EFFECTIVE'
+    </update>
+
+    <insert id="insertPublished" useGeneratedKeys="true" keyColumn="id" keyProperty="id">
+        INSERT INTO quality_review_version
+            (<include refid="contentColumns"/>, status, version_no, template_version, reason, confirmed_at, confirmed_by)
+        VALUES
+            (<include refid="contentValues"/>, 'EFFECTIVE', #{versionNo}, #{templateVersion}, #{reason},
+             timezone('Asia/Shanghai', statement_timestamp()), #{editorUserId})
+    </insert>
+
+    <update id="publishDraft">
+        UPDATE quality_review_version
+        SET <include refid="updateContent"/>, status = 'EFFECTIVE', version_no = #{versionNo}, reason = #{reason},
+            template_version = #{templateVersion}, confirmed_at = timezone('Asia/Shanghai', statement_timestamp()),
+            confirmed_by = #{editorUserId}
+        WHERE <include refid="ownedDraft"/>
+    </update>
+
+    <!-- 同一份快照一次写出审核内容与发现项。数组顺序与报告中的行号一致。 -->
+    <insert id="insertDetails">
+        WITH snapshot AS (
+            SELECT tenant_id, id, data -> 'form' AS form
+            FROM quality_review_version
+            WHERE tenant_id = #{tenantId} AND id = #{versionId} AND status = 'EFFECTIVE'
+        ), items AS (
+            INSERT INTO quality_review_item (tenant_id, version_id, item_key, item_type, content, sort_no)
+            SELECT s.tenant_id, s.id, (x ->> 'itemKey')::uuid, x ->> 'itemType', x ->> 'content', pos
+            FROM snapshot s
+            CROSS JOIN LATERAL jsonb_array_elements(s.form -> 'items') WITH ORDINALITY AS a(x, pos)
+            RETURNING id, item_key
+        )
+        INSERT INTO quality_finding (tenant_id, version_id, item_id, finding_no, finding_key, finding_type, description, reply)
+        SELECT s.tenant_id, s.id, i.id, pos, (x ->> 'findingKey')::uuid,
+               x ->> 'findingType', x ->> 'description', x ->> 'reply'
+        FROM snapshot s
+        CROSS JOIN LATERAL jsonb_array_elements(s.form -> 'findings') WITH ORDINALITY AS a(x, pos)
+        JOIN items i ON i.item_key = (x ->> 'itemKey')::uuid
+    </insert>
+</mapper>

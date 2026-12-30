@@ -28,6 +28,11 @@ public class PermissionApiImpl implements PermissionApi {
     }
 
     @Override
+    public Set<Long> getEnabledUserIdsWithAllPermissions(Collection<Long> userIds, Set<String> permissions) {
+        return permissionService.getEnabledUserIdsWithAllPermissions(userIds, permissions);
+    }
+
+    @Override
     public Set<String> getEnabledUserRoleCodeList(Long userId) {
         return convertSet(permissionService.getEnableUserRoleListByUserIdFromCache(userId), RoleDO::getCode);
     }

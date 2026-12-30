@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.quality.dal.postgresql.QualityProjectNumberMapper">
+
+    <select id="isEnabled" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM quality_tenant WHERE tenant_id = #{tenantId})
+    </select>
+
+    <sql id="projectKey">
+        tenant_id = #{tenantId} AND base_id = #{baseId}
+    </sql>
+
+    <select id="selectLastNo" resultType="int">
+        SELECT last_no FROM quality_project_counter WHERE <include refid="projectKey"/>
+    </select>
+
+    <!-- 包括作废报告。末号可以因期初或线下预留高于实发号，不能落后或被缺失的计数行重置。 -->
+    <select id="selectLatestReportNo" resultType="string">
+        SELECT coalesce(report_no, '') FROM quality_review
+        WHERE <include refid="projectKey"/>
+          AND (report_no IS NOT NULL OR status IN ('CONFIRMED', 'VOID'))
+        ORDER BY right(report_no, 3) DESC NULLS FIRST
+        LIMIT 1
+    </select>
+
+    <!-- 只允许本批待移动的已发号报告暂时占用目标编号。租户内已删除行也受唯一约束。 -->
+    <select id="selectShiftConflict" resultType="string">
+        SELECT report_no FROM quality_review
+        WHERE tenant_id = #{project.tenantId}
+          AND (base_id IS DISTINCT FROM #{project.baseId} OR deleted != 0)
+          AND report_no IN
+          <foreach collection="targets" item="number" open="(" separator="," close=")">#{number}</foreach>
+        ORDER BY report_no LIMIT 1
+    </select>
+
+    <insert id="insertIfAbsent">
+        INSERT INTO quality_project_counter (tenant_id, base_id, last_no)
+        VALUES (#{tenantId}, #{baseId}, 0)
+        ON CONFLICT (tenant_id, base_id) DO NOTHING
+    </insert>
+
+    <!-- 并发首次发号时，插入冲突后用新的语句快照锁定已提交的计数行。 -->
+    <select id="lockCounter" resultType="int" useCache="false" flushCache="true">
+        SELECT last_no FROM quality_project_counter
+        WHERE <include refid="projectKey"/>
+        FOR UPDATE
+    </select>
+
+    <update id="updateLastNo">
+        UPDATE quality_project_counter SET last_no = #{lastNo}
+        WHERE tenant_id = #{project.tenantId} AND base_id = #{project.baseId} AND last_no = #{expected}
+    </update>
+</mapper>

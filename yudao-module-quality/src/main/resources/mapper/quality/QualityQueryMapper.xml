@@ -1,0 +1,459 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.iocoder.yudao.module.quality.dal.postgresql.QualityQueryMapper">
+
+    <!-- 仅首次提交前展示草稿。正式报告只查询当前生效版本。 -->
+    <sql id="reportSource">
+        FROM quality_review r
+        JOIN quality_review_version v ON v.tenant_id = r.tenant_id AND v.review_id = r.id
+        <choose>
+            <when test="q.statistics or q.reply">AND v.id = r.current_version_id</when>
+            <otherwise>
+                AND (v.id = r.current_version_id OR (r.status = 'DRAFT' AND r.current_version_id IS NULL
+                     AND v.status = 'EDITING' AND v.previous_version_id IS NULL))
+            </otherwise>
+        </choose>
+    </sql>
+
+    <!-- 与 Finding.answered() 一致：只有回复内容、回复人和时间齐全才算已回复。 -->
+    <sql id="findingAnswered">
+        nullif(btrim(signature.line ->> 'reply'), '') IS NOT NULL
+        AND signature.line ->> 'replyAuthorId' IS NOT NULL
+        AND nullif(btrim(signature.line ->> 'answeredAt'), '') IS NOT NULL
+    </sql>
+
+    <!-- 报告、明细、筛选及导出共用当前状态。旧回复缺少延期资料时可补录，但不再计入逾期。 -->
+    <sql id="findingTiming">
+        CROSS JOIN LATERAL (
+            SELECT (<include refid="findingAnswered"/>) AS answered,
+                   coalesce(nullif(btrim(signature.line ->> 'firstAnsweredAt'), ''),
+                            nullif(btrim(signature.line ->> 'answeredAt'), '')) AS first_answer,
+                   nullif(btrim(signature.line ->> 'expectedDate'), '') AS expected_date,
+                   nullif(btrim(signature.line ->> 'overdueReason'), '') AS overdue_reason
+        ) response
+        CROSS JOIN LATERAL (
+            SELECT r.status = 'CONFIRMED' AND v.status = 'EFFECTIVE' AND signature.line IS NOT NULL
+                AND CASE signature.line ->> 'overdueMode'
+                    WHEN 'OVERDUE' THEN true
+                    WHEN 'ON_TIME' THEN false
+                    ELSE coalesce(nullif(v.data #>> '{form,dueDate}', '') &lt;
+                        CASE WHEN response.answered THEN left(response.first_answer, 10) ELSE #{q.today} END, false)
+                END AS past_due,
+                   r.status = 'CONFIRMED' AND v.status = 'EFFECTIVE'
+                   AND response.expected_date IS NOT NULL AND response.overdue_reason IS NOT NULL AS deferred
+        ) deadline
+        CROSS JOIN LATERAL (
+            SELECT deadline.deferred,
+                   signature.line IS NOT NULL AND NOT response.answered AS is_open,
+                   deadline.deferred AND NOT response.answered AS deferring,
+                   deadline.deferred AND NOT response.answered AND response.expected_date &lt; #{q.today} AS past_expected,
+                   deadline.past_due AND NOT deadline.deferred AND NOT response.answered AS is_late,
+                   deadline.past_due AND NOT deadline.deferred AND response.answered AS missing_delay
+        ) timing
+    </sql>
+
+    <sql id="progress">
+        CROSS JOIN LATERAL (
+            SELECT count(*)::int AS total,
+                   count(*) FILTER (WHERE response.answered)::int AS answered,
+                   count(*) FILTER (WHERE timing.is_late)::int AS late_pending,
+                   count(*) FILTER (WHERE timing.deferred)::int AS deferred_count,
+                   count(*) FILTER (WHERE timing.deferring)::int AS deferred_pending,
+                   min(response.expected_date) FILTER (WHERE timing.deferring) AS next_expected,
+                   count(*) FILTER (WHERE timing.past_expected)::int AS past_expected,
+                   count(*) FILTER (WHERE timing.missing_delay)::int AS missing_delay
+            FROM jsonb_array_elements(v.data #> '{form,findings}') AS signature(line)
+            <include refid="findingTiming"/>
+        ) progress
+        CROSS JOIN LATERAL (
+            SELECT nullif(btrim(v.data #>> '{form,dueDate}'), '') AS due,
+                   CASE WHEN r.status != 'CONFIRMED' OR v.status != 'EFFECTIVE' THEN NULL
+                        WHEN progress.total = 0 THEN '无需回复'
+                        WHEN progress.answered = 0 THEN '待回复'
+                        WHEN progress.answered = progress.total THEN '已回复'
+                        ELSE '部分回复' END AS state
+        ) a
+    </sql>
+
+    <sql id="overdue">
+        (progress.late_pending > 0)
+    </sql>
+
+    <sql id="progressColumns">
+        progress.total AS "findingCount", progress.answered AS "repliedCount",
+        progress.deferred_count AS "deferredCount", progress.deferred_pending AS "deferredPendingCount",
+        progress.late_pending AS "latePendingCount", progress.next_expected AS "nextExpectedDate",
+        progress.past_expected AS "pastExpectedCount", #{q.today}::text AS "asOfDate",
+        progress.missing_delay AS "missingDelayCount",
+        <include refid="overdue"/> AS overdue
+    </sql>
+
+    <sql id="reportFilters">
+        WHERE r.tenant_id = #{q.tenantId} AND r.deleted = 0
+        <choose>
+            <when test="q.reply">
+                AND r.status = 'CONFIRMED' AND v.status = 'EFFECTIVE' AND progress.total > 0
+                AND v.data #>> '{form,response,required}' = 'true'
+                AND (v.data #> '{form,response,userIds}') @> jsonb_build_array(#{q.actorId}::bigint)
+            </when>
+            <when test="q.ownerOnly">AND r.owner_user_id = #{q.actorId}</when>
+        </choose>
+        <choose>
+            <when test="q.reply and q.baseIdPattern != null">
+                AND r.base_id ILIKE #{q.baseIdPattern} ESCAPE '!'
+            </when>
+            <when test="q.filter.baseId != null and !q.filter.baseId.isBlank()">
+                AND r.base_id = #{q.filter.baseId}
+            </when>
+        </choose>
+        <if test="q.filter.dueDate != null and !q.filter.dueDate.isBlank()">
+            AND v.data #>> '{form,dueDate}' = #{q.filter.dueDate}
+        </if>
+        <if test="q.filter.replyStatus != null and !q.filter.replyStatus.isBlank()">
+            AND a.state = #{q.filter.replyStatus}
+        </if>
+        <if test="q.filter.replyUserId != null">
+            AND (v.data #> '{form,response,userIds}') @> jsonb_build_array(#{q.filter.replyUserId}::bigint)
+        </if>
+        <if test="q.filter.overdue != null">AND <include refid="overdue"/> = #{q.filter.overdue}</if>
+        <if test="q.filter.replyScope == 'OPEN'">AND a.state IN ('待回复', '部分回复')</if>
+        <if test="q.filter.replyScope == 'PENDING'">AND <include refid="overdue"/></if>
+        <if test="q.filter.replyScope == 'DEFERRING'">AND progress.deferred_pending > 0</if>
+        <if test="q.filter.replyScope == 'PAST_EXPECTED'">AND progress.past_expected > 0</if>
+        <if test="q.filter.deferred or q.filter.replyScope == 'DEFERRED'">AND progress.deferred_count > 0</if>
+        <if test="q.filter.missingDelay or q.filter.replyScope == 'MISSING_DELAY'">AND progress.missing_delay > 0</if>
+        <choose>
+            <when test="q.statistics">
+                AND r.status = 'CONFIRMED' AND v.status = 'EFFECTIVE'
+                <!-- 按报告筛选，汇总、各类下钻和导出共用。空答案不视为超时或页数不匹配。 -->
+                <if test="q.filter.submittedOnTime != null">
+                    AND coalesce(v.data #>> '{form,submittedOnTime}', '') = #{q.filter.submittedOnTime.storedValue}
+                </if>
+                <if test="q.filter.reviewedOnTime != null">
+                    AND coalesce(v.data #>> '{form,reviewedOnTime}', '') = #{q.filter.reviewedOnTime.storedValue}
+                </if>
+                <if test="q.filter.pagesMatch != null">
+                    AND coalesce(v.data #>> '{form,pagesMatch}', '') = #{q.filter.pagesMatch.storedValue}
+                </if>
+            </when>
+            <otherwise>
+                <if test="q.filter.mineDraft">
+                    AND r.status = 'DRAFT' AND v.editor_user_id = #{q.actorId}
+                </if>
+                <if test="q.filter.status != null and !q.filter.status.isBlank()">AND r.status = #{q.filter.status}</if>
+                <if test="q.reportNoPattern != null">AND r.report_no ILIKE #{q.reportNoPattern} ESCAPE '!'</if>
+                <if test="q.filter.hasFinding != null">
+                    AND (v.data #>> '{form,hasFinding}')::boolean = #{q.filter.hasFinding}
+                </if>
+            </otherwise>
+        </choose>
+        <if test="q.statistics or !q.filter.mineDraft">
+            <if test="q.filter.startDate != null">AND v.sent_date >= #{q.filter.startDate}</if>
+            <if test="q.filter.endDate != null">AND v.sent_date &lt;= #{q.filter.endDate}</if>
+        </if>
+        <if test="q.filter.sdUserId != null">AND v.sd_user_id = #{q.filter.sdUserId}</if>
+        <if test="q.filter.qcUserId != null">AND v.qc_user_id = #{q.filter.qcUserId}</if>
+        <if test="q.filter.platformCode != null and !q.filter.platformCode.isBlank()">
+            AND v.data #>> '{form,platformCode}' = #{q.filter.platformCode}
+        </if>
+    </sql>
+
+    <sql id="snapshotColumns">
+        r.id AS "reviewId", r.report_no AS "reportNo", r.status,
+        r.owner_user_id AS "ownerId",
+        v.id AS "versionId", v.version_no AS "versionNo",
+        v.sent_date::text AS "sentDate", v.review_date::text AS "reviewDate",
+        v.sd_user_id AS "sdUserId", v.qc_user_id AS "qcUserId",
+        v.data ->> 'sdName' AS "sdName", v.data ->> 'qcName' AS "qcName", r.base_id AS "baseId",
+        v.data #>> '{form,platformCode}' AS "platformCode",
+        coalesce(v.data ->> 'platformName', '未分类') AS "platformName",
+        <include refid="progressColumns"/>,
+        (SELECT string_agg(DISTINCT x ->> 'itemType', ',')
+         FROM jsonb_array_elements(v.data #> '{form,items}') x) AS "itemTypes",
+        a.state AS "replyStatus", a.due AS "dueDate",
+        v.data #>> '{form,response,names}' AS "replyNames"
+    </sql>
+
+    <sql id="reportColumns">
+        <include refid="snapshotColumns"/>, r.lock_version AS "lockVersion",
+        v.data #>> '{form,response,author}' AS "replyAuthor",
+        v.data #>> '{form,response,answeredAt}' AS "answeredAt",
+        v.data #>> '{form,response,text}' AS "legacyReply"
+    </sql>
+
+    <sql id="reportSortKeys">
+        v.sent_date DESC NULLS LAST, r.id DESC
+    </sql>
+
+    <!-- 分页取键与回查共用同一顺序。同日记录按主键稳定排序。 -->
+    <sql id="reportPageOrder">
+        ORDER BY
+        <choose>
+            <when test="!q.statistics and q.filter.sentDateAsc">v.sent_date ASC NULLS LAST, r.id ASC</when>
+            <otherwise><include refid="reportSortKeys"/></otherwise>
+        </choose>
+    </sql>
+
+    <sql id="reportPageFilters">
+        <include refid="reportFilters"/>
+        <if test="q.statistics and q.filter.kind == 'WITH_FINDING'">
+            AND jsonb_array_length(v.data #> '{form,findings}') > 0
+        </if>
+    </sql>
+
+    <!-- 统计明细不按进度筛选时，取分页键无需展开所有报告的发现项。 -->
+    <sql id="keySource">
+        <include refid="reportSource"/>
+        <if test="q.progressRequired"><include refid="progress"/></if>
+    </sql>
+
+    <select id="selectReportIds" resultType="long">
+        SELECT r.id
+        <include refid="keySource"/>
+        <include refid="reportPageFilters"/>
+        <include refid="reportPageOrder"/>
+    </select>
+
+    <select id="selectReportsByIds" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="reportColumns"/>
+        <if test="!q.statistics">
+            , CASE WHEN r.status = 'DRAFT' THEN v.id END AS "draftId",
+              CASE WHEN r.status = 'DRAFT' THEN v.editor_user_id END AS "editorId",
+              (v.data #>> '{form,response,required}' = 'true'
+               AND v.data #>> '{form,response,userIds,0}' IS NOT NULL) AS "replyAssigned"
+        </if>
+        <include refid="reportSource"/>
+        <include refid="progress"/>
+        <include refid="reportPageFilters"/>
+        AND r.id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        <include refid="reportPageOrder"/>
+    </select>
+
+    <select id="selectReplyPage" resultType="java.util.LinkedHashMap">
+        SELECT r.id AS "reviewId", r.report_no AS "reportNo", r.base_id AS "baseId",
+               coalesce(v.data ->> 'platformName', '未分类') AS "platformName",
+               v.data ->> 'sdName' AS "sdName", v.data ->> 'qcName' AS "qcName",
+               v.sent_date::text AS "sentDate", a.due AS "dueDate", a.state AS "replyStatus",
+               v.data #>> '{form,response,names}' AS "replyNames",
+               v.data #>> '{form,response,author}' AS "replyAuthor",
+               v.data #>> '{form,response,answeredAt}' AS "answeredAt",
+               <include refid="progressColumns"/>
+        <include refid="reportSource"/>
+        <include refid="progress"/>
+        <include refid="reportFilters"/>
+        <!-- 未完成优先，先处理逾期或已超预计的事项。剩余发现项均已延期时只看预计日期。 -->
+        ORDER BY (a.state = '已回复'), (progress.late_pending > 0 OR progress.past_expected > 0) DESC,
+                 (progress.missing_delay > 0) DESC,
+                 CASE WHEN progress.total - progress.answered > progress.deferred_pending
+                      THEN least(a.due, progress.next_expected) ELSE progress.next_expected END ASC NULLS LAST,
+                 "answeredAt" DESC NULLS LAST, r.id DESC
+    </select>
+
+    <select id="selectArchive" resultType="cn.iocoder.yudao.module.quality.dal.postgresql.QualityQueryMapper$ArchiveRow">
+        SELECT r.id AS review_id, v.id AS version_id, v.version_no, r.report_no, v.sent_date::text AS sent_date,
+               coalesce(v.data ->> 'platformName', '未分类') AS platform_name,
+               a.state AS reply_status, progress.total AS finding_count, progress.answered AS replied_count,
+               progress.missing_delay AS missing_delay_count
+        <include refid="reportSource"/>
+        <include refid="progress"/>
+        <include refid="reportFilters"/>
+        <if test="reviewIds != null">
+            AND r.id IN <foreach collection="reviewIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        </if>
+        ORDER BY <include refid="reportSortKeys"/>
+    </select>
+
+    <sql id="findingJoin">
+        JOIN quality_finding f ON f.tenant_id = r.tenant_id AND f.version_id = v.id
+    </sql>
+
+    <sql id="findingFilters">
+        <include refid="reportFilters"/>
+        <!-- 一份报告可同时含逾期未回复和延期回复中的发现项，明细只取命中的行。 -->
+        <choose>
+            <when test="q.findingOverdueType == 'OPEN'">AND timing.is_open</when>
+            <when test="q.findingOverdueType == 'ANSWERED'">AND response.answered</when>
+            <when test="q.findingOverdueType == 'DEFERRED'">AND timing.deferred</when>
+            <when test="q.findingOverdueType == 'DEFERRING'">AND timing.deferring</when>
+            <when test="q.findingOverdueType == 'PAST_EXPECTED'">AND timing.past_expected</when>
+            <when test="q.findingOverdueType == 'MISSING_DELAY'">AND timing.missing_delay</when>
+            <when test="q.findingOverdueType == 'PENDING'">AND timing.is_late</when>
+            <when test="q.findingOverdueType != null">AND FALSE</when>
+        </choose>
+        <if test="q.filter.findingType != null and !q.filter.findingType.isBlank()">
+            AND f.finding_type = #{q.filter.findingType}
+        </if>
+        <if test="q.descriptionPattern != null">AND f.description ILIKE #{q.descriptionPattern} ESCAPE '!'</if>
+        <if test="q.filter.selectedFindings != null">
+            AND (f.version_id::text || ':' || f.finding_no::text) = ANY(string_to_array(#{q.selectedKeys}, ','))
+        </if>
+    </sql>
+
+    <!-- 快照的行号和唯一标识同时匹配才读取该条回复人，不能套用整份报告的最后回复人。 -->
+    <sql id="findingSignature">
+        LEFT JOIN LATERAL (
+            SELECT (v.data #> '{form,findings}') -> (f.finding_no - 1) AS line
+        ) signature ON signature.line ->> 'findingKey' = f.finding_key::text
+        <include refid="findingTiming"/>
+    </sql>
+
+    <sql id="findingColumns">
+        <include refid="snapshotColumns"/>,
+        f.finding_no AS "findingNo", f.finding_type AS "findingType", f.description, f.reply, i.content,
+        timing.is_late AS "findingOverdue",
+        CASE WHEN response.answered THEN response.first_answer END AS "firstAnsweredAt",
+        timing.deferred AS "findingDeferred",
+        response.expected_date AS "expectedDate", response.overdue_reason AS "overdueReason",
+        timing.past_expected AS "expectedDatePassed",
+        signature.line ->> 'replyAuthor' AS "replyAuthor", signature.line ->> 'answeredAt' AS "answeredAt"
+    </sql>
+
+    <sql id="findingOrder">
+        ORDER BY <include refid="reportSortKeys"/>, f.finding_no
+    </sql>
+
+    <select id="selectFindingKeys" resultType="cn.iocoder.yudao.module.quality.dal.postgresql.QualityQueryMapper$FindingKey">
+        SELECT f.version_id, f.finding_no
+        <include refid="keySource"/>
+        <include refid="findingJoin"/>
+        <if test="q.findingOverdueType != null"><include refid="findingSignature"/></if>
+        <include refid="findingFilters"/>
+        <include refid="findingOrder"/>
+    </select>
+
+    <select id="selectFindings" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="findingColumns"/>
+        <include refid="reportSource"/>
+        <include refid="findingJoin"/>
+        <if test="keys != null">
+            JOIN (VALUES
+                <foreach collection="keys" item="key" separator=",">(#{key.versionId}, #{key.findingNo})</foreach>
+            ) page_keys(version_id, finding_no)
+              ON page_keys.version_id = f.version_id AND page_keys.finding_no = f.finding_no
+        </if>
+        <include refid="progress"/>
+        <include refid="findingSignature"/>
+        <!-- item_id 可为空，审核内容缺失不能让一条发现从明细和导出中消失。 -->
+        LEFT JOIN quality_review_item i ON i.tenant_id = f.tenant_id AND i.version_id = f.version_id AND i.id = f.item_id
+        <include refid="findingFilters"/>
+        <include refid="findingOrder"/>
+    </select>
+
+    <select id="selectProjectPage" resultType="java.util.LinkedHashMap">
+        SELECT r.base_id AS "baseId",
+               string_agg(DISTINCT coalesce(v.data ->> 'platformName', '未分类'), '、'
+                          ORDER BY coalesce(v.data ->> 'platformName', '未分类')) AS "platformName",
+               count(*) AS "reportCount", sum(coalesce(jsonb_array_length(v.data #> '{form,findings}'), 0)) AS "findingCount"
+        <include refid="keySource"/>
+        <include refid="reportFilters"/>
+        GROUP BY r.base_id ORDER BY "baseId"
+    </select>
+
+    <!-- 在每个版本内分别汇总审核内容和发现项，避免两组明细同时展开造成重复计数。 -->
+    <sql id="factColumns">
+        counts.dts_count AS "dtsCount", counts.report_count AS "reportFindingCount",
+        counts.other_count AS "otherCount", items.dts, items.rep, items.folder, items.other
+    </sql>
+
+    <sql id="factSource">
+        <include refid="reportSource"/>
+        <include refid="progress"/>
+        CROSS JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE finding_type = 'DTS') AS dts_count,
+                   count(*) FILTER (WHERE finding_type = 'REPORT') AS report_count,
+                   count(*) FILTER (WHERE finding_type = 'OTHER') AS other_count
+            FROM quality_finding
+            WHERE tenant_id = r.tenant_id AND version_id = v.id
+        ) counts
+        CROSS JOIN LATERAL (
+            SELECT bool_or(item_type = 'DTS') AS dts, bool_or(item_type = 'REPORT') AS rep,
+                   bool_or(item_type = 'FOLDER') AS folder, bool_or(item_type = 'OTHER') AS other
+            FROM quality_review_item
+            WHERE tenant_id = r.tenant_id AND version_id = v.id
+        ) items
+        <include refid="reportFilters"/>
+    </sql>
+
+    <select id="selectAllReports" resultType="java.util.LinkedHashMap">
+        SELECT <include refid="reportColumns"/>, <include refid="factColumns"/>
+        <include refid="factSource"/>
+        ORDER BY <include refid="reportSortKeys"/>
+    </select>
+
+    <sql id="metrics">
+        count(*) FILTER (WHERE "replyStatus" IN ('待回复', '部分回复')) AS "openReportCount",
+        count(*) FILTER (WHERE "replyStatus" = '待回复') AS "pendingCount",
+        count(*) FILTER (WHERE "replyStatus" = '部分回复') AS "partialCount",
+        count(*) FILTER (WHERE "replyStatus" = '已回复') AS "answeredCount",
+        count(*) FILTER (WHERE "replyStatus" = '无需回复') AS "exemptCount",
+        count(*) FILTER (WHERE overdue) AS "overdueCount",
+        count(*) FILTER (WHERE deferred_pending > 0) AS "deferringReportCount",
+        count(*) FILTER (WHERE past_expected > 0) AS "pastExpectedReportCount",
+        count(*) FILTER (WHERE deferred_count > 0) AS "deferredReportCount",
+        count(*) FILTER (WHERE missing_delay > 0) AS "missingDelayReportCount",
+        count(*) AS "reportCount", count(*) FILTER (WHERE "findingCount" > 0) AS "withFindingCount",
+        count(DISTINCT "baseId") AS "projectCount", coalesce(sum("findingCount"), 0) AS "findingCount",
+        coalesce(sum("dtsCount"), 0) AS "dtsCount",
+        coalesce(sum("reportFindingCount"), 0) AS "reportFindingCount",
+        coalesce(sum("otherCount"), 0) AS "otherCount",
+        count(*) FILTER (WHERE dts) AS "dtsReports", count(*) FILTER (WHERE rep) AS "reportReports",
+        count(*) FILTER (WHERE folder) AS "folderReports", count(*) FILTER (WHERE other) AS "otherOnlyReports",
+        count(*) FILTER (WHERE folder OR other) AS "otherReports",
+        count(*) FILTER (WHERE "dtsCount" > 0) AS "dtsWith",
+        count(*) FILTER (WHERE "reportFindingCount" > 0) AS "reportWith",
+        count(*) FILTER (WHERE "otherCount" > 0) AS "otherWith"
+    </sql>
+
+    <sql id="dimension">
+        <choose>
+            <when test="q.filter.groupBy == 'PROJECT'">
+                r.base_id AS group_id, r.base_id AS group_label
+            </when>
+            <when test="q.filter.groupBy == 'SD'">
+                v.sd_user_id AS group_id, v.data ->> 'sdName' AS group_label
+            </when>
+            <when test="q.filter.groupBy == 'QC'">
+                v.qc_user_id AS group_id, v.data ->> 'qcName' AS group_label
+            </when>
+            <when test="q.filter.groupBy == 'MONTH'">
+                left(v.sent_date::text, 7) AS group_id, left(v.sent_date::text, 7) AS group_label
+            </when>
+            <otherwise>
+                v.data #>> '{form,platformCode}' AS group_id,
+                coalesce(v.data ->> 'platformName', '未分类') AS group_label
+            </otherwise>
+        </choose>
+    </sql>
+
+    <!-- 一次聚合同时得到总计、各分组和可选的趋势。不同平台下的项目在总计处重新去重。 -->
+    <select id="selectSummary" resultType="java.util.LinkedHashMap">
+        WITH facts AS (
+            SELECT <include refid="dimension"/>,
+                   r.base_id AS "baseId", progress.missing_delay, progress.deferred_count,
+                   progress.deferred_pending, progress.past_expected,
+                   progress.total AS "findingCount", a.state AS "replyStatus",
+                   <include refid="overdue"/> AS overdue, <include refid="factColumns"/>
+                   <if test="q.filter.includeTrend">
+                       <choose>
+                           <when test="q.daily">, v.sent_date::text AS period_key</when>
+                           <otherwise>, left(v.sent_date::text, 7) AS period_key</otherwise>
+                       </choose>
+                   </if>
+            <include refid="factSource"/>
+        )
+        SELECT group_id AS "groupKey", max(group_label) AS label, grouping(group_id) AS rolled_up,
+               <if test="q.filter.groupBy == 'PLATFORM_PROJECT'">
+                   "baseId" AS child_id, "baseId" AS child_label,
+               </if>
+               <if test="q.filter.includeTrend">period_key,</if>
+               <include refid="metrics"/>
+        FROM facts
+        GROUP BY GROUPING SETS (
+            (), (group_id)
+            <if test="q.filter.groupBy == 'PLATFORM_PROJECT'">, (group_id, "baseId")</if>
+            <if test="q.filter.includeTrend">, (period_key)</if>
+        )
+        ORDER BY "findingCount" DESC, group_id
+        <if test="q.filter.groupBy == 'PLATFORM_PROJECT'">, "baseId"</if>
+    </select>
+</mapper>
