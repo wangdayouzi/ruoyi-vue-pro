@@ -38,12 +38,18 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
 @Slf4j
 public class AiBraveWebSearchClient implements AiWebSearchClient {
 
+    /**
+     * 接口地址
+     */
     public static final String BASE_URL = "https://api.search.brave.com";
 
     /**
      * 网页的默认、最大返回条数：Brave 单次最多 20 条
      */
     private static final int DEFAULT_COUNT = 10;
+    /**
+     * 单次搜索的最大数量
+     */
     private static final int MAX_COUNT = 20;
 
     private final WebClient webClient;
@@ -111,7 +117,7 @@ public class AiBraveWebSearchClient implements AiWebSearchClient {
 
     private Mono<? extends Throwable> buildException(ClientResponse response) {
         return response.bodyToMono(String.class).defaultIfEmpty("").map(body -> {
-            log.error("[AiBraveWebSearchClient] 调用失败！状态码: [{}]，响应数据: [{}]", response.statusCode(), body);
+            log.error("[buildException][AiBraveWebSearchClient 调用失败！状态码({})，响应数据({})]", response.statusCode(), body);
             return new IllegalStateException(String.format("[AiBraveWebSearchClient] 调用失败！status = %s, body = %s",
                     response.statusCode().value(), StrUtil.maxLength(body, 500)));
         });

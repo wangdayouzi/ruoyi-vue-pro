@@ -11,8 +11,10 @@ import org.springframework.ai.openai.OpenAiImageOptions;
 import org.springframework.ai.stabilityai.StabilityAiImageModel;
 import org.springframework.ai.stabilityai.api.StabilityAiApi;
 
-import javax.swing.*;
-import java.awt.*;
+import javax.swing.ImageIcon;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import java.awt.BorderLayout;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -27,7 +29,7 @@ public class StabilityAiImageModelTests {
     );
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 Stability AI 密钥和图形界面，会真实生成图片并弹窗展示，手动执行")
     public void testCall() {
         // 准备参数
         ImageOptions options = OpenAiImageOptions.builder()
@@ -36,7 +38,7 @@ public class StabilityAiImageModelTests {
                 .build();
         ImagePrompt prompt = new ImagePrompt("great wall", options);
 
-        // 方法调用
+        // 调用
         ImageResponse response = imageModel.call(prompt);
         // 打印结果
         String b64Json = response.getResult().getOutput().getB64Json();

@@ -18,12 +18,15 @@ import cn.iocoder.yudao.module.oa.dal.redis.no.OaNoRedisDAO;
 import cn.iocoder.yudao.module.oa.enums.BpmModelConstants;
 import cn.iocoder.yudao.module.oa.enums.officialdoc.OaOfficialDocHandleStatusEnum;
 import cn.iocoder.yudao.module.oa.enums.officialdoc.OaOfficialDocReceiveTypeEnum;
+import cn.iocoder.yudao.module.system.api.dept.DeptApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,11 +55,15 @@ public class OaOfficialDocReceiveServiceImpl implements OaOfficialDocReceiveServ
     @Resource
     private AdminUserApi adminUserApi;
     @Resource
+    private DeptApi deptApi;
+    @Resource
     private BpmProcessInstanceApi processInstanceApi;
 
     @Override
     public Long createOfficialDocReceive(OaOfficialDocReceiveSaveReqVO reqVO) {
-        // 1. 生成收文单号并校验唯一
+        // 1.1 校验收文部门及主办人
+        validateOfficialDocReceive(reqVO);
+        // 1.2 生成收文单号并校验唯一
         String no = noRedisDAO.generate(OaNoRedisDAO.OFFICIAL_DOC_RECEIVE_NO_PREFIX);
         validateOfficialDocReceiveNoUnique(no);
 
@@ -117,6 +124,8 @@ public class OaOfficialDocReceiveServiceImpl implements OaOfficialDocReceiveServ
         validateOfficialDocReceiveOwner(receive, userId);
         // 1.3 仅未提交草稿允许修改
         validateOfficialDocReceiveDraft(receive);
+        // 1.4 校验收文部门及主办人
+        validateOfficialDocReceive(reqVO);
 
         // 2. 更新表单字段，不覆盖流程状态和归属
         OaOfficialDocReceiveDO updateObj = BeanUtils.toBean(reqVO, OaOfficialDocReceiveDO.class)
@@ -237,11 +246,27 @@ public class OaOfficialDocReceiveServiceImpl implements OaOfficialDocReceiveServ
     }
 
     /**
+     * 校验收文关联的部门及主办人
+     *
+     * @param reqVO 收文信息
+     */
+    @VisibleForTesting
+    void validateOfficialDocReceive(OaOfficialDocReceiveSaveReqVO reqVO) {
+        // 1. 校验收文部门
+        deptApi.validateDeptList(Collections.singleton(reqVO.getReceiveDeptId()));
+        // 2. 校验主办人，未选择时跳过
+        if (reqVO.getHandlerUserId() != null) {
+            adminUserApi.validateUser(reqVO.getHandlerUserId());
+        }
+    }
+
+    /**
      * 校验收文单据编号唯一
      *
      * @param no 单据编号
      */
-    private void validateOfficialDocReceiveNoUnique(String no) {
+    @VisibleForTesting
+    void validateOfficialDocReceiveNoUnique(String no) {
         if (officialDocReceiveMapper.selectByNo(no) != null) {
             throw exception(OFFICIAL_DOC_RECEIVE_NO_DUPLICATE);
         }
@@ -253,7 +278,8 @@ public class OaOfficialDocReceiveServiceImpl implements OaOfficialDocReceiveServ
      * @param id 公文收文编号
      * @return 公文收文
      */
-    private OaOfficialDocReceiveDO validateOfficialDocReceiveExists(Long id) {
+    @VisibleForTesting
+    OaOfficialDocReceiveDO validateOfficialDocReceiveExists(Long id) {
         OaOfficialDocReceiveDO receive = officialDocReceiveMapper.selectById(id);
         if (receive == null) {
             throw exception(OFFICIAL_DOC_NOT_EXISTS);
@@ -267,7 +293,8 @@ public class OaOfficialDocReceiveServiceImpl implements OaOfficialDocReceiveServ
      * @param receive 公文收文
      * @param userId 操作用户编号
      */
-    private void validateOfficialDocReceiveOwner(OaOfficialDocReceiveDO receive, Long userId) {
+    @VisibleForTesting
+    void validateOfficialDocReceiveOwner(OaOfficialDocReceiveDO receive, Long userId) {
         if (ObjUtil.notEqual(receive.getCreator(), userId.toString())) {
             throw exception(OFFICIAL_DOC_ACCESS_DENIED);
         }
@@ -278,7 +305,8 @@ public class OaOfficialDocReceiveServiceImpl implements OaOfficialDocReceiveServ
      *
      * @param receive 公文收文
      */
-    private void validateOfficialDocReceiveDraft(OaOfficialDocReceiveDO receive) {
+    @VisibleForTesting
+    void validateOfficialDocReceiveDraft(OaOfficialDocReceiveDO receive) {
         if (ObjUtil.notEqual(receive.getStatus(), BpmProcessInstanceStatusEnum.NOT_START.getStatus())) {
             throw exception(OFFICIAL_DOC_STATUS_INVALID);
         }

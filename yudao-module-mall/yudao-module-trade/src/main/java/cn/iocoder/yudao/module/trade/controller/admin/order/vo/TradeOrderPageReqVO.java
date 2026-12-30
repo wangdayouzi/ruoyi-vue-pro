@@ -4,8 +4,11 @@ import cn.iocoder.yudao.framework.common.enums.TerminalEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.validation.InEnum;
 import cn.iocoder.yudao.framework.common.validation.Mobile;
+import cn.iocoder.yudao.module.trade.enums.delivery.DeliveryTypeEnum;
 import cn.iocoder.yudao.module.trade.enums.order.TradeOrderStatusEnum;
+import cn.iocoder.yudao.module.trade.enums.order.TradeOrderTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -32,6 +35,7 @@ public class TradeOrderPageReqVO extends PageParam {
     private String userMobile;
 
     @Schema(description = "配送方式，参见 DeliveryTypeEnum 枚举", example = "1")
+    @InEnum(value = DeliveryTypeEnum.class, message = "配送方式必须是 {value}")
     private Integer deliveryType;
 
     @Schema(description = "发货物流公司编号", example = "1")
@@ -44,6 +48,7 @@ public class TradeOrderPageReqVO extends PageParam {
     private String pickUpVerifyCode;
 
     @Schema(description = "订单类型，参见 TradeOrderTypeEnum 枚举", example = "1")
+    @InEnum(value = TradeOrderTypeEnum.class, message = "订单类型必须是 {value}")
     private Integer type;
 
     @Schema(description = "订单状态，参见 TradeOrderStatusEnum 枚举", example = "10")
@@ -55,6 +60,7 @@ public class TradeOrderPageReqVO extends PageParam {
 
     @Schema(description = "创建时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "创建时间范围格式不正确")
     private LocalDateTime[] createTime;
 
     @Schema(description = "订单来源，参见 TerminalEnum 枚举", example = "10")

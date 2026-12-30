@@ -30,10 +30,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition;
 import org.springframework.beans.factory.support.SimpleBeanDefinitionRegistry;
 import org.springframework.context.annotation.AnnotationBeanNameGenerator;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static cn.iocoder.yudao.module.bpm.framework.flowable.core.enums.BpmnModelConstants.START_USER_NODE_ID;
 import static org.junit.jupiter.api.Assertions.*;
@@ -79,8 +81,6 @@ public class BpmProcessLifecycleFlowableTest extends BaseFlowableUnitTest {
         deploymentIds.forEach(id -> repositoryService.deleteDeployment(id, true));
     }
 
-    // ========== 任务创建后的自动处理 ==========
-
     @Test
     public void testProcessTaskCreated_assignEmptyApprove() {
         // 准备参数：人工审批，计算不到审批人时自动通过
@@ -113,8 +113,6 @@ public class BpmProcessLifecycleFlowableTest extends BaseFlowableUnitTest {
         verify(messageService, never()).sendMessageWhenTaskAssigned(any());
     }
 
-    // ========== 任务分配后的自动处理 ==========
-
     @Test
     public void testProcessTaskAssigned_startUserNodeAutoApprove() {
         // 准备参数
@@ -142,7 +140,7 @@ public class BpmProcessLifecycleFlowableTest extends BaseFlowableUnitTest {
                 BpmReasonEnum.ASSIGN_START_USER_APPROVE_WHEN_SKIP.getReason());
         assertProcessInstanceStatus(processInstanceId, BpmProcessInstanceStatusEnum.APPROVE.getStatus());
 
-        // 调用 + 断言：发起人 2 ≠ 审批人 1，正常待审批并发送待办通知
+        // 调用，并断言：发起人 2 ≠ 审批人 1，正常待审批并发送待办通知
         String otherProcessInstanceId = startProcessInstance("startUserSkip", 2L);
         Task task = getRunningTask(otherProcessInstanceId);
         assertEquals("1", task.getAssignee());
@@ -169,6 +167,26 @@ public class BpmProcessLifecycleFlowableTest extends BaseFlowableUnitTest {
     }
 
     @Test
+    public void testProcessTaskAssigned_startUserTransferDeptLeaderInNewTransaction() {
+        // 准备参数：审批人与发起人相同时转交部门负责人；发起人 1 的部门负责人为 2
+        deploy("bpmn/lifecycle/start-user-transfer-dept-leader.bpmn20.xml");
+        when(adminUserApi.getUser(1L)).thenReturn(new AdminUserRespDTO().setId(1L).setNickname("用户1").setDeptId(10L));
+        when(deptApi.getDept(10L)).thenReturn(new DeptRespDTO().setId(10L).setLeaderUserId(2L));
+        // mock 方法：转交时会校验目标用户 2，借此记录转交所在的事务是否为新开启的事务
+        AtomicReference<Boolean> transferInNewTransaction = new AtomicReference<>();
+        when(adminUserApi.getUser(2L)).thenAnswer(invocation -> {
+            transferInNewTransaction.set(TransactionAspectSupport.currentTransactionStatus().isNewTransaction());
+            return new AdminUserRespDTO().setId(2L).setNickname("用户2");
+        });
+
+        // 调用
+        String processInstanceId = startProcessInstance("startUserTransferDeptLeader", 1L);
+        // 断言：外层事务提交后，转交在独立的新事务中执行，不加入已提交的外层事务
+        assertEquals(Boolean.TRUE, transferInNewTransaction.get());
+        assertEquals("2", getRunningTask(processInstanceId).getAssignee());
+    }
+
+    @Test
     public void testProcessTaskAssigned_startUserDeptLeaderNotFound() {
         // 准备参数：审批人与发起人相同时转交部门负责人；发起人 1 的部门没有负责人
         deploy("bpmn/lifecycle/start-user-transfer-dept-leader.bpmn20.xml");
@@ -182,8 +200,6 @@ public class BpmProcessLifecycleFlowableTest extends BaseFlowableUnitTest {
                 BpmReasonEnum.ASSIGN_START_USER_APPROVE_WHEN_DEPT_LEADER_NOT_FOUND.getReason());
         assertProcessInstanceStatus(processInstanceId, BpmProcessInstanceStatusEnum.APPROVE.getStatus());
     }
-
-    // ========== 子流程发起 ==========
 
     @Test
     public void testCallActivity_startUserAndTitle() {
@@ -210,8 +226,6 @@ public class BpmProcessLifecycleFlowableTest extends BaseFlowableUnitTest {
         assertEquals("task", childTask.getTaskDefinitionKey());
         assertEquals("子流程审批", childTask.getName());
     }
-
-    // ========== 私有方法 ==========
 
     private void deploy(String resource) {
         deploymentIds.add(repositoryService.createDeployment().addClasspathResource(resource).deploy().getId());
@@ -250,9 +264,10 @@ public class BpmProcessLifecycleFlowableTest extends BaseFlowableUnitTest {
 
     @Test
     public void testCallActivity_delegateExpressionBeanName() {
-        // 断言：BPMN 中的 DELEGATE_EXPRESSION，与组件扫描的默认 Bean 名称一致，不受包路径影响
+        // 调用
         String beanName = AnnotationBeanNameGenerator.INSTANCE.generateBeanName(
                 new AnnotatedGenericBeanDefinition(BpmCallActivityListener.class), new SimpleBeanDefinitionRegistry());
+        // 断言：BPMN 中的 DELEGATE_EXPRESSION，与组件扫描的默认 Bean 名称一致，不受包路径影响
         assertEquals("${" + beanName + "}", BpmCallActivityListener.DELEGATE_EXPRESSION);
     }
 

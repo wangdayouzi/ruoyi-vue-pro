@@ -6,6 +6,7 @@ import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.collection.CollectionUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.mybatis.core.util.JdbcUtils;
 import cn.iocoder.yudao.module.ai.controller.admin.knowledge.vo.knowledge.AiKnowledgePageReqVO;
 import cn.iocoder.yudao.module.ai.controller.admin.knowledge.vo.knowledge.AiKnowledgeSaveReqVO;
 import cn.iocoder.yudao.module.ai.controller.admin.knowledge.vo.knowledge.AiKnowledgeUpdateSearchConfigReqVO;
@@ -23,10 +24,12 @@ import cn.iocoder.yudao.module.ai.service.model.AiModelService;
 import cn.iocoder.yudao.module.ai.util.AiCommonUtils;
 import cn.iocoder.yudao.module.ai.util.AiKnowledgeUtils;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -42,6 +45,7 @@ import static cn.iocoder.yudao.module.ai.enums.ErrorCodeConstants.*;
  * @author xiaoxin
  */
 @Service
+@Validated
 @Slf4j
 public class AiKnowledgeServiceImpl implements AiKnowledgeService {
 
@@ -53,14 +57,15 @@ public class AiKnowledgeServiceImpl implements AiKnowledgeService {
     @Resource
     private AiKnowledgeDocumentService knowledgeDocumentService;
     @Resource
-    private AiKnowledgeKeywordIndexer knowledgeKeywordIndexer;
-    @Resource
     private AiKnowledgeIndexService knowledgeIndexService;
     @Resource
     private AiKnowledgeDocumentImageService knowledgeDocumentImageService;
     @Resource
     @Lazy // 延迟加载，避免循环依赖
     private AiAgentService agentService;
+
+    @Resource
+    private AiKnowledgeKeywordIndexer knowledgeKeywordIndexer;
 
     // ========== 我的 ==========
 
@@ -73,6 +78,7 @@ public class AiKnowledgeServiceImpl implements AiKnowledgeService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateKnowledgeMy(AiKnowledgeSaveReqVO updateReqVO, Long userId) {
         // 1. 校验：本人的库；配置合法
         AiKnowledgeDO oldKnowledge = validateKnowledgeOwned(updateReqVO.getId(), userId);
@@ -83,16 +89,19 @@ public class AiKnowledgeServiceImpl implements AiKnowledgeService {
         knowledgeMapper.updateNullableFields(updateObj);
 
         // 3. 更换向量模型：重建所有向量（含全文索引）；检索模式切换到含全文：重建全文索引
+        // 特殊：事务提交后再触发，避免异步线程读到旧配置，或回滚后仍然重建
         boolean embeddingChanged = ObjUtil.notEqual(oldKnowledge.getEmbeddingModelId(), updateObj.getEmbeddingModelId());
         if (embeddingChanged) {
-            knowledgeIndexService.reindexKnowledgeChunkByKnowledgeIdAsync(updateObj.getId(), oldKnowledge.getEmbeddingModelId());
+            JdbcUtils.executeAfterCommit(() -> knowledgeIndexService.reindexKnowledgeChunkByKnowledgeIdAsync(
+                    updateObj.getId(), oldKnowledge.getEmbeddingModelId()));
         } else if (ObjUtil.notEqual(oldKnowledge.getRetrievalMode(), updateObj.getRetrievalMode())
                 && !AiKnowledgeRetrievalModeEnum.VECTOR.getValue().equals(updateObj.getRetrievalMode())) {
-            knowledgeIndexService.rebuildKnowledgeKeywordIndexAsync(updateObj.getId());
+            JdbcUtils.executeAfterCommit(() -> knowledgeIndexService.rebuildKnowledgeKeywordIndexAsync(updateObj.getId()));
         }
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateKnowledgeSearchConfigMy(AiKnowledgeUpdateSearchConfigReqVO reqVO, Long userId) {
         // 1.1 校验是本人的库
         AiKnowledgeDO knowledge = validateKnowledgeOwned(reqVO.getId(), userId);
@@ -215,7 +224,8 @@ public class AiKnowledgeServiceImpl implements AiKnowledgeService {
     /**
      * 开启图片文字识别（且提取图片）时，必须选择启用的 OCR 模型
      */
-    private void validateOcrModel(AiKnowledgeDO.ParseConfig parseConfig, Long ocrModelId) {
+    @VisibleForTesting
+    void validateOcrModel(AiKnowledgeDO.ParseConfig parseConfig, Long ocrModelId) {
         if (!Boolean.TRUE.equals(parseConfig.getImageOcrEnabled()) || Boolean.FALSE.equals(parseConfig.getImageExtractEnabled())) {
             return;
         }
@@ -231,6 +241,7 @@ public class AiKnowledgeServiceImpl implements AiKnowledgeService {
     /**
      * 检索配置校验：候选数不得小于 Top K
      */
+    @VisibleForTesting
     static void validateSearchConfig(AiKnowledgeDO.SearchConfig config) {
         if (config.getTopK() != null && config.getRecallCandidateCount() != null
                 && config.getRecallCandidateCount() < config.getTopK()) {
@@ -296,7 +307,7 @@ public class AiKnowledgeServiceImpl implements AiKnowledgeService {
         AiKnowledgeDO knowledge = validateKnowledgeExists(id);
         // 上架前提：知识库启用，且至少有一份处理完成的文档；下架不受限
         if (Boolean.TRUE.equals(publicStatus)
-                && (!CommonStatusEnum.isEnable(knowledge.getStatus()) || knowledgeDocumentService.getKnowledgeDocumentCountByCompleted(id) <= 0)) {
+                && (CommonStatusEnum.isDisable(knowledge.getStatus()) || knowledgeDocumentService.getKnowledgeDocumentCountByCompleted(id) <= 0)) {
             throw exception(KNOWLEDGE_PUBLIC_NEED_COMPLETED_DOCUMENT);
         }
         knowledgeMapper.updateById(new AiKnowledgeDO().setId(id).setPublicStatus(publicStatus));
@@ -320,7 +331,8 @@ public class AiKnowledgeServiceImpl implements AiKnowledgeService {
     /**
      * 逐个校验知识库存在且满足条件；不满足时抛出资源不可用
      */
-    private void validateKnowledgeList(Collection<Long> ids, Predicate<AiKnowledgeDO> predicate) {
+    @VisibleForTesting
+    void validateKnowledgeList(Collection<Long> ids, Predicate<AiKnowledgeDO> predicate) {
         if (CollUtil.isEmpty(ids)) {
             return;
         }

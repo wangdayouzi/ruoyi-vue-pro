@@ -14,15 +14,20 @@ import cn.iocoder.yudao.module.mes.service.wm.materialstock.MesWmMaterialStockSe
 import cn.iocoder.yudao.module.mes.service.wm.stocktaking.plan.MesWmStockTakingPlanService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
+import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.mes.enums.ErrorCodeConstants.*;
 
 /**
@@ -201,6 +206,21 @@ public class MesWmStockTakingTaskServiceImpl implements MesWmStockTakingTaskServ
         return stockTakingTaskMapper.selectPage(pageReqVO);
     }
 
+    @Override
+    public Set<Long> getFrozenMaterialStockIds(Collection<Long> materialStockIds) {
+        List<MesWmStockTakingTaskLineDO> lines = stockTakingTaskLineService
+                .getStockTakingTaskLineListByMaterialStockIds(materialStockIds);
+        if (CollUtil.isEmpty(lines)) {
+            return Collections.emptySet();
+        }
+        List<MesWmStockTakingTaskDO> tasks = stockTakingTaskMapper.selectListByIdsAndFrozenAndStatus(
+                convertSet(lines, MesWmStockTakingTaskLineDO::getTaskId), true,
+                MesWmStockTakingTaskStatusEnum.APPROVING.getStatus());
+        Set<Long> taskIds = convertSet(tasks, MesWmStockTakingTaskDO::getId);
+        return convertSet(lines, MesWmStockTakingTaskLineDO::getMaterialStockId,
+                line -> taskIds.contains(line.getTaskId()));
+    }
+
     /**
      * 冻结或解冻盘点任务行关联的库存台账
      */
@@ -216,7 +236,8 @@ public class MesWmStockTakingTaskServiceImpl implements MesWmStockTakingTaskServ
     /**
      * 校验盘点任务编码唯一
      */
-    private void validateStockTakingTaskCodeUnique(Long id, String code) {
+    @VisibleForTesting
+    void validateStockTakingTaskCodeUnique(Long id, String code) {
         MesWmStockTakingTaskDO task = stockTakingTaskMapper.selectByCode(code);
         if (task == null) {
             return;

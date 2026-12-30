@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.mes.enums.wm.MesWmReturnIssueStatusEnum;
 import cn.iocoder.yudao.module.mes.enums.wm.MesWmReturnIssueTypeEnum;
 import cn.iocoder.yudao.module.mes.service.md.item.MesMdItemService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -59,8 +60,9 @@ public class MesWmReturnIssueLineServiceImpl implements MesWmReturnIssueLineServ
     @Override
     public void updateReturnIssueLine(MesWmReturnIssueLineSaveReqVO updateReqVO) {
         // 校验存在
-        validateReturnIssueLineExists(updateReqVO.getId());
+        MesWmReturnIssueLineDO line = validateReturnIssueLineExists(updateReqVO.getId());
         // 校验数据
+        updateReqVO.setIssueId(line.getIssueId()); // 不允许更换退料单
         MesWmReturnIssueDO issue = validateReturnIssueLineSaveData(updateReqVO);
 
         // 更新
@@ -113,7 +115,8 @@ public class MesWmReturnIssueLineServiceImpl implements MesWmReturnIssueLineServ
     /**
      * 校验保存时的关联数据
      */
-    private MesWmReturnIssueDO validateReturnIssueLineSaveData(MesWmReturnIssueLineSaveReqVO reqVO) {
+    @VisibleForTesting
+    MesWmReturnIssueDO validateReturnIssueLineSaveData(MesWmReturnIssueLineSaveReqVO reqVO) {
         // 校验父数据存在 + 草稿状态
         MesWmReturnIssueDO issue = issueService.validateReturnIssueExistsAndPrepare(reqVO.getIssueId());
         // 校验物料存在

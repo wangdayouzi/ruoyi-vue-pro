@@ -1,7 +1,9 @@
 package cn.iocoder.yudao.module.mes.service.pro.feedback;
 
 import cn.hutool.core.collection.ListUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
+import cn.iocoder.yudao.module.mes.controller.admin.pro.feedback.vo.MesProFeedbackSaveReqVO;
 import cn.iocoder.yudao.module.mes.dal.dataobject.pro.feedback.MesProFeedbackDO;
 import cn.iocoder.yudao.module.mes.dal.dataobject.pro.route.MesProRouteProcessDO;
 import cn.iocoder.yudao.module.mes.dal.dataobject.wm.productproduce.MesWmProductProduceDO;
@@ -63,7 +65,44 @@ public class MesProFeedbackServiceImplTest extends BaseDbUnitTest {
     @MockitoBean
     private MesWmProductProduceLineService produceLineService;
 
-    // ==================== updateFeedbackWhenIpqcFinish 测试 ====================
+    @Test
+    public void testCreateFeedback_workstationDisable() {
+        // 准备参数
+        Long workstationId = randomLongId();
+        MesProFeedbackSaveReqVO reqVO = new MesProFeedbackSaveReqVO().setWorkstationId(workstationId);
+        // mock 方法（工作站已停用）
+        ServiceException disableException = new ServiceException(1, "工作站已停用");
+        when(workstationService.validateWorkstationExistsAndEnable(workstationId)).thenThrow(disableException);
+
+        // 调用，并断言异常
+        assertSame(disableException,
+                assertThrows(ServiceException.class, () -> feedbackService.createFeedback(reqVO)));
+        // 断言：没有新增
+        assertEquals(0, feedbackMapper.selectCount());
+    }
+
+    @Test
+    public void testUpdateFeedback_workstationDisable() {
+        // mock 数据（草稿状态的报工单，原来就使用该工作站）
+        Long workstationId = randomLongId();
+        MesProFeedbackDO feedback = randomPojo(MesProFeedbackDO.class, o -> {
+            o.setStatus(MesProFeedbackStatusEnum.PREPARE.getStatus());
+            o.setWorkstationId(workstationId);
+        });
+        feedbackMapper.insert(feedback);
+        // 准备参数：工作站不变，只改备注
+        MesProFeedbackSaveReqVO reqVO = new MesProFeedbackSaveReqVO().setId(feedback.getId())
+                .setWorkstationId(workstationId).setRemark("修改备注");
+        // mock 方法（工作站已停用）
+        ServiceException disableException = new ServiceException(1, "工作站已停用");
+        when(workstationService.validateWorkstationExistsAndEnable(workstationId)).thenThrow(disableException);
+
+        // 调用，并断言异常
+        assertSame(disableException,
+                assertThrows(ServiceException.class, () -> feedbackService.updateFeedback(reqVO)));
+        // 断言：备注没有被修改
+        assertEquals(feedback.getRemark(), feedbackMapper.selectById(feedback.getId()).getRemark());
+    }
 
     @Test
     public void testUpdateFeedbackWhenIpqcFinish_success_withUnqualified() {
@@ -99,7 +138,7 @@ public class MesProFeedbackServiceImplTest extends BaseDbUnitTest {
         // 调用
         feedbackService.updateFeedbackWhenIpqcFinish(feedback.getId(), sourceLineId,
                 qualifiedQty, unqualifiedQty, laborScrapQty, materialScrapQty, otherScrapQty);
-        // 断言 1：调用了 splitPendingAndFinishProduce
+        // 断言：1：调用了 splitPendingAndFinishProduce
         verify(productProduceService).splitPendingAndFinishProduce(
                 eq(feedback.getId()), eq(sourceLineId), eq(qualifiedQty), eq(unqualifiedQty));
         // 断言 2：报工单状态更新为已完成
@@ -144,7 +183,7 @@ public class MesProFeedbackServiceImplTest extends BaseDbUnitTest {
         feedbackService.updateFeedbackWhenIpqcFinish(feedback.getId(), randomLongId(),
                 BigDecimal.valueOf(50), BigDecimal.ZERO,
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
-        // 断言 1：报工单状态为已完成
+        // 断言：1：报工单状态为已完成
         MesProFeedbackDO updatedFeedback = feedbackMapper.selectById(feedback.getId());
         assertEquals(MesProFeedbackStatusEnum.FINISHED.getStatus(), updatedFeedback.getStatus());
         // 断言 2：合格品数量正确，不合格品和废品为 0
@@ -207,8 +246,6 @@ public class MesProFeedbackServiceImplTest extends BaseDbUnitTest {
         verify(workOrderService, never()).updateWorkOrderQuantityProducedIncr(anyLong(), any());
     }
 
-    // ==================== approveFeedback 测试 ====================
-
     @Test
     public void testApproveFeedback_keyNonCheck_success() {
         // 准备参数
@@ -246,7 +283,7 @@ public class MesProFeedbackServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         boolean result = feedbackService.approveFeedback(feedback.getId());
-        // 断言 1：返回 true（已完成）
+        // 断言：1：返回 true（已完成）
         assertTrue(result);
         // 断言 2：状态为已完成，uncheckQuantity 清零
         MesProFeedbackDO updated = feedbackMapper.selectById(feedback.getId());
@@ -285,7 +322,7 @@ public class MesProFeedbackServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         boolean result = feedbackService.approveFeedback(feedback.getId());
-        // 断言 1：返回 false（待检验）
+        // 断言：1：返回 false（待检验）
         assertFalse(result);
         // 断言 2：状态为待检验
         MesProFeedbackDO updated = feedbackMapper.selectById(feedback.getId());
@@ -321,7 +358,7 @@ public class MesProFeedbackServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         boolean result = feedbackService.approveFeedback(feedback.getId());
-        // 断言 1：返回 true（已完成）
+        // 断言：1：返回 true（已完成）
         assertTrue(result);
         // 断言 2：状态为已完成
         MesProFeedbackDO updated = feedbackMapper.selectById(feedback.getId());
@@ -387,7 +424,7 @@ public class MesProFeedbackServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         boolean result = feedbackService.approveFeedback(feedback.getId());
-        // 断言 1：返回 true（直接完成，不走 UNCHECK）
+        // 断言：1：返回 true（直接完成，不走 UNCHECK）
         assertTrue(result);
         // 断言 2：状态为已完成，uncheckQuantity 被清零
         MesProFeedbackDO updated = feedbackMapper.selectById(feedback.getId());

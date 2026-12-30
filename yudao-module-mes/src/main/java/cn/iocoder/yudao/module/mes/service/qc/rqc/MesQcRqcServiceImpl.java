@@ -24,6 +24,7 @@ import cn.iocoder.yudao.module.mes.service.wm.returnsales.MesWmReturnSalesLineSe
 import cn.iocoder.yudao.module.mes.util.MesQcDefectUtils;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,22 +54,17 @@ public class MesQcRqcServiceImpl implements MesQcRqcService {
     @Resource
     private MesQcRqcLineService rqcLineService;
     @Resource
-    @Lazy
     private MesMdItemService itemService;
     @Resource
     @Lazy // 延迟加载，避免循环依赖
     private MesQcDefectRecordService defectRecordService;
     @Resource
-    @Lazy
     private MesWmReturnIssueLineService returnIssueLineService;
     @Resource
-    @Lazy
     private MesWmReturnSalesLineService returnSalesLineService;
     @Resource
-    @Lazy
     private MesWmReturnIssueService returnIssueService;
     @Resource
-    @Lazy
     private MesWmReturnSalesService returnSalesService;
     @Resource
     @Lazy // 延迟加载，避免循环依赖
@@ -81,7 +77,7 @@ public class MesQcRqcServiceImpl implements MesQcRqcService {
     @Transactional(rollbackFor = Exception.class)
     public Long createRqc(MesQcRqcSaveReqVO createReqVO) {
         // 1.1 校验数据
-        validateRqcSaveData(createReqVO);
+        validateRqcSaveData(createReqVO, null);
         // 1.2 根据物料 + 检验类型自动匹配模板
         MesQcTemplateItemDO templateItem = templateItemService.getRequiredTemplateByItemIdAndType(
                 createReqVO.getItemId(), createReqVO.getType());
@@ -105,9 +101,9 @@ public class MesQcRqcServiceImpl implements MesQcRqcService {
     @Override
     public void updateRqc(MesQcRqcSaveReqVO updateReqVO) {
         // 1.1 校验存在 + 草稿状态
-        validateRqcStatusPrepare(updateReqVO.getId());
+        MesQcRqcDO rqc = validateRqcStatusPrepare(updateReqVO.getId());
         // 1.2 校验数据
-        validateRqcSaveData(updateReqVO);
+        validateRqcSaveData(updateReqVO, rqc);
 
         // 2. 更新
         MesQcRqcDO updateObj = BeanUtils.toBean(updateReqVO, MesQcRqcDO.class);
@@ -118,13 +114,27 @@ public class MesQcRqcServiceImpl implements MesQcRqcService {
     }
 
     /**
-     * 校验退货检验单的保存数据：编码唯一，物料、检测人员存在
+     * 校验退货检验单的保存数据：编码唯一，物料存在且启用，检测人员存在
+     *
+     * 物料由来源单据带入时，只校验存在，避免停用后无法完成既有单据
+     *
+     * @param reqVO 保存信息
+     * @param rqc 已有的退货检验单，新增时为空
      */
-    private void validateRqcSaveData(MesQcRqcSaveReqVO reqVO) {
+    @VisibleForTesting
+    void validateRqcSaveData(MesQcRqcSaveReqVO reqVO, MesQcRqcDO rqc) {
         // 校验编号唯一
         validateRqcCodeUnique(reqVO.getId(), reqVO.getCode());
-        // 校验物料、检测人员存在
-        itemService.validateItemExists(reqVO.getItemId());
+        // 校验物料
+        boolean fromSource = rqc == null
+                ? !ObjUtil.hasNull(reqVO.getSourceDocType(), reqVO.getSourceDocId())
+                : !ObjUtil.hasNull(rqc.getSourceDocType(), rqc.getSourceDocId());
+        if (fromSource) {
+            itemService.validateItemExists(reqVO.getItemId());
+        } else {
+            itemService.validateItemExistsAndEnable(reqVO.getItemId());
+        }
+        // 校验检测人员存在
         adminUserApi.validateUser(reqVO.getInspectorUserId());
     }
 
@@ -221,7 +231,8 @@ public class MesQcRqcServiceImpl implements MesQcRqcService {
      * @param id 退货检验单 ID
      * @return 退货检验单
      */
-    private MesQcRqcDO validateRqcStatusPrepare(Long id) {
+    @VisibleForTesting
+    MesQcRqcDO validateRqcStatusPrepare(Long id) {
         MesQcRqcDO rqc = validateRqcExists(id);
         if (ObjUtil.notEqual(rqc.getStatus(), MesQcStatusEnum.DRAFT.getStatus())) {
             throw exception(QC_RQC_NOT_PREPARE);
@@ -232,7 +243,8 @@ public class MesQcRqcServiceImpl implements MesQcRqcService {
     /**
      * 校验退货检验单（RQC）编码唯一
      */
-    private void validateRqcCodeUnique(Long id, String code) {
+    @VisibleForTesting
+    void validateRqcCodeUnique(Long id, String code) {
         MesQcRqcDO rqc = rqcMapper.selectByCode(code);
         if (rqc == null) {
             return;
@@ -250,14 +262,15 @@ public class MesQcRqcServiceImpl implements MesQcRqcService {
     /**
      * 根据来源单据类型 + 来源单据 ID，推导来源单据编码
      */
-    private String validateAndGetSourceDocCode(Integer sourceDocType, Long sourceDocId) {
+    @VisibleForTesting
+    String validateAndGetSourceDocCode(Integer sourceDocType, Long sourceDocId) {
         if (sourceDocType == null || sourceDocId == null) {
             return null;
         }
         if (Objects.equals(sourceDocType, MesBizTypeConstants.WM_RETURN_ISSUE)) {
-            return returnIssueService.getReturnIssue(sourceDocId).getCode();
+            return returnIssueService.validateReturnIssueExists(sourceDocId).getCode();
         } else if (Objects.equals(sourceDocType, MesBizTypeConstants.WM_RETURN_SALES)) {
-            return returnSalesService.getReturnSales(sourceDocId).getCode();
+            return returnSalesService.validateReturnSalesExists(sourceDocId).getCode();
         }
         return null;
     }

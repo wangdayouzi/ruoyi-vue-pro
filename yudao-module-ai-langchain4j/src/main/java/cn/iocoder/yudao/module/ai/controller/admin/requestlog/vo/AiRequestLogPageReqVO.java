@@ -2,9 +2,11 @@ package cn.iocoder.yudao.module.ai.controller.admin.requestlog.vo;
 
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.validation.InEnum;
+import cn.iocoder.yudao.module.ai.enums.model.AiPlatformEnum;
 import cn.iocoder.yudao.module.ai.enums.requestlog.AiRequestLogBizTypeEnum;
 import cn.iocoder.yudao.module.ai.enums.requestlog.AiRequestLogStatusEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -22,7 +24,7 @@ public class AiRequestLogPageReqVO extends PageParam {
     @Schema(description = "用户编号", example = "1024")
     private Long userId;
 
-    @Schema(description = "业务类型", example = "1")
+    @Schema(description = "业务类型，参见 AiRequestLogBizTypeEnum 枚举", example = "1")
     @InEnum(value = AiRequestLogBizTypeEnum.class, message = "业务类型必须是 {value}")
     private Integer bizType;
 
@@ -32,7 +34,8 @@ public class AiRequestLogPageReqVO extends PageParam {
     @Schema(description = "会话编号", example = "1024")
     private Long sessionId;
 
-    @Schema(description = "平台", example = "ALIBABA")
+    @Schema(description = "平台，参见 AiPlatformEnum 枚举", example = "ALIBABA")
+    @InEnum(value = AiPlatformEnum.class, message = "平台必须是 {value}")
     private String platform;
 
     @Schema(description = "模型编号", example = "2048")
@@ -41,12 +44,13 @@ public class AiRequestLogPageReqVO extends PageParam {
     @Schema(description = "模型标识，模糊匹配", example = "qwen-plus")
     private String model;
 
-    @Schema(description = "状态", example = "20")
+    @Schema(description = "状态，参见 AiRequestLogStatusEnum 枚举", example = "20")
     @InEnum(value = AiRequestLogStatusEnum.class, message = "状态必须是 {value}")
     private Integer status;
 
     @Schema(description = "开始时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "开始时间范围格式不正确")
     private LocalDateTime[] beginTime;
 
 }

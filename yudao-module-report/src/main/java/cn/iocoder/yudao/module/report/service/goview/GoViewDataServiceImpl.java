@@ -20,6 +20,7 @@ import com.alibaba.druid.wall.WallProvider;
 import com.alibaba.druid.wall.spi.MySqlWallProvider;
 import com.alibaba.druid.wall.spi.PGWallProvider;
 import com.baomidou.dynamic.datasource.tx.TransactionContext;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Maps;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -82,7 +83,13 @@ public class GoViewDataServiceImpl implements GoViewDataService {
      */
     static final int MAX_SQL_LENGTH = 100000;
 
+    /**
+     * 开启只读事务的 SQL：先设置下一个事务为只读
+     */
     static final String SET_TRANSACTION_READ_ONLY_SQL = "SET TRANSACTION READ ONLY";
+    /**
+     * 开启只读事务的 SQL：直接开启只读事务
+     */
     static final String START_TRANSACTION_READ_ONLY_SQL = "START TRANSACTION READ ONLY";
     /**
      * MySQL 驱动的 setMaxRows 通过会话变量 SQL_SELECT_LIMIT 实现，查询后需要复原，避免影响连接池中该连接的后续查询
@@ -114,7 +121,13 @@ public class GoViewDataServiceImpl implements GoViewDataService {
             "lo_import", "lo_export", "pg_file_write", "pg_file_unlink", "pg_file_rename",
             "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf");
 
+    /**
+     * MySQL 的 SQL 防火墙
+     */
     private static final WallProvider MYSQL_WALL_PROVIDER = initWallProvider(new MySqlWallProvider());
+    /**
+     * PostgreSQL 的 SQL 防火墙
+     */
     private static final WallProvider POSTGRESQL_WALL_PROVIDER = initWallProvider(new PGWallProvider());
 
     @Resource
@@ -185,6 +198,7 @@ public class GoViewDataServiceImpl implements GoViewDataService {
      * @param dbType 数据库类型
      * @return 实际执行的 SQL
      */
+    @VisibleForTesting
     static String validateSql(String sql, DbType dbType) {
         if (StrUtil.length(sql) > MAX_SQL_LENGTH) {
             throw exception(GO_VIEW_SQL_INVALID, "长度不能超过 " + MAX_SQL_LENGTH);
@@ -218,7 +232,8 @@ public class GoViewDataServiceImpl implements GoViewDataService {
      * 2. 赋值（:=）：MySQL、MariaDB 的用户变量赋值，回滚后仍保留在连接池的连接上
      * 3. 禁止的函数调用（包括整个 dblink_* 系列）：函数名（包括 schema 限定、加引号）后接左括号；防火墙、AST 访问器会遗漏部分位置，例如说窗口 frame 的起止表达式
      */
-    private static void validateTokens(String sql, DbType dbType, Set<String> denyFunctions) {
+    @VisibleForTesting
+    static void validateTokens(String sql, DbType dbType, Set<String> denyFunctions) {
         Lexer lexer = SQLParserUtils.createLexer(sql, dbType);
         lexer.config(SQLParserFeature.SkipComments, false);
         try {

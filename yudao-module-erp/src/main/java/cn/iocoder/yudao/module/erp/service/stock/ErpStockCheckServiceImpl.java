@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.erp.enums.stock.ErpStockRecordBizTypeEnum;
 import cn.iocoder.yudao.module.erp.service.product.ErpProductService;
 import cn.iocoder.yudao.module.erp.service.stock.bo.ErpStockRecordCreateReqBO;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -92,7 +93,7 @@ public class ErpStockCheckServiceImpl implements ErpStockCheckService {
         // 2.1 更新盘点单
         ErpStockCheckDO updateObj = BeanUtils.toBean(updateReqVO, ErpStockCheckDO.class, in -> in
                 .setTotalCount(getSumValue(stockCheckItems, ErpStockCheckItemDO::getCount, BigDecimal::add))
-                .setTotalPrice(getSumValue(stockCheckItems, ErpStockCheckItemDO::getTotalPrice, BigDecimal::add)));
+                .setTotalPrice(getSumValue(stockCheckItems, ErpStockCheckItemDO::getTotalPrice, BigDecimal::add, BigDecimal.ZERO)));
         stockCheckMapper.updateById(updateObj);
         // 2.2 更新盘点单项
         updateStockCheckItemList(updateReqVO.getId(), stockCheckItems);
@@ -144,7 +145,8 @@ public class ErpStockCheckServiceImpl implements ErpStockCheckService {
      *
      * 产品单位取产品当前的单位，合计金额由后端按单价、数量计算
      */
-    private List<ErpStockCheckItemDO> validateStockCheckItems(List<ErpStockCheckSaveReqVO.Item> list) {
+    @VisibleForTesting
+    List<ErpStockCheckItemDO> validateStockCheckItems(List<ErpStockCheckSaveReqVO.Item> list) {
         // 1.1 校验产品存在
         List<ErpProductDO> productList = productService.validateProductList(
                 convertSet(list, ErpStockCheckSaveReqVO.Item::getProductId));
@@ -208,7 +210,8 @@ public class ErpStockCheckServiceImpl implements ErpStockCheckService {
      * @param id 编号
      * @return 库存盘点单
      */
-    private ErpStockCheckDO validateStockCheckExists(Long id) {
+    @VisibleForTesting
+    ErpStockCheckDO validateStockCheckExists(Long id) {
         ErpStockCheckDO stockCheck = stockCheckMapper.selectById(id);
         if (stockCheck == null) {
             throw exception(STOCK_CHECK_NOT_EXISTS);

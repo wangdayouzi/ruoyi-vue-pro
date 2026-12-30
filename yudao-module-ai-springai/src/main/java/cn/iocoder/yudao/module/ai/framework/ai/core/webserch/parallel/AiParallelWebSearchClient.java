@@ -52,19 +52,43 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 public class AiParallelWebSearchClient implements AiWebSearchClient {
 
+    /**
+     * 接口地址
+     */
     private static final String BASE_URL = "https://mcp.parallel.ai";
+    /**
+     * MCP 服务的路径
+     */
     private static final String ENDPOINT = "/mcp";
 
     /**
      * User-Agent 及 MCP 客户端名
      */
     private static final String USER_AGENT = "yudao";
+    /**
+     * 客户端版本
+     */
     private static final String CLIENT_VERSION = "1.0.0";
+    /**
+     * MCP 协议版本
+     */
     private static final String PROTOCOL_VERSION = "2025-06-18";
+    /**
+     * 请求头：MCP 会话编号
+     */
     private static final String SESSION_ID_HEADER = "Mcp-Session-Id";
+    /**
+     * 请求头：MCP 协议版本
+     */
     private static final String PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
 
+    /**
+     * 工具名：网页搜索
+     */
     private static final String TOOL_WEB_SEARCH = "web_search";
+    /**
+     * 工具名：网页抓取
+     */
     private static final String TOOL_WEB_FETCH = "web_fetch";
 
     /**
@@ -85,6 +109,9 @@ public class AiParallelWebSearchClient implements AiWebSearchClient {
      */
     private static final int MAX_RESPONSE_SIZE = 4 * 1024 * 1024;
 
+    /**
+     * SSE 响应的反序列化类型
+     */
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<ServerSentEvent<String>>() {};
 
@@ -271,7 +298,7 @@ public class AiParallelWebSearchClient implements AiWebSearchClient {
                     .timeout(CLOSE_TIMEOUT)
                     .block();
         } catch (RuntimeException ex) {
-            log.warn("[closeSession][关闭 Parallel MCP 会话失败，error = {}]",
+            log.warn("[closeSession][关闭 Parallel MCP 会话失败，error({})]",
                     Exceptions.unwrap(ex) instanceof TimeoutException ? "timeout" : "request failed");
         }
     }
@@ -330,7 +357,7 @@ public class AiParallelWebSearchClient implements AiWebSearchClient {
     }
 
     private static IllegalStateException buildException(String tool, String error) {
-        log.error("[AiParallelWebSearchClient] 调用失败！工具: [{}]，错误: [{}]", tool, error);
+        log.error("[buildException][调用失败！工具({}) 错误({})]", tool, error);
         return new IllegalStateException(String.format("[AiParallelWebSearchClient] 调用失败！tool = %s, error = %s",
                 tool, error));
     }
@@ -395,7 +422,13 @@ public class AiParallelWebSearchClient implements AiWebSearchClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class ToolResult {
 
+        /**
+         * 网页列表
+         */
         private List<Page> results;
+        /**
+         * 抓取失败的列表
+         */
         private List<FetchError> errors;
 
     }
@@ -407,8 +440,17 @@ public class AiParallelWebSearchClient implements AiWebSearchClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class Page {
 
+        /**
+         * 网页地址
+         */
         private String url;
+        /**
+         * 网页标题
+         */
         private String title;
+        /**
+         * 网页摘录
+         */
         private List<String> excerpts;
         /**
          * 整页正文，只有 web_fetch 设置 full_content 时返回
@@ -425,6 +467,9 @@ public class AiParallelWebSearchClient implements AiWebSearchClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class FetchError {
 
+        /**
+         * HTTP 状态码
+         */
         @JsonProperty("http_status_code")
         private Integer httpStatusCode;
 

@@ -25,8 +25,14 @@ import static cn.iocoder.yudao.module.ai.framework.ai.core.model.AiModelTestUtil
  */
 public class XingHuoChatModelTests {
 
+    /**
+     * 讯飞星火 API Key，从环境变量读取
+     */
     private static final String API_KEY = SystemUtil.get("XINGHUO_API_KEY",
             "sk-xxxx"); // 按需改成你的讯飞星火 API Key
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = SystemUtil.get("XINGHUO_MODEL",
             XingHuoChatModel.MODEL_DEFAULT);
 
@@ -39,7 +45,7 @@ public class XingHuoChatModelTests {
             .build();
 
     @Test
-    @Disabled
+    @Disabled("需要可用的讯飞星火 API 密钥并访问外网，手动执行")
     public void testCall() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -54,7 +60,7 @@ public class XingHuoChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的讯飞星火 API 密钥并访问外网，手动执行")
     public void testStream() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -69,7 +75,7 @@ public class XingHuoChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的讯飞星火 API 密钥并访问外网，手动执行")
     public void testStream_thinking() {
         validateModelProvider(API_KEY);
         // 准备参数

@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import cn.iocoder.yudao.module.pms.dal.typehandler.PmsJsonTypeHandler;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import lombok.Data;
 
 import java.util.List;
@@ -53,7 +53,7 @@ public class PmsKnowledgeLibraryTemplateDO extends BaseDO {
     /**
      * 模板文档列表
      */
-    @TableField(typeHandler = PmsJsonTypeHandler.class)
+    @TableField(typeHandler = JacksonTypeHandler.class)
     private List<Document> documents;
 
     /**

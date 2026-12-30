@@ -164,6 +164,7 @@ public class PmsKnowledgeLibraryMemberServiceImplTest extends BaseDbUnitTest {
         Long creatorUserId = randomLongId();
         Long adminUserId = randomLongId();
         Long memberUserId = randomLongId();
+
         // 调用
         memberService.createLibraryMemberList(libraryId, creatorUserId,
                 Collections.singletonList(adminUserId), Collections.singletonList(memberUserId));
@@ -187,10 +188,13 @@ public class PmsKnowledgeLibraryMemberServiceImplTest extends BaseDbUnitTest {
         Long libraryId = randomLongId();
         Long creatorUserId = randomLongId();
         Long memberUserId = randomLongId();
+
         // 调用，并断言异常
         assertServiceException(() -> memberService.createLibraryMemberList(libraryId, creatorUserId,
                         Arrays.asList(memberUserId, memberUserId), Collections.emptyList()),
                 KNOWLEDGE_LIBRARY_MEMBERS_INVALID);
+        // 断言：没有新增知识库成员
+        assertTrue(memberMapper.selectListByLibraryId(libraryId).isEmpty());
     }
 
     @Test
@@ -204,6 +208,8 @@ public class PmsKnowledgeLibraryMemberServiceImplTest extends BaseDbUnitTest {
         assertServiceException(() -> memberService.createLibraryMemberList(libraryId, creatorUserId,
                         Collections.singletonList(memberUserId), Collections.singletonList(memberUserId)),
                 KNOWLEDGE_LIBRARY_MEMBERS_INVALID);
+        // 断言：没有新增知识库成员
+        assertTrue(memberMapper.selectListByLibraryId(libraryId).isEmpty());
     }
 
     @Test
@@ -232,7 +238,7 @@ public class PmsKnowledgeLibraryMemberServiceImplTest extends BaseDbUnitTest {
         memberMapper.insert(randomMemberDO(libraryId, userId, null,
                 PmsKnowledgeLibraryMemberLevelEnum.ADMIN.getLevel()));
 
-        // 调用
+        // 调用，并断言
         assertNotNull(memberService.validateLibraryAdmin(libraryId, userId));
     }
 
@@ -247,7 +253,7 @@ public class PmsKnowledgeLibraryMemberServiceImplTest extends BaseDbUnitTest {
         memberMapper.insert(randomMemberDO(libraryId, userId, null,
                 PmsKnowledgeLibraryMemberLevelEnum.ADMIN.getLevel()));
 
-        // 调用，并断言：管理员可以协作，但不能执行创建人级别的高危操作
+        // 调用，并断言异常：管理员可以协作，但不能执行创建人级别的高危操作
         assertServiceException(() -> memberService.validateLibraryCreator(libraryId, userId),
                 KNOWLEDGE_LIBRARY_ADMIN_REQUIRED);
     }
@@ -349,6 +355,11 @@ public class PmsKnowledgeLibraryMemberServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常
         assertServiceException(() -> memberService.updateLibraryMemberList(reqVO, creatorUserId),
                 KNOWLEDGE_LIBRARY_MEMBERS_INVALID);
+        // 断言：只保留原创建人，没有新增成员
+        List<PmsKnowledgeLibraryMemberDO> members = memberMapper.selectListByLibraryId(libraryId);
+        assertEquals(1, members.size());
+        assertEquals(creatorUserId, members.get(0).getUserId());
+        assertEquals(PmsKnowledgeLibraryMemberLevelEnum.CREATOR.getLevel(), members.get(0).getLevel());
     }
 
     @Test
@@ -433,8 +444,6 @@ public class PmsKnowledgeLibraryMemberServiceImplTest extends BaseDbUnitTest {
         verify(contentPermissionService, never()).deleteContentPermissionMemberListByLibraryId(
                 anyLong(), anyCollection(), anyCollection());
     }
-
-    // ========== 随机对象 ==========
 
     private PmsKnowledgeLibraryMemberDO randomMemberDO(Long libraryId, Long userId, Long deptId, Integer level) {
         return randomPojo(PmsKnowledgeLibraryMemberDO.class, member -> member.setId(null).setLibraryId(libraryId)

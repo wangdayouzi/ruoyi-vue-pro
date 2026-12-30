@@ -30,10 +30,12 @@ import cn.iocoder.yudao.module.pay.service.app.PayAppService;
 import cn.iocoder.yudao.module.pay.service.channel.PayChannelService;
 import cn.iocoder.yudao.module.pay.service.notify.PayNotifyService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
 
@@ -46,9 +48,13 @@ import static cn.iocoder.yudao.module.pay.enums.ErrorCodeConstants.*;
  * @author jason
  */
 @Service
+@Validated
 @Slf4j
 public class PayTransferServiceImpl implements PayTransferService {
 
+    /**
+     * 转账单号的前缀
+     */
     private static final String TRANSFER_NO_PREFIX = "T";
 
     /**
@@ -261,7 +267,8 @@ public class PayTransferServiceImpl implements PayTransferService {
      * @param ex 通知转账结果时的业务异常
      * @return 最新的转账单
      */
-    private PayTransferDO validateTransferNotifyConcurrent(Long id, ServiceException ex) {
+    @VisibleForTesting
+    PayTransferDO validateTransferNotifyConcurrent(Long id, ServiceException ex) {
         // 1. 校验是否为状态竞争
         if (ObjectUtil.notEqual(ex.getCode(), PAY_TRANSFER_NOTIFY_FAIL_STATUS_IS_NOT_WAITING.getCode())
                 && ObjectUtil.notEqual(ex.getCode(), PAY_TRANSFER_NOTIFY_FAIL_STATUS_NOT_WAITING_OR_PROCESSING.getCode())) {
@@ -292,7 +299,8 @@ public class PayTransferServiceImpl implements PayTransferService {
      * @param appId 应用编号
      * @return 转账关闭、需要重新发起的转账单；为 null 时，表示需要新建转账单
      */
-    private PayTransferDO validateTransferCanCreate(PayTransferCreateReqDTO reqDTO, Long appId) {
+    @VisibleForTesting
+    PayTransferDO validateTransferCanCreate(PayTransferCreateReqDTO reqDTO, Long appId) {
         PayTransferDO transfer = transferMapper.selectByAppIdAndMerchantTransferId(appId, reqDTO.getMerchantTransferId());
         if (transfer == null) {
             return null;

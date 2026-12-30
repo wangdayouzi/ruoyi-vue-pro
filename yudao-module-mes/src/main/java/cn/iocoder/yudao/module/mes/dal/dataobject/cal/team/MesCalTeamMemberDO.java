@@ -4,7 +4,10 @@ import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /**
  * MES 班组成员 DO
@@ -33,7 +36,7 @@ public class MesCalTeamMemberDO extends BaseDO {
     /**
      * 用户编号
      *
-     * 关联 system_users 表
+     * 关联 AdminUserDO 的 id 字段
      */
     private Long userId;
     /**

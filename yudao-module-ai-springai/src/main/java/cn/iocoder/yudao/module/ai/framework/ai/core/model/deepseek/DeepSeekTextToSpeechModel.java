@@ -29,12 +29,19 @@ import java.util.Set;
  * 3. 不支持调节语速；失败不自动重试
  *
  * @see <a href="https://api-docs.deepseek.com/zh-cn/guides/tts">DeepSeek 语音合成</a>
+ *
  * @author 芋道源码
  */
 @Slf4j
 public class DeepSeekTextToSpeechModel extends AbstractAiTextToSpeechModel {
 
+    /**
+     * 默认的接口地址
+     */
     public static final String DEFAULT_BASE_URL = "https://api.deepseek.com";
+    /**
+     * 接口路径
+     */
     private static final String PATH = "/v1/tools/tts";
 
     /**
@@ -45,6 +52,9 @@ public class DeepSeekTextToSpeechModel extends AbstractAiTextToSpeechModel {
      * 朗读文本的最大字符数：官方最多 10000 个计费字符，汉字算 2 个，这里按 5000 个字符限制
      */
     private static final int MAX_TEXT_LENGTH = 5000;
+    /**
+     * 支持的音频格式
+     */
     private static final List<String> FORMATS = ListUtil.of(AiTextToSpeechUtils.FORMAT_WAV);
     /**
      * 不支持调节语速，只能为 1
@@ -88,7 +98,7 @@ public class DeepSeekTextToSpeechModel extends AbstractAiTextToSpeechModel {
         if (!result.is2xx()) {
             JsonNode root = AiTextToSpeechUtils.parseJson(result.getBody());
             String message = root != null ? root.path("error").path("message").asText("") : "";
-            log.warn("[DeepSeekSpeech][合成失败，HTTP {}]", result.getStatus());
+            log.warn("[doCall][DeepSeekSpeech 合成失败，HTTP({})]", result.getStatus());
             throw new IllegalStateException(StrUtil.format("DeepSeek 语音合成失败（HTTP {}）：{}",
                     result.getStatus(), AiTextToSpeechUtils.sanitize(message, apiKey)));
         }

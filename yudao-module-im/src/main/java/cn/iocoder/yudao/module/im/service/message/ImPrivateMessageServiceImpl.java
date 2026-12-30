@@ -131,7 +131,7 @@ public class ImPrivateMessageServiceImpl implements ImPrivateMessageService {
             privateMessageMapper.insert(message);
         }
 
-        // 2. WebSocket 异步推送：双向（默认）；单边语义（persistent=false）下仅推 sender 多端，对方不感知
+        // 2. WebSocket 异步推送：双向（默认）；单边语义（persistent = false）下仅推 sender 多端，对方不感知
         ImPrivateMessageNotification notification = ImPrivateMessageNotification.ofSend(message);
         if (persistent) {
             imWebSocketService.sendNotificationAsync(dto.getReceiverId(), ImConversationTypeEnum.PRIVATE.getType(),
@@ -234,7 +234,7 @@ public class ImPrivateMessageServiceImpl implements ImPrivateMessageService {
 
         // 2.2 根据 minId 和 minSendTime 拉取消息，避免 minId 恰好被发出后才拉取，导致漏消息
         List<ImPrivateMessageDO> messages = privateMessageMapper.selectListByMinId(userId, minId, minSendTime, size);
-        log.info("[pullPrivateMessageList][userId({}) minId({}) size({}) result({})]",
+        log.info("[pullPrivateMessageList][拉取私聊消息完成 userId({}) minId({}) size({}) result({})]",
                 userId, minId, size, messages.size());
         return messages;
     }

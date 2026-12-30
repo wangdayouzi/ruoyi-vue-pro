@@ -28,10 +28,12 @@ import cn.iocoder.yudao.module.ai.service.workflow.graph.AiWorkflowRunGraph;
 import cn.iocoder.yudao.module.ai.service.workflow.graph.AiWorkflowRunGraphValidator;
 import cn.iocoder.yudao.module.ai.service.workflow.node.impl.AiWorkflowConfirmNodeHandler;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
+import org.springframework.validation.annotation.Validated;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -55,6 +57,7 @@ import static cn.iocoder.yudao.module.ai.enums.ErrorCodeConstants.*;
  * @author 芋道源码
  */
 @Service
+@Validated
 @Slf4j
 public class AiWorkflowRunServiceImpl implements AiWorkflowRunService {
 
@@ -179,7 +182,8 @@ public class AiWorkflowRunServiceImpl implements AiWorkflowRunService {
      * @return 校验通过的运行图
      * @throws ServiceException 不通过时，带上第一处错误
      */
-    private static AiWorkflowRunGraph validateGraph(String graph) {
+    @VisibleForTesting
+    static AiWorkflowRunGraph validateGraph(String graph) {
         AiWorkflowRunGraphValidator.Result result = AiWorkflowRunGraphValidator.validate(graph);
         if (CollUtil.isNotEmpty(result.getErrors())) {
             throw exception(WORKFLOW_GRAPH_INVALID, result.getErrors().get(0).getMessage());

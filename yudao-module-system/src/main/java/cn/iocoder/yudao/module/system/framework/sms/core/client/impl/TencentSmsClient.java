@@ -21,7 +21,12 @@ import cn.iocoder.yudao.module.system.framework.sms.core.property.SmsChannelProp
 import com.google.common.annotations.VisibleForTesting;
 
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TimeZone;
+import java.util.TreeMap;
 
 import static cn.hutool.crypto.digest.DigestUtil.sha256Hex;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
@@ -35,8 +40,17 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
  */
 public class TencentSmsClient extends AbstractSmsClient {
 
+    /**
+     * 短信 API 的域名
+     */
     private static final String HOST = "sms.tencentcloudapi.com";
+    /**
+     * 短信 API 的版本
+     */
     private static final String VERSION = "2021-01-11";
+    /**
+     * 短信 API 的地域
+     */
     private static final String REGION = "ap-guangzhou";
 
     /**

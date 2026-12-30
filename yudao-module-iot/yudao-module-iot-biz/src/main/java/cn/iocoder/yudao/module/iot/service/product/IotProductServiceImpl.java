@@ -7,6 +7,7 @@ import cn.hutool.core.util.HexUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.ReUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.hutool.core.util.IdUtil;
@@ -25,6 +26,7 @@ import cn.iocoder.yudao.module.iot.core.script.dto.IotScriptResult;
 import cn.iocoder.yudao.module.iot.core.script.dto.IotScriptSource;
 import cn.iocoder.yudao.module.iot.core.script.rhino.IotRhinoScriptExecutor;
 import cn.iocoder.yudao.module.iot.core.util.IotDeviceMessageUtils;
+import cn.iocoder.yudao.module.iot.dal.dataobject.product.IotProductCategoryDO;
 import cn.iocoder.yudao.module.iot.dal.dataobject.product.IotProductDO;
 import cn.iocoder.yudao.module.iot.dal.mysql.product.IotProductMapper;
 import cn.iocoder.yudao.module.iot.dal.redis.RedisKeyConstants;
@@ -35,6 +37,7 @@ import com.baomidou.dynamic.datasource.annotation.DSTransactional;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -51,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.iot.enums.ErrorCodeConstants.*;
 
 /**
@@ -88,6 +92,9 @@ public class IotProductServiceImpl implements IotProductService {
     @Resource
     @Lazy // 延迟加载，避免循环依赖
     private IotDevicePropertyService devicePropertyDataService;
+    @Resource
+    @Lazy // 延迟加载，避免循环依赖
+    private IotProductCategoryService productCategoryService;
 
     /**
      * 调试池：2 个线程、队列 4；请求线程阻塞等待结果，最长到截止时间
@@ -109,10 +116,12 @@ public class IotProductServiceImpl implements IotProductService {
 
     @Override
     public Long createProduct(IotProductSaveReqVO createReqVO) {
-        // 1. 校验 ProductKey
+        // 1.1 校验 ProductKey
         if (productMapper.selectByProductKey(createReqVO.getProductKey()) != null) {
             throw exception(PRODUCT_KEY_EXISTS);
         }
+        // 1.2 校验产品分类
+        validateProductCategory(createReqVO.getCategoryId());
 
         // 2. 插入
         IotProductDO product = BeanUtils.toBean(createReqVO, IotProductDO.class)
@@ -135,8 +144,10 @@ public class IotProductServiceImpl implements IotProductService {
     @CacheEvict(value = RedisKeyConstants.PRODUCT, key = "#updateReqVO.id")
     public void updateProduct(IotProductSaveReqVO updateReqVO) {
         updateReqVO.setProductKey(null); // 不更新产品标识
-        // 1. 校验存在
+        // 1.1 校验存在
         validateProductExists(updateReqVO.getId());
+        // 1.2 校验产品分类
+        validateProductCategory(updateReqVO.getCategoryId());
 
         // 2. 更新
         IotProductDO updateObj = BeanUtils.toBean(updateReqVO, IotProductDO.class);
@@ -186,9 +197,26 @@ public class IotProductServiceImpl implements IotProductService {
      *
      * @param product 产品
      */
-    private void validateProductStatus(IotProductDO product) {
+    @VisibleForTesting
+    void validateProductStatus(IotProductDO product) {
         if (Objects.equals(product.getStatus(), IotProductStatusEnum.PUBLISHED.getStatus())) {
             throw exception(PRODUCT_STATUS_NOT_DELETE);
+        }
+    }
+
+    /**
+     * 校验产品分类：必须存在，且未停用
+     *
+     * @param categoryId 产品分类编号
+     */
+    @VisibleForTesting
+    void validateProductCategory(Long categoryId) {
+        IotProductCategoryDO category = productCategoryService.getProductCategory(categoryId);
+        if (category == null) {
+            throw exception(PRODUCT_CATEGORY_NOT_EXISTS);
+        }
+        if (CommonStatusEnum.isDisable(category.getStatus())) {
+            throw exception(PRODUCT_CATEGORY_IS_DISABLE);
         }
     }
 
@@ -267,7 +295,7 @@ public class IotProductServiceImpl implements IotProductService {
             return;
         }
         List<IotProductDO> products = productMapper.selectByIds(ids);
-        if (products.size() != ids.size()) {
+        if (!convertSet(products, IotProductDO::getId).containsAll(ids)) {
             throw exception(PRODUCT_NOT_EXISTS);
         }
     }
@@ -300,7 +328,8 @@ public class IotProductServiceImpl implements IotProductService {
      *
      * @param content 脚本内容
      */
-    private void validateProductScriptLength(String content) {
+    @VisibleForTesting
+    void validateProductScriptLength(String content) {
         if (StrUtil.utf8Bytes(content).length > SCRIPT_MAX_BYTES) {
             throw exception(PRODUCT_SCRIPT_TOO_LONG, SCRIPT_MAX_BYTES);
         }
@@ -311,7 +340,8 @@ public class IotProductServiceImpl implements IotProductService {
      *
      * @param content 脚本内容
      */
-    private void validateProductScript(String content) {
+    @VisibleForTesting
+    void validateProductScript(String content) {
         validateProductScriptLength(content);
         // 空字符串表示清空
         if (StrUtil.isEmpty(content)) {

@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.im.service.channel;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.im.controller.admin.manager.channel.vo.channel.ImChannelPageReqVO;
@@ -9,6 +10,7 @@ import cn.iocoder.yudao.module.im.controller.admin.manager.channel.vo.channel.Im
 import cn.iocoder.yudao.module.im.dal.dataobject.channel.ImChannelDO;
 import cn.iocoder.yudao.module.im.dal.mysql.channel.ImChannelMapper;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -60,6 +62,14 @@ public class ImChannelServiceImpl implements ImChannelService {
         return channel;
     }
 
+    @Override
+    public void validateChannelExistsAndEnable(Long id) {
+        ImChannelDO channel = validateChannelExists(id);
+        if (CommonStatusEnum.isDisable(channel.getStatus())) {
+            throw exception(IM_CHANNEL_IS_DISABLE);
+        }
+    }
+
     // ==================== 管理后台 ====================
 
     @Override
@@ -70,6 +80,11 @@ public class ImChannelServiceImpl implements ImChannelService {
     @Override
     public ImChannelDO getChannel(Long id) {
         return channelMapper.selectById(id);
+    }
+
+    @Override
+    public List<ImChannelDO> getChannelList() {
+        return channelMapper.selectListOrderBySort();
     }
 
     @Override
@@ -111,7 +126,8 @@ public class ImChannelServiceImpl implements ImChannelService {
     /**
      * 校验频道编码唯一（修改时排除自身）
      */
-    private void validateCodeUnique(Long id, String code) {
+    @VisibleForTesting
+    void validateCodeUnique(Long id, String code) {
         ImChannelDO exist = channelMapper.selectByCode(code);
         if (exist == null) {
             return;

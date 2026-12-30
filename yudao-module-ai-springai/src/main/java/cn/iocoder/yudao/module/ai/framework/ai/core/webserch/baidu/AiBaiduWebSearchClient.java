@@ -38,12 +38,18 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
 @Slf4j
 public class AiBaiduWebSearchClient implements AiWebSearchClient {
 
+    /**
+     * 接口地址
+     */
     public static final String BASE_URL = "https://qianfan.baidubce.com";
 
     /**
      * 网页的默认、最大返回条数
      */
     private static final int DEFAULT_COUNT = 10;
+    /**
+     * 单次搜索的最大数量
+     */
     private static final int MAX_COUNT = 50;
 
     private final WebClient webClient;
@@ -114,7 +120,7 @@ public class AiBaiduWebSearchClient implements AiWebSearchClient {
 
     private Mono<? extends Throwable> buildException(ClientResponse response) {
         return response.bodyToMono(String.class).defaultIfEmpty("").map(body -> {
-            log.error("[AiBaiduWebSearchClient] 调用失败！状态码: [{}]，响应数据: [{}]", response.statusCode(), body);
+            log.error("[buildException][AiBaiduWebSearchClient 调用失败！状态码({})，响应数据({})]", response.statusCode(), body);
             SearchResponse error = JsonUtils.parseObjectQuietly(body, SearchResponse.class);
             return new IllegalStateException(String.format("[AiBaiduWebSearchClient] 调用失败！status = %s, code = %s, message = %s",
                     response.statusCode().value(), error != null ? error.getCode() : null,
@@ -129,8 +135,17 @@ public class AiBaiduWebSearchClient implements AiWebSearchClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class SearchResponse {
 
+        /**
+         * 错误码
+         */
         private String code;
+        /**
+         * 错误信息
+         */
         private String message;
+        /**
+         * 搜索结果列表
+         */
         private List<Reference> references;
 
     }
@@ -142,11 +157,29 @@ public class AiBaiduWebSearchClient implements AiWebSearchClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class Reference {
 
+        /**
+         * 网页标题
+         */
         private String title;
+        /**
+         * 网页地址
+         */
         private String url;
+        /**
+         * 网站名称
+         */
         private String website;
+        /**
+         * 网站图标
+         */
         private String icon;
+        /**
+         * 网页摘要
+         */
         private String snippet;
+        /**
+         * 网页内容
+         */
         private String content;
 
     }

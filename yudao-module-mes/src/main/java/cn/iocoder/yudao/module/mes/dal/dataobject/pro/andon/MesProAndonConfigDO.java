@@ -5,7 +5,10 @@ import cn.iocoder.yudao.module.mes.enums.pro.MesProAndonLevelEnum;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 import cn.iocoder.yudao.module.mes.enums.DictTypeConstants;
 
 /**
@@ -40,13 +43,13 @@ public class MesProAndonConfigDO extends BaseDO {
     /**
      * 处置人角色编号
      *
-     * 关联 system_role#id
+     * 关联 RoleDO 的 id 字段
      */
     private Long handlerRoleId;
     /**
      * 处置人编号
      *
-     * 关联 system_users#id
+     * 关联 AdminUserDO 的 id 字段
      */
     private Long handlerUserId;
     /**

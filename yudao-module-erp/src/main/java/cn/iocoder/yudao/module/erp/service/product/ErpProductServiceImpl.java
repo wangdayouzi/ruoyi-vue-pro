@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.erp.service.product;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
@@ -26,12 +27,19 @@ import cn.iocoder.yudao.module.erp.service.stock.ErpStockCheckService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockInService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockOutService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.*;
@@ -83,6 +91,11 @@ public class ErpProductServiceImpl implements ErpProductService {
 
     @Override
     public Long createProduct(ProductSaveReqVO createReqVO) {
+        // 校验分类、单位存在且启用
+        validateProductCategoryAndUnit(productCategoryService.getProductCategory(createReqVO.getCategoryId()),
+                productUnitService.getProductUnit(createReqVO.getUnitId()));
+        // 校验条码非空且唯一
+        validateProductBarCode(null, createReqVO.getBarCode());
         // 插入
         ErpProductDO product = BeanUtils.toBean(createReqVO, ErpProductDO.class);
         productMapper.insert(product);
@@ -94,6 +107,11 @@ public class ErpProductServiceImpl implements ErpProductService {
     public void updateProduct(ProductSaveReqVO updateReqVO) {
         // 校验存在
         validateProductExists(updateReqVO.getId());
+        // 校验分类、单位存在且启用
+        validateProductCategoryAndUnit(productCategoryService.getProductCategory(updateReqVO.getCategoryId()),
+                productUnitService.getProductUnit(updateReqVO.getUnitId()));
+        // 校验条码非空且唯一
+        validateProductBarCode(updateReqVO.getId(), updateReqVO.getBarCode());
         // 更新
         ErpProductDO updateObj = BeanUtils.toBean(updateReqVO, ErpProductDO.class);
         productMapper.updateById(updateObj);
@@ -159,9 +177,52 @@ public class ErpProductServiceImpl implements ErpProductService {
      *
      * @param id 编号
      */
-    private void validateProductExists(Long id) {
+    @VisibleForTesting
+    void validateProductExists(Long id) {
         if (productMapper.selectById(id) == null) {
             throw exception(PRODUCT_NOT_EXISTS);
+        }
+    }
+
+    /**
+     * 校验产品分类、产品单位存在且启用
+     *
+     * @param category 产品分类
+     * @param unit 产品单位
+     */
+    @VisibleForTesting
+    void validateProductCategoryAndUnit(ErpProductCategoryDO category, ErpProductUnitDO unit) {
+        if (category == null) {
+            throw exception(PRODUCT_CATEGORY_NOT_EXISTS);
+        }
+        if (CommonStatusEnum.isDisable(category.getStatus())) {
+            throw exception(PRODUCT_CATEGORY_NOT_ENABLE, category.getName());
+        }
+        if (unit == null) {
+            throw exception(PRODUCT_UNIT_NOT_EXISTS);
+        }
+        if (CommonStatusEnum.isDisable(unit.getStatus())) {
+            throw exception(PRODUCT_UNIT_NOT_ENABLE, unit.getName());
+        }
+    }
+
+    /**
+     * 校验产品条码非空且唯一，停用的产品也占用条码
+     *
+     * @param id 产品编号，新增时为空
+     * @param barCode 产品条码
+     */
+    @VisibleForTesting
+    void validateProductBarCode(Long id, String barCode) {
+        if (StrUtil.isBlank(barCode)) {
+            throw exception(PRODUCT_BAR_CODE_EMPTY);
+        }
+        ErpProductDO product = productMapper.selectByBarCode(barCode);
+        if (product == null) {
+            return;
+        }
+        if (ObjUtil.notEqual(product.getId(), id)) {
+            throw exception(PRODUCT_BAR_CODE_DUPLICATE, barCode);
         }
     }
 
@@ -172,7 +233,7 @@ public class ErpProductServiceImpl implements ErpProductService {
 
     @Override
     public List<ErpProductRespVO> getProductVOListByStatus(Integer status) {
-        List<ErpProductDO> list = productMapper.selectListByStatus(status);
+        List<ErpProductDO> list = status == null ? productMapper.selectList() : productMapper.selectListByStatus(status);
         return buildProductVOList(list);
     }
 
@@ -231,9 +292,9 @@ public class ErpProductServiceImpl implements ErpProductService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ErpImportRespVO importProductList(List<ErpProductImportExcelVO> importList, boolean updateSupport) {
+    public ErpImportRespVO importProductList(List<ErpProductImportExcelVO> importProducts, boolean updateSupport) {
         // 1. 参数校验
-        if (CollUtil.isEmpty(importList)) {
+        if (CollUtil.isEmpty(importProducts)) {
             throw exception(ERP_IMPORT_LIST_IS_EMPTY);
         }
 
@@ -241,11 +302,18 @@ public class ErpProductServiceImpl implements ErpProductService {
         ErpImportRespVO respVO = ErpImportRespVO.builder()
                 .createNames(new ArrayList<>()).updateNames(new ArrayList<>())
                 .failureNames(new LinkedHashMap<>()).build();
-        for (int i = 0; i < importList.size(); i++) {
-            ErpProductImportExcelVO item = importList.get(i);
+        Map<String, Integer> barCodeRows = new HashMap<>(); // key：产品条码；value：首次出现的行号
+        for (int i = 0; i < importProducts.size(); i++) {
+            ErpProductImportExcelVO item = importProducts.get(i);
             String name = StrUtil.trimToEmpty(item.getName());
-            String barCode = StrUtil.trimToEmpty(item.getBarCode());
+            String barCode = item.getBarCode();
             String key = StrUtil.isNotBlank(name) ? name : (StrUtil.isNotBlank(barCode) ? barCode : "第" + (i + 1) + "行");
+            // 同名行追加行号，避免覆盖前面的失败信息
+            if (respVO.getFailureNames().containsKey(key)) {
+                key += "（第" + (i + 1) + "行）";
+            }
+            // 记录条码首次出现的行，该行导入失败时也占用条码
+            Integer firstRow = StrUtil.isBlank(barCode) ? null : barCodeRows.putIfAbsent(barCode, i + 1);
             try {
                 // 3.1 校验必填字段与关联数据
                 if (StrUtil.isBlank(name)) {
@@ -254,6 +322,10 @@ public class ErpProductServiceImpl implements ErpProductService {
                 }
                 if (StrUtil.isBlank(barCode)) {
                     respVO.getFailureNames().put(key, "产品条码不能为空");
+                    continue;
+                }
+                if (firstRow != null) {
+                    respVO.getFailureNames().put(key, "产品条码[" + barCode + "]与第" + firstRow + "行重复");
                     continue;
                 }
                 // 分类：编码优先（编码可唯一定位）；只有名称时可能匹配多条，需提示用户改填编码
@@ -292,27 +364,31 @@ public class ErpProductServiceImpl implements ErpProductService {
                     respVO.getFailureNames().put(key, "产品单位名称[" + unitName + "]不存在");
                     continue;
                 }
+                validateProductCategoryAndUnit(category, unit);
                 // 3.2 状态为空时默认启用
                 if (item.getStatus() == null) {
                     item.setStatus(CommonStatusEnum.ENABLE.getStatus());
                 }
-                ProductSaveReqVO saveReqVO = BeanUtils.toBean(item, ProductSaveReqVO.class);
-                saveReqVO.setName(name);
-                saveReqVO.setBarCode(barCode);
-                saveReqVO.setCategoryId(category.getId());
-                saveReqVO.setUnitId(unit.getId());
-                // 3.3 按产品条码判断创建 or 更新
-                ErpProductDO existProduct = productMapper.selectByBarCode(barCode);
-                if (existProduct != null) {
+                ProductSaveReqVO saveReqVO = BeanUtils.toBean(item, ProductSaveReqVO.class)
+                        .setName(name)
+                        .setCategoryId(category.getId())
+                        .setUnitId(unit.getId());
+                // 3.3 按产品条码判断创建 or 更新；分类、单位已校验，直接写入，避免重复查询
+                List<ErpProductDO> existProducts = productMapper.selectListByBarCodes(Collections.singleton(barCode));
+                if (existProducts.size() > 1) {
+                    respVO.getFailureNames().put(key, "产品条码[" + barCode + "]存在多个产品，请先处理重复条码");
+                    continue;
+                }
+                if (CollUtil.isNotEmpty(existProducts)) {
                     if (!updateSupport) {
                         respVO.getFailureNames().put(key, "产品条码已存在");
                         continue;
                     }
-                    saveReqVO.setId(existProduct.getId());
-                    updateProduct(saveReqVO);
+                    saveReqVO.setId(existProducts.get(0).getId());
+                    productMapper.updateById(BeanUtils.toBean(saveReqVO, ErpProductDO.class));
                     respVO.getUpdateNames().add(name);
                 } else {
-                    createProduct(saveReqVO);
+                    productMapper.insert(BeanUtils.toBean(saveReqVO, ErpProductDO.class));
                     respVO.getCreateNames().add(name);
                 }
             } catch (ServiceException ex) {

@@ -8,7 +8,11 @@ import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * OAuth2 相关的工具类
@@ -128,6 +132,18 @@ public class OAuth2Utils {
      */
     public static List<String> buildScopes(String scope) {
         return StrUtil.split(scope, ' ');
+    }
+
+    /**
+     * 判断令牌是否代表用户
+     *
+     * 客户端模式的令牌只代表客户端，用户编号为 0，包括历史上按管理员类型签发的令牌，都不能作为用户的登录凭证
+     *
+     * @param userId 令牌的用户编号
+     * @return 是否代表用户
+     */
+    public static boolean hasUser(Long userId) {
+        return userId != null && userId > 0;
     }
 
 }

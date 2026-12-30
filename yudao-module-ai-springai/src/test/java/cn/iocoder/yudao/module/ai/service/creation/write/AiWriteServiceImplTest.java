@@ -70,11 +70,29 @@ import static org.mockito.Mockito.*;
 @Import({AiWriteServiceImpl.class, AiRequestLogServiceImpl.class})
 public class AiWriteServiceImplTest extends BaseDbUnitTest {
 
+    /**
+     * 租户编号
+     */
     private static final Long TENANT_ID = 1L;
+    /**
+     * 用户编号
+     */
     private static final Long USER_ID = 1L;
+    /**
+     * 模型编号
+     */
     private static final Long MODEL_ID = 10L;
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = "gpt-4o-mini";
+    /**
+     * 等待结果的超时时间
+     */
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    /**
+     * 参数校验器
+     */
     private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
 
     /**
@@ -288,8 +306,6 @@ public class AiWriteServiceImplTest extends BaseDbUnitTest {
         assertRequestLog(write, AiRequestLogStatusEnum.FAIL, "upstream-error");
     }
 
-    // ========== 调用 ==========
-
     private List<CommonResult<AiWriteGenerateRespVO>> generate(AiWriteGenerateReqVO reqVO) {
         when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("正文")));
         List<CommonResult<AiWriteGenerateRespVO>> results = writeService.generateWriteContent(reqVO, USER_ID)
@@ -323,8 +339,6 @@ public class AiWriteServiceImplTest extends BaseDbUnitTest {
                 .usage(new DefaultUsage(1, 1, 2)).build();
         return new ChatResponse(Collections.singletonList(new Generation(new AssistantMessage(text))), metadata);
     }
-
-    // ========== 断言 ==========
 
     private static Set<String> validate(AiWriteGenerateReqVO reqVO) {
         return VALIDATOR.validate(reqVO).stream().map(ConstraintViolation::getMessage).collect(Collectors.toSet());

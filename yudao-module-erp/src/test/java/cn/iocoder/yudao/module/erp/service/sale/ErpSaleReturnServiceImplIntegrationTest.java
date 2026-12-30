@@ -1,7 +1,7 @@
 package cn.iocoder.yudao.module.erp.service.sale;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
+import cn.iocoder.yudao.framework.test.core.ut.BaseDbAndRedisUnitTest;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.returns.ErpSaleReturnPageReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpSaleReturnDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpSaleReturnItemDO;
@@ -12,7 +12,9 @@ import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
 import cn.iocoder.yudao.module.erp.service.product.ErpProductService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockRecordService;
+import cn.iocoder.yudao.module.erp.service.stock.ErpWarehouseService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import com.github.yulichang.autoconfigure.MybatisPlusJoinAutoConfiguration;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
@@ -37,8 +39,8 @@ import static org.mockito.Mockito.verify;
  *
  * @author 芋道源码
  */
-@Import(ErpSaleReturnServiceImpl.class)
-public class ErpSaleReturnServiceImplIntegrationTest extends BaseDbUnitTest {
+@Import({ErpSaleReturnServiceImpl.class, ErpNoRedisDAO.class, MybatisPlusJoinAutoConfiguration.class})
+public class ErpSaleReturnServiceImplIntegrationTest extends BaseDbAndRedisUnitTest {
 
     @Resource
     private ErpSaleReturnService saleReturnService;
@@ -49,10 +51,9 @@ public class ErpSaleReturnServiceImplIntegrationTest extends BaseDbUnitTest {
     private ErpSaleReturnItemMapper saleReturnItemMapper;
 
     @MockitoBean
-    private ErpNoRedisDAO noRedisDAO;
-
-    @MockitoBean
     private ErpProductService productService;
+    @MockitoBean
+    private ErpWarehouseService warehouseService;
     @MockitoBean
     private ErpSaleOrderService saleOrderService;
     @MockitoBean

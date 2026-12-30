@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.report.framework.ajreport.core.excel;
 
+import cn.hutool.core.util.StrUtil;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -61,7 +62,7 @@ public final class AjUniverSnapshotWriter {
         snapshot.put("id", unitId);
         snapshot.put("name", stash != null && stash.get("name") instanceof String ? stash.getString("name") : "");
         snapshot.put("appVersion", stash != null && stash.get("appVersion") instanceof String ? stash.getString("appVersion") : APP_VERSION);
-        snapshot.put("locale", stash != null && stash.get("locale") instanceof String ? stash.getString("locale") : "zhCN");
+        snapshot.put("locale", stash != null && stash.get("locale") instanceof String ? stash.getString("locale") : "zh-CN");
         if (stash != null) {
             for (String key : new String[]{KEY_DEFAULT_STYLE, "calculationSettings", "dateSystem"}) {
                 if (stash.get(key) != null) {
@@ -260,7 +261,13 @@ public final class AjUniverSnapshotWriter {
      */
     private static final class CellDraft {
 
+        /**
+         * 快照的单元格：值、类型、文档、扩展属性
+         */
         private final JSONObject cell = new JSONObject();
+        /**
+         * 单元格样式，边框叠加完再登记到 styles 表；没有样式时为 null
+         */
         private JSONObject style;
 
         private JSONObject style() {
@@ -361,7 +368,7 @@ public final class AjUniverSnapshotWriter {
         }
         String type = ct == null || ct.get("t") == null ? "" : ct.get("t").toString();
         if (raw instanceof Boolean || "b".equals(type)) {
-            draft.cell.put("v", isTrue(raw) || "TRUE".equalsIgnoreCase(raw.toString()) ? 1 : 0);
+            draft.cell.put("v", isTrue(raw) || StrUtil.equalsIgnoreCase("TRUE", raw.toString()) ? 1 : 0);
             draft.cell.put("t", VALUE_TYPE_BOOLEAN);
         } else if ("s".equals(type)) { // 字符串：数字也是文本，像数字的记成强制文本
             String text = raw instanceof Number ? plain((Number) raw) : raw.toString();
@@ -484,7 +491,7 @@ public final class AjUniverSnapshotWriter {
         // 3. 数字格式：常规不写
         JSONObject ct = object(v.get(KEY_CELL_TYPE));
         Object fa = ct == null ? null : ct.get("fa");
-        if (fa instanceof String && !((String) fa).isEmpty() && !"General".equalsIgnoreCase((String) fa)) {
+        if (fa instanceof String && !((String) fa).isEmpty() && !StrUtil.equalsIgnoreCase("General", (String) fa)) {
             style.put("n", new JSONObject().fluentPut("pattern", fa));
         }
         return style;
@@ -1030,7 +1037,13 @@ public final class AjUniverSnapshotWriter {
      */
     private static final class StyleTable {
 
+        /**
+         * 样式内容（键排序后的 JSON 文本）→ 样式编号
+         */
         private final Map<String, String> ids = new HashMap<>();
+        /**
+         * 样式表：{编号: 样式}，即快照的 styles
+         */
         private final JSONObject styles = new JSONObject();
 
         private String intern(JSONObject style) {

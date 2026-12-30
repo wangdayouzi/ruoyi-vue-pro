@@ -22,7 +22,14 @@ import jakarta.validation.Valid;
 import org.quartz.SchedulerException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
@@ -138,7 +145,7 @@ public class JobController {
                 BeanUtils.toBean(list, JobRespVO.class));
     }
 
-    @GetMapping("/get_next_times")
+    @GetMapping({"/get-next-times", "/get_next_times"})
     @Operation(summary = "查询定时任务的下 n 次执行时间")
     @Parameters({
             @Parameter(name = "id", description = "编号", required = true, example = "1024"),

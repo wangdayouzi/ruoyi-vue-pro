@@ -1,6 +1,5 @@
 package cn.iocoder.yudao.module.system.controller.admin.notify;
 
-import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
@@ -20,7 +19,14 @@ import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
@@ -88,11 +94,10 @@ public class NotifyTemplateController {
         return success(BeanUtils.toBean(pageResult, NotifyTemplateRespVO.class));
     }
 
-    @GetMapping({"/list-all-simple", "/simple-list"})
-    @Operation(summary = "查询站内信模版精简列表", description = "只包含被开启的站内信模版，主要用于前端的下拉选项")
+    @GetMapping("/simple-list")
+    @Operation(summary = "查询站内信模版精简列表", description = "包含启用和停用的站内信模版，主要用于前端的下拉选项")
     public CommonResult<List<NotifyTemplateSimpleRespVO>> getSimpleNotifyTemplateList() {
-        List<NotifyTemplateDO> list = notifyTemplateService.getNotifyTemplateListByStatus(
-                CommonStatusEnum.ENABLE.getStatus());
+        List<NotifyTemplateDO> list = notifyTemplateService.getNotifyTemplateListByStatus(null);
         return success(BeanUtils.toBean(list, NotifyTemplateSimpleRespVO.class));
     }
 

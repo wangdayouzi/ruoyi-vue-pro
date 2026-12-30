@@ -31,10 +31,22 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class TencentOcrModelTest {
 
+    /**
+     * 测试用的 SecretId
+     */
     private static final String SECRET_ID = "AKIDtencentTestId001";
+    /**
+     * 测试用的 SecretKey
+     */
     private static final String SECRET_KEY = "tencentTestSecretKey001";
+    /**
+     * 测试用的 API Key：由 SecretId 和 SecretKey 拼接
+     */
     private static final String API_KEY = SECRET_ID + "|" + SECRET_KEY;
 
+    /**
+     * 测试用的图片
+     */
     private static final byte[] IMAGE = ResourceUtil.readBytes("ocr/yudao-ocr-2026.png");
 
     private OcrStubServer server;
@@ -97,6 +109,7 @@ public class TencentOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(API_KEY).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.AUTH_FAILED, ex.getType());
         assertEquals("AuthFailure.SecretIdNotFound", ex.getVendorCode());
         assertEquals("req-tc-3", ex.getRequestId());
@@ -113,6 +126,7 @@ public class TencentOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(API_KEY).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.RATE_LIMITED, ex.getType());
     }
 
@@ -125,6 +139,7 @@ public class TencentOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(API_KEY).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.INVALID_IMAGE, ex.getType());
         assertEquals("FailedOperation.ImageDecodeFailed", ex.getVendorCode());
     }
@@ -138,6 +153,7 @@ public class TencentOcrModelTest {
 
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class, () -> model.call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.TIMEOUT, ex.getType());
         assertFalse(ex.getMessage().contains(SECRET_KEY));
     }
@@ -167,6 +183,7 @@ public class TencentOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class, () -> buildModel(API_KEY)
                 .call(buildPrompt(MimeTypeUtils.parseMimeType("image/webp"), IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.INVALID_IMAGE, ex.getType());
         // 断言：没有发出请求
         assertTrue(server.requests().isEmpty());

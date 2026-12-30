@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.im.service.group;
 import cn.hutool.extra.spring.SpringUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
 import cn.iocoder.yudao.framework.test.core.ut.BaseMockitoUnitTest;
 import cn.iocoder.yudao.module.im.controller.admin.group.vo.ImGroupAdminAddReqVO;
 import cn.iocoder.yudao.module.im.controller.admin.group.vo.ImGroupAdminRemoveReqVO;
@@ -27,12 +28,17 @@ import cn.iocoder.yudao.module.im.service.message.dto.ImGroupMessageSendDTO;
 import cn.iocoder.yudao.module.im.service.websocket.ImWebSocketService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
+import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Spy;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.NestedTestConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -73,8 +79,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
     private AdminUserApi adminUserApi;
     @Spy
     private ImProperties imProperties = new ImProperties();
-
-    // ========== createGroup ==========
 
     @Test
     public void testCreateGroup_success() {
@@ -153,12 +157,11 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         // 调用，并断言异常
         ServiceException exception = assertThrows(ServiceException.class,
                 () -> groupService.createGroup(reqVO, 1L));
+        // 断言
         assertEquals(GROUP_INVITE_NOT_FRIEND.getCode(), exception.getCode());
         // 断言：群未创建
         verify(groupMapper, never()).insert(any(ImGroupDO.class));
     }
-
-    // ========== updateGroup ==========
 
     @Test
     public void testUpdateGroup_notOwner() {
@@ -262,8 +265,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         }
     }
 
-    // ========== dissolveGroup ==========
-
     @Test
     public void testDissolveGroup_success() {
         try (MockedStatic<SpringUtil> springUtilMockedStatic = mockStatic(SpringUtil.class)) {
@@ -349,8 +350,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
             assertEquals(GROUP_NOT_OWNER.getCode(), exception.getCode());
         }
     }
-
-    // ========== inviteGroupMember ==========
 
     @Test
     public void testInviteGroupMember_success() {
@@ -597,8 +596,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         }
     }
 
-    // ========== quitGroup ==========
-
     @Test
     public void testQuitGroup_ownerCannotQuit() {
         try (MockedStatic<SpringUtil> springUtilMockedStatic = mockStatic(SpringUtil.class)) {
@@ -657,8 +654,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
             verify(groupMessageService).sendGroupMessage(eq(1L), any(ImGroupMessageSendDTO.class));
         }
     }
-
-    // ========== removeGroupMember ==========
 
     @Test
     public void testRemoveGroupMember_cannotRemoveSelf() {
@@ -832,8 +827,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         }
     }
 
-    // ========== addGroupAdmin ==========
-
     @Test
     public void testAddGroupAdmin_success() {
         try (MockedStatic<SpringUtil> springUtilMockedStatic = mockStatic(SpringUtil.class)) {
@@ -957,8 +950,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         }
     }
 
-    // ========== removeGroupAdmin ==========
-
     @Test
     public void testRemoveGroupAdmin_success() {
         try (MockedStatic<SpringUtil> springUtilMockedStatic = mockStatic(SpringUtil.class)) {
@@ -1017,8 +1008,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
             verify(groupMemberService, never()).updateGroupMemberListRoleByGroupIdAndUserIds(anyLong(), anyCollection(), anyInt());
         }
     }
-
-    // ========== transferGroupOwner ==========
 
     @Test
     public void testTransferGroupOwner_success() {
@@ -1099,8 +1088,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         }
     }
 
-    // ========== banGroup ==========
-
     @Test
     public void testBanGroup_dissolved() {
         try (MockedStatic<SpringUtil> springUtilMockedStatic = mockStatic(SpringUtil.class)) {
@@ -1141,8 +1128,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         }
     }
 
-    // ========== muteMember ==========
-
     @Test
     public void testMuteMember_normalCannotMuteAdmin() {
         try (MockedStatic<SpringUtil> springUtilMockedStatic = mockStatic(SpringUtil.class)) {
@@ -1168,8 +1153,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
             verify(groupMessageService, never()).sendGroupMessage(anyLong(), any(ImGroupMessageSendDTO.class));
         }
     }
-
-    // ========== validateGroupExists ==========
 
     @Test
     public void testValidateGroupExists_notExists() {
@@ -1217,8 +1200,6 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         }
     }
 
-    // ========== getMyGroupList ==========
-
     @Test
     public void testGetMyGroupList_noMembers() {
         when(groupMemberService.getGroupMemberListByUserId(1L)).thenReturn(new ArrayList<>());
@@ -1250,6 +1231,74 @@ public class ImGroupServiceImplTest extends BaseMockitoUnitTest {
         List<ImGroupDO> result = groupService.getMyGroupList(1L);
         // 断言
         assertEquals(3, result.size());
+    }
+
+    /**
+     * 经过 Spring 事务代理、真实读写 H2，验证群消息发送失败时群状态回滚
+     */
+    @Nested
+    @NestedTestConfiguration(NestedTestConfiguration.EnclosingConfiguration.OVERRIDE)
+    @Import(ImGroupServiceImpl.class)
+    class TransactionTest extends BaseDbUnitTest {
+
+        @Resource
+        private ImGroupServiceImpl groupService;
+        @Resource
+        private ImGroupMapper groupMapper;
+
+        @MockitoBean
+        private ImGroupMemberService groupMemberService;
+        @MockitoBean
+        private ImGroupMessageService groupMessageService;
+        @MockitoBean
+        private ImGroupRequestService groupRequestService;
+        @MockitoBean
+        private ImFriendService friendService;
+        @MockitoBean
+        private AdminUserApi adminUserApi;
+        @MockitoBean
+        private ImProperties imProperties;
+
+        @Test
+        public void testBanGroup_sendMessageFailed() {
+            // mock 数据
+            ImGroupDO dbGroup = ImGroupDO.builder().name("测试群").ownerUserId(2L).banned(false)
+                    .status(CommonStatusEnum.ENABLE.getStatus()).build();
+            groupMapper.insert(dbGroup);
+            // 准备参数
+            ImGroupManagerBanReqVO reqVO = new ImGroupManagerBanReqVO();
+            reqVO.setId(dbGroup.getId()).setReason("违规");
+            // mock 方法（群消息发送失败）
+            RuntimeException failure = new RuntimeException("send message failed");
+            doThrow(failure).when(groupMessageService).sendGroupMessage(eq(1L), any(ImGroupMessageSendDTO.class));
+
+            // 调用，并断言异常
+            assertSame(failure, assertThrows(RuntimeException.class, () -> groupService.banGroup(1L, reqVO)));
+            // 断言：封禁状态已回滚
+            ImGroupDO group = groupMapper.selectById(dbGroup.getId());
+            assertFalse(group.getBanned());
+            assertNull(group.getBannedReason());
+            assertNull(group.getBannedTime());
+        }
+
+        @Test
+        public void testUnbanGroup_sendMessageFailed() {
+            // mock 数据（已封禁）
+            ImGroupDO dbGroup = ImGroupDO.builder().name("测试群").ownerUserId(2L).banned(true).bannedReason("违规")
+                    .status(CommonStatusEnum.ENABLE.getStatus()).build();
+            groupMapper.insert(dbGroup);
+            // 准备参数
+            Long id = dbGroup.getId();
+            // mock 方法（群消息发送失败）
+            RuntimeException failure = new RuntimeException("send message failed");
+            doThrow(failure).when(groupMessageService).sendGroupMessage(eq(1L), any(ImGroupMessageSendDTO.class));
+
+            // 调用，并断言异常
+            assertSame(failure, assertThrows(RuntimeException.class, () -> groupService.unbanGroup(1L, id)));
+            // 断言：解封已回滚，仍是封禁状态
+            assertTrue(groupMapper.selectById(id).getBanned());
+        }
+
     }
 
 }

@@ -33,7 +33,15 @@ import org.eclipse.milo.opcua.stack.core.types.structured.AccessLevelType;
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId;
 import org.eclipse.milo.opcua.stack.core.types.structured.WriteValue;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
@@ -510,15 +518,15 @@ public class IotOpcUaClientDownstreamHandler {
             results.replaceAll((identifier, result) -> result != null ? result
                     : IotDevicePropertySetResultDTO.failure(OPC_UA_WRITE_FAILED, "结果缺失"));
             long failed = results.values().stream().filter(result -> !result.succeeded()).count();
-            log.info("[reply][设备 {} 属性设置({}) 完成，{} 个属性，{} 个失败]", request.getDeviceId(),
+            log.info("[reply][设备({}) 属性设置({}) 完成，属性数量({}) 失败数量({})]", request.getDeviceId(),
                     request.getRequestId(), results.size(), failed);
         } else {
-            log.warn("[reply][设备 {} 属性设置({}) 失败：{}]", request.getDeviceId(), request.getRequestId(), error.getMsg());
+            log.warn("[reply][设备({}) 属性设置({}) 失败({})]", request.getDeviceId(), request.getRequestId(), error.getMsg());
         }
         vertx.executeBlocking(() -> {
             messageService.sendPropertySetReply(request, results, error, serverId);
             return null;
-        }, false).onFailure(e -> log.error("[reply][设备 {} 属性设置({}) 回复失败]", request.getDeviceId(),
+        }, false).onFailure(e -> log.error("[reply][设备({}) 属性设置({}) 回复失败]", request.getDeviceId(),
                 request.getRequestId(), e));
     }
 
@@ -545,18 +553,45 @@ public class IotOpcUaClientDownstreamHandler {
     @AllArgsConstructor
     static class WriteTask {
 
+        /**
+         * 设备编号
+         */
         private final Long deviceId;
+        /**
+         * 提交时的会话
+         */
         private final IotOpcUaClientSession session;
+        /**
+         * 提交时的设备绑定
+         */
         private final DeviceBinding binding;
+        /**
+         * 提交时的设备配置版本
+         */
         private final long epoch;
+        /**
+         * 提交时的会话代数
+         */
         private final long generation;
         /**
          * 提交时本次激活对应的连接代数
          */
         private final long connectionEpoch;
+        /**
+         * OPC UA 客户端
+         */
         private final OpcUaClient client;
+        /**
+         * 单次读取的最多节点数
+         */
         private final int maxNodesPerRead;
+        /**
+         * 单次写入的最多节点数
+         */
         private final int maxNodesPerWrite;
+        /**
+         * 截止时间，取自 System.nanoTime()，单位：纳秒
+         */
         private final long deadlineNanos;
 
     }
@@ -567,8 +602,17 @@ public class IotOpcUaClientDownstreamHandler {
     @AllArgsConstructor
     static class WriteItem {
 
+        /**
+         * 属性标识符
+         */
         private final String identifier;
+        /**
+         * 节点编号
+         */
         private final NodeId nodeId;
+        /**
+         * 写入的值
+         */
         private final Object value;
 
     }
@@ -578,6 +622,9 @@ public class IotOpcUaClientDownstreamHandler {
      */
     private static class WriteItemException extends Exception {
 
+        /**
+         * 属性设置结果
+         */
         private final transient IotDevicePropertySetResultDTO result;
 
         WriteItemException(IotDevicePropertySetResultDTO result) {

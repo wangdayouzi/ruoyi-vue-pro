@@ -22,7 +22,6 @@ import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.extension.plugins.pagination.dialects.IDialect;
 import com.baomidou.mybatisplus.extension.plugins.pagination.dialects.Oracle12cDialect;
 import com.baomidou.mybatisplus.extension.plugins.pagination.dialects.PostgreDialect;
-import com.baomidou.mybatisplus.extension.plugins.pagination.dialects.SQLServerDialect;
 import jakarta.annotation.PreDestroy;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -225,7 +224,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
     /**
      * 分页方言：MySQL 同源把 limit 写成文本，不在这里；PostgreSQL、Oracle（12c 起的 OFFSET FETCH）用宿主 MyBatis Plus 的方言；
      * SAP HANA 同 MyBatis Plus 的 DbType.SAP_HANA，用 PostgreDialect（LIMIT ? OFFSET ?，HANA 的 limit_clause）；
-     * SQL Server 用 2012 起的 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY（MyBatis Plus 的 SQLServerDialect，不补排序），
+     * SQL Server 用 2012 起的 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY（MyBatis Plus 的 SQLServer2005Dialect，不补排序），
      * 2008 及更早没有 OFFSET FETCH，不支持（MyBatis Plus 的 SQLServer2005Dialect 改写成 ROW_NUMBER 的 CTE，结果多一列 __row_number__，
      * 无排序时补 ORDER BY CURRENT_TIMESTAMP 伪排序，不采用）；
      * 人大金仓、openGauss 同 MyBatis Plus 的 KINGBASE_ES、OPENGAUSS（PostgreSQL 系），用 PostgreDialect（LIMIT ? OFFSET ?）；
@@ -240,7 +239,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
         dialects.put(AjDataSourceTypeEnum.POSTGRESQL, new PostgreDialect());
         dialects.put(AjDataSourceTypeEnum.ORACLE, new Oracle12cDialect());
         dialects.put(AjDataSourceTypeEnum.SAP_HANA, new PostgreDialect());
-        dialects.put(AjDataSourceTypeEnum.SQL_SERVER, new SQLServerDialect());
+        dialects.put(AjDataSourceTypeEnum.SQL_SERVER, new Oracle12cDialect());
         dialects.put(AjDataSourceTypeEnum.KINGBASE, new PostgreDialect());
         dialects.put(AjDataSourceTypeEnum.OPENGAUSS, new PostgreDialect());
         dialects.put(AjDataSourceTypeEnum.DAMENG, new Oracle12cDialect());
@@ -337,7 +336,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
             Thread.currentThread().interrupt();
             throw exception(AJ_DATA_SOURCE_CONNECTION_FAILED, "连接被中断");
         } catch (ExecutionException ex) {
-            log.warn("[testConnection][数据源类型({}) 测试连接失败：{}]", config.getSourceType(), brief(ex.getCause()));
+            log.warn("[testConnection][数据源类型({}) 测试连接失败，原因({})]", config.getSourceType(), brief(ex.getCause()));
             throw exception(AJ_DATA_SOURCE_CONNECTION_FAILED, brief(ex.getCause()));
         }
     }
@@ -520,7 +519,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
             wallFilter.init(dataSource);
             filters.add(wallFilter);
         } catch (IllegalStateException ex) {
-            log.warn("[buildFilters][连接池({}) 的方言不支持 wall 过滤器，不挂载：{}]", dataSource.getName(), ex.getMessage());
+            log.warn("[buildFilters][连接池({}) 的方言不支持 wall 过滤器，不挂载，原因({})]", dataSource.getName(), ex.getMessage());
         }
         return filters;
     }
@@ -596,7 +595,8 @@ public class AjJdbcManager implements AjDataSourceExecutor {
         if (query.containsPage()) {
             // 同源 DataSourceServiceImpl#total：只有 MySQL 类型支持分页；这里另外支持 PAGE_DIALECTS 里的类型，其他关系型数据源抛错
             AjDataSourceTypeEnum pageType = getPageType(type, connectionConfig.getJdbcUrl());
-            if (pageType != AjDataSourceTypeEnum.MYSQL && !PAGE_DIALECTS.containsKey(pageType)) {
+            if (pageType != AjDataSourceTypeEnum.MYSQL && pageType != AjDataSourceTypeEnum.SQL_SERVER
+                    && !PAGE_DIALECTS.containsKey(pageType)) {
                 throw exception(AJ_DATA_SET_PAGE_NOT_SUPPORTED, type.getType());
             }
             PageParam page = query.buildPageParam(properties.getSql().getMaxRows());
@@ -761,7 +761,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
             // 1.3 取连接失败：等待超时保留池；池被关闭或建不了连接时记原因、移除池
             if (ex instanceof GetConnectionTimeoutException && ex.getCause() == null) {
                 // 池本身可用，销毁会断开其他请求正在用的连接；Druid 的错误信息附带运行中的 SQL，不返回给调用方
-                log.warn("[query][数据源({}) 等待连接超时：活跃连接 {}，上限 {}]", dataSourceId, pool.getActiveCount(), pool.getMaxActive());
+                log.warn("[query][数据源({}) 等待连接超时，活跃连接数({}) 上限({})]", dataSourceId, pool.getActiveCount(), pool.getMaxActive());
                 throw exception(AJ_DATA_SOURCE_CONNECTION_FAILED, "连接池繁忙，等待 " + POOL_MAX_WAIT_MS + " 毫秒仍没有空闲连接");
             }
             // 池已被关闭：其他请求建不了连接、销毁了这个池（或数据源已修改、删除），Druid 只抛 DataSourceDisableException、
@@ -773,7 +773,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
                 holder.recordFailure(reason); // 先记原因再关闭，等这个池的请求被唤醒时能读到；并发失败时保留先记的
             }
             removePool(dataSourceId, holder); // 连不上的池不保留，下次重新创建；只移除这个池，已换成新池时不动
-            log.warn("[query][数据源({}) 获取连接失败：{}]", dataSourceId, reason);
+            log.warn("[query][数据源({}) 获取连接失败，原因({})]", dataSourceId, reason);
             throw exception(AJ_DATA_SOURCE_CONNECTION_FAILED, reason);
         }
         // 2. 执行查询：按配置设只读、超时、行数上限；行数多取一行，用来判断是否超限
@@ -810,16 +810,16 @@ public class AjJdbcManager implements AjDataSourceExecutor {
             if (timeoutSeconds > 0) {
                 throw exception(AJ_DATA_SOURCE_QUERY_TIMEOUT, timeoutSeconds);
             }
-            log.warn("[query][数据源({}) 执行超时：{}]", dataSourceId, brief(ex));
+            log.warn("[query][数据源({}) 执行超时，原因({})]", dataSourceId, brief(ex));
             throw exception(AJ_DATA_SOURCE_EXECUTE_FAILED, brief(ex));
         } catch (SQLException ex) {
             // 3.2 执行失败：WallFilter 拒绝时返回固定文案，其余返回最内层异常的消息
             if (StrUtil.startWith(ex.getMessage(), WALL_VIOLATION_PREFIX)) {
                 // WallFilter 拒绝：消息里有完整 SQL 和参数（分享页匿名可见），详情只记日志，返回固定文案；语法无法解析时原因在 cause 里
-                log.warn("[query][数据源({}) SQL 被 WallFilter 拒绝：{}，原因：{}]", dataSourceId, ex.getMessage(), brief(ex));
+                log.warn("[query][数据源({}) SQL 被 WallFilter 拒绝，message({}) 原因({})]", dataSourceId, ex.getMessage(), brief(ex));
                 throw exception(AJ_DATA_SOURCE_EXECUTE_FAILED, WALL_VIOLATION_MESSAGE);
             }
-            log.warn("[query][数据源({}) 执行失败：{}]", dataSourceId, brief(ex));
+            log.warn("[query][数据源({}) 执行失败，原因({})]", dataSourceId, brief(ex));
             throw exception(AJ_DATA_SOURCE_EXECUTE_FAILED, brief(ex));
         } finally {
             // 4. 回滚（只读模式下关闭了自动提交）并把连接还给连接池
@@ -919,7 +919,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
                     try {
                         localDateTime = rs.getObject(valueIndex, LocalDateTime.class);
                     } catch (SQLException | AbstractMethodError ex) { // 旧驱动未实现 JDBC 4.2 的 getObject(int, Class)
-                        log.debug("[readValue][第 {} 列不支持 getObject(LocalDateTime)，改用 getTimestamp：{}]", valueIndex, brief(ex));
+                        log.debug("[readValue][第({}) 列不支持 getObject(LocalDateTime)，改用 getTimestamp，原因({})]", valueIndex, brief(ex));
                         valueKinds[valueIndex - 1] = VALUE_LOCAL_DATE_TIME_LEGACY;
                         return formatLocalDateTime(rs, valueIndex);
                     }
@@ -933,7 +933,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
                         if (!isUnsupportedConversion(ex)) {
                             throw ex;
                         }
-                        log.debug("[readValue][第 {} 列不支持 getObject(OffsetDateTime)，改用 getObject：{}]", valueIndex, brief(ex));
+                        log.debug("[readValue][第({}) 列不支持 getObject(OffsetDateTime)，改用 getObject，原因({})]", valueIndex, brief(ex));
                         valueKinds[valueIndex - 1] = VALUE_OBJECT;
                     }
                     break;
@@ -1071,7 +1071,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
         try {
             connection.setReadOnly(true);
         } catch (SQLException ex) { // 个别驱动不支持只读提示，不影响查询
-            log.debug("[setReadOnlyQuietly][驱动不支持只读连接：{}]", ex.getMessage());
+            log.debug("[setReadOnlyQuietly][驱动不支持只读连接，原因({})]", ex.getMessage());
         }
     }
 
@@ -1084,7 +1084,7 @@ public class AjJdbcManager implements AjDataSourceExecutor {
         try (Statement statement = connection.createStatement()) {
             statement.execute(MYSQL_RESET_SELECT_LIMIT_SQL);
         } catch (SQLException ex) {
-            log.warn("[resetMysqlSelectLimit][复原 SQL_SELECT_LIMIT 失败：{}]", ex.getMessage());
+            log.warn("[resetMysqlSelectLimit][复原 SQL_SELECT_LIMIT 失败({})]", ex.getMessage());
         }
     }
 
@@ -1101,13 +1101,13 @@ public class AjJdbcManager implements AjDataSourceExecutor {
                 connection.setAutoCommit(true);
             }
         } catch (SQLException ex) {
-            log.debug("[rollbackAndClose][回滚失败：{}]", ex.getMessage());
+            log.debug("[rollbackAndClose][回滚失败({})]", ex.getMessage());
         }
         // 2. 关闭即归还连接池
         try {
             connection.close();
         } catch (SQLException ex) {
-            log.debug("[rollbackAndClose][关闭连接失败：{}]", ex.getMessage());
+            log.debug("[rollbackAndClose][关闭连接失败({})]", ex.getMessage());
         }
     }
 

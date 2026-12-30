@@ -25,7 +25,7 @@ import cn.iocoder.yudao.module.mes.dal.mysql.wm.warehouse.MesWmWarehouseLocation
 import cn.iocoder.yudao.module.mes.dal.mysql.wm.warehouse.MesWmWarehouseMapper;
 import cn.iocoder.yudao.module.mes.enums.wm.MesWmTransactionTypeEnum;
 import cn.iocoder.yudao.module.mes.service.wm.transaction.MesWmTransactionService;
-import cn.iocoder.yudao.module.mes.service.wm.transaction.dto.MesWmTransactionSaveReqDTO;
+import cn.iocoder.yudao.module.mes.service.wm.transaction.bo.MesWmTransactionSaveReqBO;
 import cn.iocoder.yudao.module.system.sync.erp.dal.mysql.ErpSourceMapper;
 import cn.iocoder.yudao.module.system.sync.erp.dal.mysql.StgPmMapper;
 import cn.iocoder.yudao.module.system.sync.erp.dto.ErpInboundDTO;
@@ -470,7 +470,7 @@ public class ErpPushServiceImpl implements ErpPushService {
                 MesWmBatchDO batch = resolveBatch(row.getSrcReceiptId(), row.getLineNo(), row.getSrcLineId(),
                         itemId, vendorId, row.getReceiptDate(), row.getExpireDate(), row.getBatchNo(),
                         row.getBasId(), row.getStorageLocation());
-                mesWmTransactionService.createTransaction(new MesWmTransactionSaveReqDTO()
+                mesWmTransactionService.createTransaction(new MesWmTransactionSaveReqBO()
                         .setType(MesWmTransactionTypeEnum.IN.getType())
                         .setItemId(itemId).setQuantity(row.getQty()).setBatchId(batch.getId())
                         .setWarehouseId(wh.whId).setLocationId(wh.locId).setAreaId(wh.areaId)
@@ -514,7 +514,7 @@ public class ErpPushServiceImpl implements ErpPushService {
                     log.warn("[erp-push] 领料行跳过 {}: 仓库为空", row.getSrcLineId());
                     continue;
                 }
-                mesWmTransactionService.createTransaction(new MesWmTransactionSaveReqDTO()
+                mesWmTransactionService.createTransaction(new MesWmTransactionSaveReqBO()
                         .setType(MesWmTransactionTypeEnum.OUT.getType())
                         .setItemId(batch.getItemId()).setQuantity(row.getQty().negate()).setBatchId(batch.getId())
                         .setWarehouseId(wh.whId).setLocationId(wh.locId).setAreaId(wh.areaId)
@@ -560,7 +560,7 @@ public class ErpPushServiceImpl implements ErpPushService {
                     log.warn("[erp-push] 退料行跳过 {}: 仓库为空", row.getSrcLineId());
                     continue;
                 }
-                mesWmTransactionService.createTransaction(new MesWmTransactionSaveReqDTO()
+                mesWmTransactionService.createTransaction(new MesWmTransactionSaveReqBO()
                         .setType(MesWmTransactionTypeEnum.IN.getType())
                         .setItemId(batch.getItemId()).setQuantity(row.getQty()).setBatchId(batch.getId())
                         .setWarehouseId(wh.whId).setLocationId(wh.locId).setAreaId(wh.areaId)
@@ -604,7 +604,7 @@ public class ErpPushServiceImpl implements ErpPushService {
                     log.warn("[erp-push] 退货行跳过 {}: 仓库为空", row.getSrcLineId());
                     continue;
                 }
-                mesWmTransactionService.createTransaction(new MesWmTransactionSaveReqDTO()
+                mesWmTransactionService.createTransaction(new MesWmTransactionSaveReqBO()
                         .setType(MesWmTransactionTypeEnum.OUT.getType())
                         .setItemId(batch.getItemId()).setQuantity(row.getQty().negate()).setBatchId(batch.getId())
                         .setWarehouseId(wh.whId).setLocationId(wh.locId).setAreaId(wh.areaId)

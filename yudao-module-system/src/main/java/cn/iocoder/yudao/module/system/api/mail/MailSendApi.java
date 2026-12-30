@@ -40,4 +40,11 @@ public interface MailSendApi {
      */
     Long sendSingleMail(@Valid MailSendSingleReqDTO reqDTO);
 
+    /**
+     * 校验邮件模版存在且启用
+     *
+     * @param code 模版编码
+     */
+    void validateMailTemplateEnabled(String code);
+
 }

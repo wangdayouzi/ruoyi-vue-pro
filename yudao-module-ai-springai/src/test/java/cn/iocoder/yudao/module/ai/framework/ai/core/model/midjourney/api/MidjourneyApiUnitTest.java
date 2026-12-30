@@ -50,8 +50,17 @@ import static org.mockito.Mockito.*;
  */
 public class MidjourneyApiUnitTest extends BaseMockitoUnitTest {
 
+    /**
+     * 测试用的接口地址
+     */
     private static final String BASE_URL = "https://mj-proxy.example.com/mj";
+    /**
+     * 测试用的 API Key
+     */
     private static final String API_KEY = "test-mj-api-secret";
+    /**
+     * 测试用的回调地址
+     */
     private static final String NOTIFY_URL = "https://admin.example.com/admin-api/ai/image/midjourney/notify";
 
     @Mock
@@ -63,8 +72,6 @@ public class MidjourneyApiUnitTest extends BaseMockitoUnitTest {
     public void setUp() {
         midjourneyApi = createMidjourneyApi(API_KEY);
     }
-
-    // ========== imagine ==========
 
     @Test
     public void testImagine_success() {
@@ -114,6 +121,7 @@ public class MidjourneyApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常
         IllegalStateException exception = assertThrows(IllegalStateException.class, () -> midjourneyApi.imagine(
                 new MidjourneyApi.ImagineRequest(null, "一只猫", null, null)));
+        // 断言
         assertEquals("[midjourney-api] 调用失败！", exception.getMessage());
         // 断言：请求
         assertAuthorizedRequest(captureRequest(), "/submit/imagine");
@@ -128,12 +136,11 @@ public class MidjourneyApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常
         IllegalStateException exception = assertThrows(IllegalStateException.class, () -> midjourneyApi.imagine(
                 new MidjourneyApi.ImagineRequest(null, "一只猫", null, null)));
+        // 断言
         assertEquals("[midjourney-api] 调用失败！", exception.getMessage());
         // 断言：请求
         assertAuthorizedRequest(captureRequest(), "/submit/imagine");
     }
-
-    // ========== action ==========
 
     @Test
     public void testAction_success() {
@@ -163,12 +170,11 @@ public class MidjourneyApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常
         IllegalStateException exception = assertThrows(IllegalStateException.class, () -> midjourneyApi.action(
                 new MidjourneyApi.ActionRequest("task-1", "MJ::JOB::upsample::1::task-1", null)));
+        // 断言
         assertEquals("[midjourney-api] 调用失败！", exception.getMessage());
         // 断言：请求
         assertAuthorizedRequest(captureRequest(), "/submit/action");
     }
-
-    // ========== getTaskList ==========
 
     @Test
     public void testGetTaskList_success() {
@@ -209,12 +215,11 @@ public class MidjourneyApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常（不能被当成空列表吞掉）
         IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> midjourneyApi.getTaskList(Collections.singletonList("task-1")));
+        // 断言
         assertEquals("[midjourney-api] 调用失败！", exception.getMessage());
         // 断言：请求
         assertAuthorizedRequest(captureRequest(), "/task/list-by-condition");
     }
-
-    // ========== blend、swapFace、modal ==========
 
     @Test
     public void testBlend_success() {
@@ -285,10 +290,9 @@ public class MidjourneyApiUnitTest extends BaseMockitoUnitTest {
         // 调用，并断言异常
         IllegalStateException exception = assertThrows(IllegalStateException.class, () -> midjourneyApi.swapFace(
                 new MidjourneyApi.SwapFaceRequest("data:image/png;base64,SRC", "data:image/png;base64,DST", null, null)));
+        // 断言
         assertEquals("[midjourney-api] 中转不支持该接口：/mj/insight-face/swap", exception.getMessage());
     }
-
-    // ========== 辅助方法 ==========
 
     /**
      * 构造真实的 {@link MidjourneyApi}，仅在构造期间将 {@link WebClient#builder()} 替换为使用 mock {@link ExchangeFunction} 的 builder

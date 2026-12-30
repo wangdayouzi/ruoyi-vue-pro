@@ -37,22 +37,31 @@ function handleBack() {
 /** 加载学生详情 */
 async function getDetail() {
   const id = parseId(props.id)
-  if (!id || deleting.value) return
+  if (!id || deleting.value) {
+    return
+  }
   try {
     toast.loading('加载中...')
-    detailData.value = await getStudent(id)
+    detailData.value = (await getStudent(id)) ?? undefined
   } catch (error) {
     handleBack()
     throw error
   } finally {
     toast.close()
   }
+  // 等加载提示关闭后，再提示记录不存在并返回
+  if (!detailData.value) {
+    toast.warning('记录不存在或已删除')
+    delay(handleBack)
+  }
 }
 
 /** 编辑学生 */
 function handleEdit() {
   const id = parseId(props.id)
-  if (!id) return
+  if (!id) {
+    return
+  }
   uni.navigateTo({
     url: `/pages-infra/demo/form/index?id=${id}`,
   })
@@ -61,7 +70,9 @@ function handleEdit() {
 /** 删除学生 */
 async function handleDelete() {
   const id = parseId(props.id)
-  if (!id) return
+  if (!id) {
+    return
+  }
   try {
     await dialog.confirm({
       title: '提示',

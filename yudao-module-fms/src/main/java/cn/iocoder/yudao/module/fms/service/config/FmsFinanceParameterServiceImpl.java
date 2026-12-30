@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.fms.dal.dataobject.config.FmsFinanceParameterDO;
 import cn.iocoder.yudao.module.fms.dal.mysql.config.FmsFinanceParameterMapper;
 import cn.iocoder.yudao.module.fms.service.config.FmsAccountSetService;
 import cn.iocoder.yudao.module.fms.service.config.FmsSubjectService;
+import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
 import com.mzt.logapi.service.impl.DiffParseFunction;
 import com.mzt.logapi.starter.annotation.LogRecord;
@@ -43,7 +44,13 @@ import static cn.iocoder.yudao.module.fms.enums.LogRecordConstants.FMS_FINANCE_P
 @Validated
 public class FmsFinanceParameterServiceImpl implements FmsFinanceParameterService {
 
+    /**
+     * 每级科目编码的最小长度
+     */
     private static final int SUBJECT_CODE_LENGTH_MIN = 2;
+    /**
+     * 每级科目编码的最大长度
+     */
     private static final int SUBJECT_CODE_LENGTH_MAX = 5;
 
     @Resource
@@ -154,7 +161,8 @@ public class FmsFinanceParameterServiceImpl implements FmsFinanceParameterServic
     /**
      * 校验账套的财务参数存在
      */
-    private FmsFinanceParameterDO validateFinanceParameterExists(Long accountSetId) {
+    @VisibleForTesting
+    FmsFinanceParameterDO validateFinanceParameterExists(Long accountSetId) {
         FmsFinanceParameterDO financeParameter = financeParameterMapper.selectByAccountSetId(accountSetId);
         if (financeParameter == null) {
             throw exception(FINANCE_PARAMETER_NOT_EXISTS);
@@ -165,7 +173,8 @@ public class FmsFinanceParameterServiceImpl implements FmsFinanceParameterServic
     /**
      * 校验账套已完成初始化
      */
-    private void validateAccountSetInitialized(FmsAccountSetDO accountSet) {
+    @VisibleForTesting
+    void validateAccountSetInitialized(FmsAccountSetDO accountSet) {
         if (Boolean.TRUE.equals(accountSet.getInitialized())) {
             return;
         }
@@ -182,7 +191,8 @@ public class FmsFinanceParameterServiceImpl implements FmsFinanceParameterServic
     /**
      * 校验编码规则的级数等于科目层级，且每级编码长度在允许范围内
      */
-    private static void validateSubjectCodeRules(Integer level, List<Integer> rules) {
+    @VisibleForTesting
+    static void validateSubjectCodeRules(Integer level, List<Integer> rules) {
         if (ObjUtil.notEqual(rules.size(), level) || rules.stream().anyMatch(
                 rule -> rule < SUBJECT_CODE_LENGTH_MIN || rule > SUBJECT_CODE_LENGTH_MAX)) {
             throw exception(ACCOUNT_SET_SETTINGS_RULE_INVALID);

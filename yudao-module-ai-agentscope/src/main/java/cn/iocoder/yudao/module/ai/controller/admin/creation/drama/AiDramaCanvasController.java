@@ -14,7 +14,12 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId;
@@ -33,9 +38,9 @@ public class AiDramaCanvasController {
     @Parameter(name = "projectId", required = true, description = "项目编号", example = "1024")
     public CommonResult<AiDramaCanvasRespVO> getCanvas(@RequestParam("projectId") Long projectId) {
         AiDramaCanvasDO canvas = canvasService.getCanvasMy(getLoginUserId(), projectId);
-        AiDramaCanvasRespVO respVO = new AiDramaCanvasRespVO();
-        respVO.setRevision(canvas != null ? canvas.getRevision() : 0L);
-        respVO.setDocument(canvas != null ? canvas.getDocument() : null);
+        AiDramaCanvasRespVO respVO = new AiDramaCanvasRespVO()
+                .setRevision(canvas != null ? canvas.getRevision() : 0L)
+                .setDocument(canvas != null ? canvas.getDocument() : null);
         return success(respVO);
     }
 
@@ -52,9 +57,9 @@ public class AiDramaCanvasController {
     public CommonResult<AiDramaDirectorRespVO> getDirector(@RequestParam("projectId") Long projectId,
                                                          @RequestParam("nodeId") String nodeId) {
         AiDramaDirectorDO director = canvasService.getDirectorMy(getLoginUserId(), projectId, nodeId);
-        AiDramaDirectorRespVO respVO = new AiDramaDirectorRespVO();
-        respVO.setRevision(director != null ? director.getRevision() : 0L);
-        respVO.setDocument(director != null ? director.getDocument() : null);
+        AiDramaDirectorRespVO respVO = new AiDramaDirectorRespVO()
+                .setRevision(director != null ? director.getRevision() : 0L)
+                .setDocument(director != null ? director.getDocument() : null);
         return success(respVO);
     }
 

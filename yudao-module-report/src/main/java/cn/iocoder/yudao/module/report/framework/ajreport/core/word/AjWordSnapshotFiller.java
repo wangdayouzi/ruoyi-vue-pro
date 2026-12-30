@@ -6,7 +6,20 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -369,8 +382,17 @@ public final class AjWordSnapshotFiller {
      */
     private static final class Scope {
 
+        /**
+         * 明细数据集的键
+         */
         private final String listKey;
+        /**
+         * 当前行的数据，没有数据时为 null
+         */
         private final JSONObject item;
+        /**
+         * 行号，从 0 开始
+         */
         private final int index;
 
         private Scope(String listKey, JSONObject item, int index) {

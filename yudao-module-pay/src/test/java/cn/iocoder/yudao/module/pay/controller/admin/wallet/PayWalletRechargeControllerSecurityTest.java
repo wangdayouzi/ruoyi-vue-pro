@@ -40,8 +40,17 @@ import static org.mockito.Mockito.*;
 @SpringJUnitConfig(PayWalletRechargeControllerSecurityTest.Config.class)
 public class PayWalletRechargeControllerSecurityTest {
 
+    /**
+     * 发起钱包充值退款所需的权限标识
+     */
     private static final String PERMISSION = "pay:wallet:update-balance";
+    /**
+     * 用户编号
+     */
     private static final Long USER_ID = 1L;
+    /**
+     * 充值记录编号
+     */
     private static final Long RECHARGE_ID = 1024L;
 
     @Resource
@@ -87,7 +96,7 @@ public class PayWalletRechargeControllerSecurityTest {
         loginAdmin();
         when(permissionApi.hasAnyPermissions(anyLong(), any(String[].class))).thenReturn(false);
 
-        // 调用，并断言
+        // 调用，并断言异常
         assertThrows(AccessDeniedException.class, () -> controller.refundWalletRecharge(RECHARGE_ID));
         verify(permissionApi).hasAnyPermissions(eq(USER_ID), eq(PERMISSION));
         verifyNoInteractions(walletRechargeService);
@@ -99,7 +108,7 @@ public class PayWalletRechargeControllerSecurityTest {
         SecurityContextHolder.getContext().setAuthentication(new AnonymousAuthenticationToken("key", "anonymousUser",
                 AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS")));
 
-        // 调用，并断言
+        // 调用，并断言异常
         assertThrows(AccessDeniedException.class, () -> controller.refundWalletRecharge(RECHARGE_ID));
         verifyNoInteractions(permissionApi, walletRechargeService);
     }

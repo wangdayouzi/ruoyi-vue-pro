@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.promotion.dal.dataobject.point.PointProductDO;
 import cn.iocoder.yudao.module.promotion.dal.mysql.point.PointActivityMapper;
 import cn.iocoder.yudao.module.promotion.dal.mysql.point.PointProductMapper;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -25,7 +26,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
-import static cn.hutool.core.collection.CollUtil.intersectionDistinct;
 import static cn.hutool.core.collection.CollUtil.isNotEmpty;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.*;
@@ -73,10 +73,10 @@ public class PointActivityServiceImpl implements PointActivityService {
         // 1.1 校验商品是否存在
         validateProductExists(createReqVO.getSpuId(), createReqVO.getProducts());
         // 1.2 校验商品是否已经参加别的活动
-        validatePointActivityProductConflicts(null, createReqVO.getProducts());
+        validatePointActivityProductConflicts(null, createReqVO.getSpuId());
 
         // 2.1 插入积分商城活动
-        PointActivityDO pointActivity = BeanUtils.toBean(createReqVO, PointActivityDO.class)
+        PointActivityDO pointActivity = BeanUtils.toBean(createReqVO, PointActivityDO.class).setId(null)
                 .setStatus(CommonStatusEnum.ENABLE.getStatus())
                 .setStock(getSumValue(createReqVO.getProducts(), PointProductSaveReqVO::getStock, Integer::sum));
         pointActivity.setTotalStock(pointActivity.getStock());
@@ -97,7 +97,7 @@ public class PointActivityServiceImpl implements PointActivityService {
         // 1.2 校验商品是否存在
         validateProductExists(updateReqVO.getSpuId(), updateReqVO.getProducts());
         // 1.3 校验商品是否已经参加别的活动
-        validatePointActivityProductConflicts(updateReqVO.getId(), updateReqVO.getProducts());
+        validatePointActivityProductConflicts(updateReqVO.getId(), updateReqVO.getSpuId());
 
         // 2.1 更新积分商城活动
         PointActivityDO updateObj = BeanUtils.toBean(updateReqVO, PointActivityDO.class)
@@ -106,7 +106,8 @@ public class PointActivityServiceImpl implements PointActivityService {
             updateObj.setTotalStock(updateObj.getStock());
         }
         pointActivityMapper.updateById(updateObj);
-        // 2.2 更新商品
+        // 2.2 更新商品（商品明细沿用活动的原状态）
+        updateObj.setStatus(activity.getStatus());
         updatePointProductList(updateObj, updateReqVO.getProducts());
     }
 
@@ -215,7 +216,8 @@ public class PointActivityServiceImpl implements PointActivityService {
      * @param id 积分商城活动编号
      * @return 积分商城活动
      */
-    private PointActivityDO validatePointActivityExists(Long id) {
+    @VisibleForTesting
+    PointActivityDO validatePointActivityExists(Long id) {
         PointActivityDO pointActivityDO = pointActivityMapper.selectById(id);
         if (pointActivityDO == null) {
             throw exception(POINT_ACTIVITY_NOT_EXISTS);
@@ -229,13 +231,13 @@ public class PointActivityServiceImpl implements PointActivityService {
      * @param spuId    商品 SPU 编号
      * @param products 积分商品
      */
-    private void validateProductExists(Long spuId, List<PointProductSaveReqVO> products) {
+    @VisibleForTesting
+    void validateProductExists(Long spuId, List<PointProductSaveReqVO> products) {
         // 1. 校验商品 spu 是否存在
         ProductSpuRespDTO spu = productSpuApi.getSpu(spuId);
         if (spu == null) {
             throw exception(SPU_NOT_EXISTS);
         }
-        products.forEach(product -> product.setSpuId(spuId));
 
         // 2. 校验商品 sku 都存在
         List<ProductSkuRespDTO> skus = productSkuApi.getSkuListBySpuId(singletonList(spuId));
@@ -250,10 +252,11 @@ public class PointActivityServiceImpl implements PointActivityService {
     /**
      * 校验商品是否冲突
      *
-     * @param id       编号
-     * @param products 商品列表
+     * @param id    编号
+     * @param spuId 商品 SPU 编号
      */
-    private void validatePointActivityProductConflicts(Long id, List<PointProductSaveReqVO> products) {
+    @VisibleForTesting
+    void validatePointActivityProductConflicts(Long id, Long spuId) {
         // 1.1 查询所有开启的积分商城活动
         List<PointActivityDO> activityList = pointActivityMapper.selectList(PointActivityDO::getStatus,
                 CommonStatusEnum.ENABLE.getStatus());
@@ -268,8 +271,7 @@ public class PointActivityServiceImpl implements PointActivityService {
         // 2. 校验商品是否冲突
         activityList.forEach(item -> {
             findAndThen(productListMap, item.getId(), pointProducts -> {
-                if (!intersectionDistinct(convertList(pointProducts, PointProductDO::getSpuId),
-                        convertList(products, PointProductSaveReqVO::getSpuId)).isEmpty()) {
+                if (convertSet(pointProducts, PointProductDO::getSpuId).contains(spuId)) {
                     throw exception(POINT_ACTIVITY_SPU_CONFLICTS);
                 }
             });

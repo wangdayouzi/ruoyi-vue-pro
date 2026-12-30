@@ -41,6 +41,7 @@ import cn.iocoder.yudao.module.fms.service.config.FmsAuxiliaryItemService;
 import cn.iocoder.yudao.module.fms.service.config.FmsAuxiliaryTypeService;
 import cn.iocoder.yudao.module.fms.service.config.FmsSubjectService;
 import cn.iocoder.yudao.module.fms.service.config.FmsVoucherWordService;
+import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
 import com.mzt.logapi.starter.annotation.LogRecord;
 import jakarta.annotation.Resource;
@@ -299,7 +300,7 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
         }
 
         // 2. 按凭证字和指定方式加载待整理凭证
-        List<FmsVoucherDO> vouchers = voucherMapper.selectListForTidy(
+        List<FmsVoucherDO> vouchers = voucherMapper.selectListByAccountSetIdForTidy(
                 tidyReqVO.getAccountSetId(), monthBeginTime, nextMonthBeginTime, tidyReqVO.getVoucherWordId(),
                 tidyReqVO.getStartNumber(), tidyReqVO.getType());
         if (CollUtil.isEmpty(vouchers)) {
@@ -347,7 +348,7 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
         }
 
         // 2. 加载移动区间并校验原凭证
-        List<FmsVoucherDO> vouchers = voucherMapper.selectListForMove(
+        List<FmsVoucherDO> vouchers = voucherMapper.selectListByAccountSetIdForMove(
                 moveReqVO.getAccountSetId(), moveReqVO.getVoucherWordId(),
                 monthBeginTime, nextMonthBeginTime,
                 moveReqVO.getTargetNumber(), moveReqVO.getSourceNumber());
@@ -400,7 +401,7 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
                 || pageReqVO.getMinAmount() != null || pageReqVO.getMaxAmount() != null) {
             List<Long> subjectIds = pageReqVO.getSubjectId() == null ? null
                     : subjectService.getSubjectIdListWithChildren(pageReqVO.getAccountSetId(), pageReqVO.getSubjectId());
-            List<FmsVoucherEntryDO> matchedEntries = voucherEntryMapper.selectVoucherIdListByCondition(
+            List<FmsVoucherEntryDO> matchedEntries = voucherEntryMapper.selectVoucherIdListByAccountSetIdAndCondition(
                     pageReqVO.getAccountSetId(), subjectIds, pageReqVO.getDigest(),
                     pageReqVO.getMinAmount(), pageReqVO.getMaxAmount());
             voucherIds = convertSet(matchedEntries, FmsVoucherEntryDO::getVoucherId);
@@ -597,7 +598,7 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
         // 2. 查询科目直接发生额
         LocalDateTime beginTime = LocalDateTimeUtils.getMonthBeginTime(startMonth);
         LocalDateTime endTime = LocalDateTimeUtils.getNextMonthBeginTime(endMonth);
-        List<FmsVoucherSubjectAmountVO> amounts = voucherEntryMapper.selectSubjectAmountList(
+        List<FmsVoucherSubjectAmountVO> amounts = voucherEntryMapper.selectSubjectAmountListByAccountSetIdAndCondition(
                 queryReqVO.getAccountSetId(), beginTime, endTime, queryReqVO.getVoucherWordId(),
                 queryReqVO.getMinVoucherNumber(), queryReqVO.getMaxVoucherNumber());
         Map<Long, FmsVoucherSubjectAmountVO> amountMap = convertMap(
@@ -655,7 +656,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
      * @param auxiliaryTypeMap 辅助核算类别 Map
      * @param auxiliaryItemMap 辅助核算项目 Map
      */
-    private void validateImportRow(FmsVoucherImportExcelVO row,
+    @VisibleForTesting
+    void validateImportRow(FmsVoucherImportExcelVO row,
                                    Map<String, FmsVoucherWordDO> voucherWordMap, Map<String, FmsSubjectDO> subjectMap,
                                    Set<Long> parentSubjectIds, Map<Long, FmsAuxiliaryTypeDO> auxiliaryTypeMap,
                                    Map<String, FmsAuxiliaryItemDO> auxiliaryItemMap) {
@@ -674,7 +676,7 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
         FmsSubjectDO subject = subjectMap.get(row.getSubjectCode());
         if (subject == null) {
             row.addError("科目编码不存在");
-        } else if (ObjUtil.notEqual(subject.getStatus(), CommonStatusEnum.ENABLE.getStatus())) {
+        } else if (CommonStatusEnum.isDisable(subject.getStatus())) {
             row.addError("科目已停用");
         } else if (parentSubjectIds.contains(subject.getId())) {
             row.addError("只能导入末级科目");
@@ -695,7 +697,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
     /**
      * 校验导入行的数量和单价，规则与页面保存一致，不通过时把错误记到导入行上
      */
-    private void validateImportQuantity(
+    @VisibleForTesting
+    void validateImportQuantity(
             FmsVoucherImportExcelVO row, FmsSubjectDO subject, BigDecimal amount) {
         BigDecimal quantity = ObjUtil.defaultIfNull(row.getQuantity(), BigDecimal.ZERO);
         BigDecimal unitPrice = ObjUtil.defaultIfNull(row.getUnitPrice(), BigDecimal.ZERO);
@@ -722,7 +725,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
      * @param auxiliaryTypeMap 辅助核算类别 Map
      * @param auxiliaryItemMap 辅助核算项目 Map
      */
-    private void validateImportAuxiliaries(FmsVoucherImportExcelVO row, FmsSubjectDO subject,
+    @VisibleForTesting
+    void validateImportAuxiliaries(FmsVoucherImportExcelVO row, FmsSubjectDO subject,
                                            Map<Long, FmsAuxiliaryTypeDO> auxiliaryTypeMap,
                                            Map<String, FmsAuxiliaryItemDO> auxiliaryItemMap) {
         List<Long> auxiliaryTypeIds = ObjUtil.defaultIfNull(subject.getAuxiliaryTypeIds(), Collections.emptyList());
@@ -732,7 +736,7 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
             FmsAuxiliaryItemDO item = auxiliaryItemMap.get(buildAuxiliaryItemKey(auxiliaryTypeId, code));
             String typeName = auxiliaryTypeMap.get(auxiliaryTypeId).getName();
             if (StrUtil.isBlank(code) || item == null
-                    || ObjUtil.notEqual(item.getStatus(), CommonStatusEnum.ENABLE.getStatus())) {
+                    || CommonStatusEnum.isDisable(item.getStatus())) {
                 row.addError(typeName + "辅助核算项目不存在或未填写");
             }
         }
@@ -745,7 +749,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
      * @param groupRows 同一凭证的导入行数组
      * @param voucherWordMap 凭证字 Map
      */
-    private void validateImportGroup(Long accountSetId, List<FmsVoucherImportExcelVO> groupRows,
+    @VisibleForTesting
+    void validateImportGroup(Long accountSetId, List<FmsVoucherImportExcelVO> groupRows,
                                      Map<String, FmsVoucherWordDO> voucherWordMap) {
         FmsVoucherImportExcelVO firstRow = CollUtil.getFirst(groupRows);
         // 1. 校验分录数量、摘要和借贷平衡
@@ -891,7 +896,7 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
         YearMonth month = YearMonth.from(voucherTime);
         LocalDateTime monthBeginTime = LocalDateTimeUtils.getMonthBeginTime(month);
         LocalDateTime nextMonthBeginTime = LocalDateTimeUtils.getNextMonthBeginTime(month);
-        FmsVoucherDO lastVoucher = voucherMapper.selectLastByPeriod(
+        FmsVoucherDO lastVoucher = voucherMapper.selectLastByAccountSetIdAndVoucherWordIdAndVoucherTimeBetween(
                 accountSetId, voucherWordId, monthBeginTime, nextMonthBeginTime);
         return lastVoucher == null ? 1 : lastVoucher.getVoucherNumber() + 1;
     }
@@ -903,7 +908,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
      * @param userId 用户编号
      * @return 凭证分录数组
      */
-    private List<FmsVoucherEntryDO> validateAndBuildEntries(FmsVoucherSaveReqVO reqVO, Long userId) {
+    @VisibleForTesting
+    List<FmsVoucherEntryDO> validateAndBuildEntries(FmsVoucherSaveReqVO reqVO, Long userId) {
         if (CollUtil.size(reqVO.getEntries()) < 2) {
             throw exception(VOUCHER_ENTRY_REQUIRED);
         }
@@ -989,11 +995,12 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
     /**
      * 校验分录科目存在、已启用且为末级科目
      */
-    private void validateVoucherSubject(FmsSubjectDO subject, Set<Long> parentIds) {
+    @VisibleForTesting
+    void validateVoucherSubject(FmsSubjectDO subject, Set<Long> parentIds) {
         if (subject == null) {
             throw exception(SUBJECT_NOT_EXISTS);
         }
-        if (ObjUtil.notEqual(subject.getStatus(), CommonStatusEnum.ENABLE.getStatus())) {
+        if (CommonStatusEnum.isDisable(subject.getStatus())) {
             throw exception(VOUCHER_SUBJECT_DISABLED);
         }
         if (parentIds.contains(subject.getId())) {
@@ -1008,7 +1015,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
      * @param subject 科目
      * @param amount 分录金额
      */
-    private void validateQuantity(FmsVoucherEntrySaveReqVO entryReqVO,
+    @VisibleForTesting
+    void validateQuantity(FmsVoucherEntrySaveReqVO entryReqVO,
             FmsSubjectDO subject, BigDecimal amount) {
         BigDecimal quantity = entryReqVO.getQuantity();
         BigDecimal unitPrice = entryReqVO.getUnitPrice();
@@ -1058,7 +1066,7 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
             FmsAuxiliaryItemDO item = requestItem == null ? null
                     : auxiliaryItemMap.get(requestItem.getItemId());
             if (item == null || ObjUtil.notEqual(item.getAuxiliaryTypeId(), auxiliaryTypeId)
-                    || ObjUtil.notEqual(item.getStatus(), CommonStatusEnum.ENABLE.getStatus())) {
+                    || !CommonStatusEnum.isEnable(item.getStatus())) {
                 throw exception(VOUCHER_AUXILIARY_REQUIRED);
             }
             auxiliaries.add(FmsVoucherEntryDO.AuxiliaryItem.builder()
@@ -1072,7 +1080,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
     /**
      * 校验凭证都存在且属于指定账套
      */
-    private List<FmsVoucherDO> validateVoucherList(Long accountSetId, List<Long> ids) {
+    @VisibleForTesting
+    List<FmsVoucherDO> validateVoucherList(Long accountSetId, List<Long> ids) {
         List<FmsVoucherDO> vouchers = voucherMapper.selectListByIdsAndAccountSetId(ids, accountSetId);
         if (vouchers.size() != ids.size()) {
             throw exception(VOUCHER_NOT_EXISTS);
@@ -1083,7 +1092,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
     /**
      * 校验凭证存在且属于指定账套
      */
-    private FmsVoucherDO validateVoucherExists(Long accountSetId, Long id) {
+    @VisibleForTesting
+    FmsVoucherDO validateVoucherExists(Long accountSetId, Long id) {
         FmsVoucherDO voucher = voucherMapper.selectById(id);
         if (voucher == null || ObjUtil.notEqual(voucher.getAccountSetId(), accountSetId)) {
             throw exception(VOUCHER_NOT_EXISTS);
@@ -1104,7 +1114,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
     /**
      * 校验凭证未审核，已审核的凭证不能编辑和删除
      */
-    private void validateVoucherEditable(FmsVoucherDO voucher) {
+    @VisibleForTesting
+    void validateVoucherEditable(FmsVoucherDO voucher) {
         if (ObjUtil.equal(voucher.getStatus(), FmsVoucherStatusEnum.APPROVED.getStatus())) {
             throw exception(VOUCHER_APPROVED_NOT_EDITABLE);
         }
@@ -1113,7 +1124,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
     /**
      * 校验凭证不是结账流程生成的结转凭证，结转凭证不能人工编辑、审核和删除
      */
-    private void validateClosingVoucherEditable(Long accountSetId, Collection<Long> voucherIds) {
+    @VisibleForTesting
+    void validateClosingVoucherEditable(Long accountSetId, Collection<Long> voucherIds) {
         if (CollUtil.isNotEmpty(closingVoucherService.getClosingVoucherIdSet(accountSetId, voucherIds))) {
             throw exception(VOUCHER_CLOSING_GENERATED_NOT_EDITABLE);
         }
@@ -1122,7 +1134,8 @@ public class FmsVoucherServiceImpl implements FmsVoucherService {
     /**
      * 校验同一账套、凭证字和会计期间内凭证号唯一，id 为空表示新增
      */
-    private void validateVoucherNumberUnique(Long id, Long accountSetId, Long voucherWordId,
+    @VisibleForTesting
+    void validateVoucherNumberUnique(Long id, Long accountSetId, Long voucherWordId,
             LocalDateTime voucherTime, Integer voucherNumber) {
         YearMonth month = YearMonth.from(voucherTime);
         LocalDateTime monthBeginTime = LocalDateTimeUtils.getMonthBeginTime(month);

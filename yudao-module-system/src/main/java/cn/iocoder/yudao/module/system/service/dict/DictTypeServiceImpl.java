@@ -11,7 +11,9 @@ import cn.iocoder.yudao.module.system.dal.dataobject.dict.DictTypeDO;
 import cn.iocoder.yudao.module.system.dal.mysql.dict.DictTypeMapper;
 import com.google.common.annotations.VisibleForTesting;
 import jakarta.annotation.Resource;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -25,12 +27,14 @@ import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.*;
  * @author 芋道源码
  */
 @Service
+@Validated
 public class DictTypeServiceImpl implements DictTypeService {
 
     @Resource
     private DictTypeMapper dictTypeMapper;
 
     @Resource
+    @Lazy // 延迟，避免循环依赖报错
     private DictDataService dictDataService;
 
     @Override
@@ -86,7 +90,7 @@ public class DictTypeServiceImpl implements DictTypeService {
         }
 
         // 2. 删除字典类型
-        dictTypeMapper.updateToDelete(id, LocalDateTime.now());
+        dictTypeMapper.deleteByIdWithDeletedTime(id, LocalDateTime.now());
     }
 
     @Override
@@ -101,7 +105,7 @@ public class DictTypeServiceImpl implements DictTypeService {
 
         // 2. 批量删除字典类型
         LocalDateTime now = LocalDateTime.now();
-        ids.forEach(id -> dictTypeMapper.updateToDelete(id, now));
+        ids.forEach(id -> dictTypeMapper.deleteByIdWithDeletedTime(id, now));
     }
 
     @Override

@@ -7,7 +7,10 @@ import cn.iocoder.yudao.module.mes.enums.wm.MesWmOutsourceIssueStatusEnum;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 import cn.iocoder.yudao.module.mes.enums.DictTypeConstants;
@@ -26,7 +29,7 @@ import cn.iocoder.yudao.module.mes.enums.DictTypeConstants;
 public class MesWmOutsourceIssueDO extends BaseDO {
 
     /**
-     * 发料单ID
+     * 发料单 ID
      */
     @TableId
     private Long id;

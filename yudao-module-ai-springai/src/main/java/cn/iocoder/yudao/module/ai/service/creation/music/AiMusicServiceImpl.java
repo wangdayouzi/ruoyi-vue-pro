@@ -13,7 +13,16 @@ import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.http.HttpUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.*;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicConcatReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicExtendReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicGenerateReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicLyricReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicLyricRespVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicPageReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicPublicPageReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicUpdateMyReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicUpdateReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.music.vo.AiMusicUploadReqVO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelProviderDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.creation.music.AiMusicDO;
@@ -38,9 +47,16 @@ import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 
@@ -61,6 +77,7 @@ import static cn.iocoder.yudao.module.ai.enums.ErrorCodeConstants.*;
  * @author xiaoxin
  */
 @Service
+@Validated
 @Slf4j
 public class AiMusicServiceImpl implements AiMusicService {
 
@@ -260,7 +277,8 @@ public class AiMusicServiceImpl implements AiMusicService {
     /**
      * 校验模型可用，且是 Suno 平台的音乐模型
      */
-    private AiModelDO validateMusicModel(Long modelId) {
+    @VisibleForTesting
+    AiModelDO validateMusicModel(Long modelId) {
         AiModelDO model = modelService.validateModel(modelId);
         if (ObjUtil.notEqual(model.getType(), AiModelTypeEnum.MUSIC.getType())
                 || ObjUtil.notEqual(model.getPlatform(), AiPlatformEnum.SUNO.getPlatform())) {
@@ -272,7 +290,8 @@ public class AiMusicServiceImpl implements AiMusicService {
     /**
      * 校验引用的音乐：属于该用户、已成功，且有上游任务编号与片段编号
      */
-    private AiMusicDO validateRefMusic(Long userId, Long refId) {
+    @VisibleForTesting
+    AiMusicDO validateRefMusic(Long userId, Long refId) {
         AiMusicDO ref = musicMapper.selectById(refId);
         if (ref == null || ObjUtil.notEqual(ref.getUserId(), userId)
                 || ObjUtil.notEqual(ref.getStatus(), AiMusicStatusEnum.SUCCESS.getStatus())
@@ -285,7 +304,8 @@ public class AiMusicServiceImpl implements AiMusicService {
     /**
      * 校验引用音乐的模型供应商仍存在且启用
      */
-    private AiModelProviderDO validateRefProvider(AiMusicDO ref) {
+    @VisibleForTesting
+    AiModelProviderDO validateRefProvider(AiMusicDO ref) {
         AiModelProviderDO provider = ref.getProviderId() != null ? modelProviderService.getModelProvider(ref.getProviderId()) : null;
         if (provider == null || CommonStatusEnum.isDisable(provider.getStatus())) {
             throw exception(MUSIC_REF_API_KEY_UNAVAILABLE);
@@ -379,7 +399,8 @@ public class AiMusicServiceImpl implements AiMusicService {
     /**
      * 校验可见：本人，或已公开且已完成；否则统一按不存在处理
      */
-    private AiMusicDO validateMusicVisible(Long id, Long userId) {
+    @VisibleForTesting
+    AiMusicDO validateMusicVisible(Long id, Long userId) {
         AiMusicDO music = musicMapper.selectById(id);
         if (music == null) {
             throw exception(MUSIC_NOT_EXISTS);
@@ -430,7 +451,8 @@ public class AiMusicServiceImpl implements AiMusicService {
     /**
      * 校验音乐存在
      */
-    private AiMusicDO validateMusicExists(Long id) {
+    @VisibleForTesting
+    AiMusicDO validateMusicExists(Long id) {
         AiMusicDO music = musicMapper.selectById(id);
         if (music == null) {
             throw exception(MUSIC_NOT_EXISTS);
@@ -441,7 +463,8 @@ public class AiMusicServiceImpl implements AiMusicService {
     /**
      * 校验本人的作品存在：不是本人的，按不存在处理
      */
-    private AiMusicDO validateMyMusicExists(Long id, Long userId) {
+    @VisibleForTesting
+    AiMusicDO validateMyMusicExists(Long id, Long userId) {
         AiMusicDO music = validateMusicExists(id);
         if (ObjUtil.notEqual(music.getUserId(), userId)) {
             throw exception(MUSIC_NOT_EXISTS);
@@ -452,7 +475,8 @@ public class AiMusicServiceImpl implements AiMusicService {
     /**
      * 校验音乐已结束：仍在生成中时抛出
      */
-    private static void validateMusicFinished(AiMusicDO music) {
+    @VisibleForTesting
+    static void validateMusicFinished(AiMusicDO music) {
         if (AiMusicStatusEnum.isRunning(music.getStatus())) {
             throw exception(MUSIC_STATUS_NOT_FINISHED);
         }
@@ -461,7 +485,8 @@ public class AiMusicServiceImpl implements AiMusicService {
     /**
      * 校验音乐已生成成功
      */
-    private static void validateMusicSuccess(AiMusicDO music) {
+    @VisibleForTesting
+    static void validateMusicSuccess(AiMusicDO music) {
         if (ObjUtil.notEqual(music.getStatus(), AiMusicStatusEnum.SUCCESS.getStatus())) {
             throw exception(MUSIC_STATUS_NOT_SUCCESS);
         }
@@ -690,9 +715,12 @@ public class AiMusicServiceImpl implements AiMusicService {
             }
         }
         // 3. 更新为已完成：仍为转存中时才更新，已被其它执行者处理时影响 0 行
-        musicMapper.updateForSave(music.getId(), AiMusicStatusEnum.SAVING.getStatus(), new AiMusicDO()
+        int updated = musicMapper.updateForSave(music.getId(), AiMusicStatusEnum.SAVING.getStatus(), new AiMusicDO()
                 .setCoverUrl(coverUrl).setAudioUrl(audioUrl)
                 .setStatus(AiMusicStatusEnum.SUCCESS.getStatus()).setFinishTime(LocalDateTime.now()));
+        if (updated == 0) {
+            log.info("[transferMusic][music({}) 已不是转存中，忽略成功结果]", music.getId());
+        }
     }
 
     /**
@@ -730,9 +758,12 @@ public class AiMusicServiceImpl implements AiMusicService {
      * @param errorMessage 失败原因
      */
     private void updateMusicFail(Long id, Integer whereStatus, String errorMessage) {
-        musicMapper.updateByIdAndStatus(id, whereStatus, new AiMusicDO()
+        int updated = musicMapper.updateByIdAndStatus(id, whereStatus, new AiMusicDO()
                 .setStatus(AiMusicStatusEnum.FAIL.getStatus()).setFinishTime(LocalDateTime.now())
                 .setErrorMessage(StrUtil.sub(errorMessage, 0, 1024)));
+        if (updated == 0) {
+            log.info("[updateMusicFail][music({}) 状态已不是({})，忽略失败结果]", id, whereStatus);
+        }
     }
 
     /**

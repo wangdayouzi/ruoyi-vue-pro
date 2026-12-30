@@ -3,7 +3,12 @@ package cn.iocoder.yudao.module.ai.dal.dataobject.knowledge;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.tenant.core.db.TenantBaseDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelDO;
-import cn.iocoder.yudao.module.ai.enums.knowledge.*;
+import cn.iocoder.yudao.module.ai.enums.knowledge.AiKnowledgeDedupActionEnum;
+import cn.iocoder.yudao.module.ai.enums.knowledge.AiKnowledgeDedupStrategyEnum;
+import cn.iocoder.yudao.module.ai.enums.knowledge.AiKnowledgeFusionStrategyEnum;
+import cn.iocoder.yudao.module.ai.enums.knowledge.AiKnowledgeParseEngineEnum;
+import cn.iocoder.yudao.module.ai.enums.knowledge.AiKnowledgeRetrievalModeEnum;
+import cn.iocoder.yudao.module.ai.enums.knowledge.AiKnowledgeSearchIndexStatusEnum;
 import cn.iocoder.yudao.module.ai.util.AiKnowledgeUtils;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -58,12 +63,10 @@ public class AiKnowledgeDO extends TenantBaseDO {
 
     // ========== 归属与公开 ==========
 
-    // TODO DONE @AI：“；创建时取登录用户。历史数据可能为 0，不匹配任何用户，只在控制台可见”数据修复掉。其它模块也是噢。
-    //  本地库核对（含逻辑删除）无 user_id 为空或 <= 0 的记录，无需数据修复；已删除下方过时说明。
     /**
-     * 创建用户编号
+     * 创建用户编号；创建时取登录用户
      *
-     * 关联 AdminUserDO 的 id 字段；创建时取登录用户
+     * 关联 AdminUserDO 的 id 字段
      */
     private Long userId;
     /**

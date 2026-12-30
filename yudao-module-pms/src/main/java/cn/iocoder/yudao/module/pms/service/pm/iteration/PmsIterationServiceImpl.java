@@ -21,7 +21,9 @@ import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemActivityService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemService;
 import cn.iocoder.yudao.module.pms.service.pm.workitem.PmsWorkItemWorkLogService;
+import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -78,6 +80,9 @@ public class PmsIterationServiceImpl implements PmsIterationService {
     @Lazy // 延迟加载，避免循环依赖
     @Resource
     private PmsWorkItemWorkLogService workItemWorkLogService;
+
+    @Resource
+    private AdminUserApi adminUserApi;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -363,7 +368,8 @@ public class PmsIterationServiceImpl implements PmsIterationService {
      * @param id 迭代编号
      * @return 迭代
      */
-    private PmsIterationDO validateIterationExists(Long id) {
+    @VisibleForTesting
+    PmsIterationDO validateIterationExists(Long id) {
         PmsIterationDO iteration = iterationMapper.selectById(id);
         if (iteration == null) {
             throw exception(ITERATION_NOT_EXISTS);
@@ -377,7 +383,8 @@ public class PmsIterationServiceImpl implements PmsIterationService {
      * @param projectId 项目编号
      * @param userId 后台用户编号
      */
-    private void validateProjectWritable(Long projectId, Long userId) {
+    @VisibleForTesting
+    void validateProjectWritable(Long projectId, Long userId) {
         PmsProjectDO project = projectMemberService.validateProjectWritable(projectId, userId);
         if (ObjUtil.notEqual(PmsProjectStatusEnum.ACTIVE.getStatus(), project.getStatus())) {
             throw exception(PROJECT_STATUS_INVALID);
@@ -385,14 +392,16 @@ public class PmsIterationServiceImpl implements PmsIterationService {
     }
 
     /**
-     * 校验迭代负责人是项目成员
+     * 校验迭代负责人是项目成员，且账号未停用
      *
      * @param projectId 项目编号
      * @param ownerUserId 负责人用户编号
      */
-    private void validateOwnerUser(Long projectId, Long ownerUserId) {
+    @VisibleForTesting
+    void validateOwnerUser(Long projectId, Long ownerUserId) {
         if (ownerUserId != null) {
             projectMemberService.validateProjectMemberExists(projectId, ownerUserId);
+            adminUserApi.validateUser(ownerUserId);
         }
     }
 

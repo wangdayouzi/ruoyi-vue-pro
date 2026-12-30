@@ -13,6 +13,7 @@ import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemTypeEnum;
 import cn.iocoder.yudao.module.system.api.permission.PermissionApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -130,7 +131,8 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
      * @param id 模板编号
      * @return 项目模板
      */
-    private PmsProjectTemplateDO validateProjectTemplateExists(Long id) {
+    @VisibleForTesting
+    PmsProjectTemplateDO validateProjectTemplateExists(Long id) {
         PmsProjectTemplateDO template = projectTemplateMapper.selectById(id);
         if (template == null) {
             throw exception(PROJECT_TEMPLATE_NOT_EXISTS);
@@ -145,7 +147,8 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
      * @param projectType 项目类型
      * @param id 排除的模板编号
      */
-    private void validateProjectTemplateNameUnique(String name, Integer projectType, Long id) {
+    @VisibleForTesting
+    void validateProjectTemplateNameUnique(String name, Integer projectType, Long id) {
         PmsProjectTemplateDO template = projectTemplateMapper
                 .selectByNameAndProjectType(name, projectType);
         if (template == null) {
@@ -164,7 +167,8 @@ public class PmsProjectTemplateServiceImpl implements PmsProjectTemplateService 
      *
      * @param saveReqVO 保存信息
      */
-    private void validateProjectTemplateConfig(PmsProjectTemplateSaveReqVO saveReqVO) {
+    @VisibleForTesting
+    void validateProjectTemplateConfig(PmsProjectTemplateSaveReqVO saveReqVO) {
         writable(saveReqVO.getDepartmentId());
         var fields=PmFields.schema(saveReqVO.getFieldSchema(),null);
         var plan=validatePlan(saveReqVO.getTaskPlan(), true);

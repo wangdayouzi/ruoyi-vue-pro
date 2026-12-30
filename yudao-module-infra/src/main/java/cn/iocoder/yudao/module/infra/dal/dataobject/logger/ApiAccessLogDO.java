@@ -7,7 +7,10 @@ import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 
@@ -33,6 +36,16 @@ public class ApiAccessLogDO extends BaseDO {
      * {@link #resultMsg} 的最大长度
      */
     public static final Integer RESULT_MSG_MAX_LENGTH = 512;
+
+    /**
+     * {@link #operateModule} 的最大长度
+     */
+    public static final Integer OPERATE_MODULE_MAX_LENGTH = 50;
+
+    /**
+     * {@link #operateName} 的最大长度
+     */
+    public static final Integer OPERATE_NAME_MAX_LENGTH = 50;
 
     /**
      * 编号

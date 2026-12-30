@@ -13,18 +13,57 @@ import cn.iocoder.yudao.framework.common.util.number.NumberUtils;
 import cn.iocoder.yudao.framework.common.util.string.StrUtils;
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.simple.BpmSimpleModelNodeVO;
 import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskRespVO;
-import cn.iocoder.yudao.module.bpm.enums.definition.*;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmAutoApproveTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmBoundaryEventTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmChildProcessMultiInstanceSourceTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmReturnApproveModeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmTriggerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskApproveTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskAssignEmptyHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskAssignStartUserHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskRejectHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskTimeoutHandlerTypeEnum;
 import cn.iocoder.yudao.module.bpm.framework.flowable.core.enums.BpmnModelConstants;
 import com.google.common.collect.Maps;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.bpmn.converter.BpmnXMLConverter;
-import org.flowable.bpmn.model.*;
+import org.flowable.bpmn.model.Activity;
+import org.flowable.bpmn.model.BoundaryEvent;
+import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.EndEvent;
+import org.flowable.bpmn.model.EventSubProcess;
+import org.flowable.bpmn.model.ExclusiveGateway;
+import org.flowable.bpmn.model.ExtensionAttribute;
+import org.flowable.bpmn.model.ExtensionElement;
+import org.flowable.bpmn.model.FieldExtension;
+import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.FlowElementsContainer;
+import org.flowable.bpmn.model.FlowNode;
+import org.flowable.bpmn.model.FlowableListener;
+import org.flowable.bpmn.model.Gateway;
+import org.flowable.bpmn.model.InclusiveGateway;
+import org.flowable.bpmn.model.MultiInstanceLoopCharacteristics;
+import org.flowable.bpmn.model.ParallelGateway;
+import org.flowable.bpmn.model.ScriptTask;
+import org.flowable.bpmn.model.SequenceFlow;
+import org.flowable.bpmn.model.ServiceTask;
+import org.flowable.bpmn.model.StartEvent;
+import org.flowable.bpmn.model.SubProcess;
+import org.flowable.bpmn.model.UserTask;
 import org.flowable.bpmn.model.Process;
 import org.flowable.common.engine.api.FlowableException;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.common.engine.impl.util.io.BytesStreamSource;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static cn.iocoder.yudao.module.bpm.framework.flowable.core.enums.BpmnModelConstants.*;
 import static org.flowable.bpmn.constants.BpmnXMLConstants.FLOWABLE_EXTENSIONS_NAMESPACE;
@@ -223,6 +262,31 @@ public class BpmnModelUtils {
     public static BpmReturnApproveModeEnum parseReturnApproveMode(FlowElement userTask) {
         Integer mode = NumberUtils.parseInt(parseExtensionElement(userTask, USER_TASK_RETURN_APPROVE_MODE));
         return Optional.ofNullable(BpmReturnApproveModeEnum.typeOf(mode)).orElse(BpmReturnApproveModeEnum.RESTART);
+    }
+
+    /**
+     * 给用户任务添加自动去重类型
+     *
+     * @param autoApprovalType 自动去重类型，参见 {@link BpmAutoApproveTypeEnum}；为空时不添加，跟随流程
+     * @param userTask         用户任务
+     */
+    public static void addAutoApprovalType(Integer autoApprovalType, UserTask userTask) {
+        addExtensionElement(userTask, USER_TASK_AUTO_APPROVAL_TYPE, autoApprovalType);
+    }
+
+    /**
+     * 解析用户任务的自动去重类型
+     *
+     * @param userTask 用户任务
+     * @return 自动去重类型；未配置、空白时返回 null，表示跟随流程；配置非法时（例如说，手写的 BPMN），返回不自动通过
+     */
+    public static Integer parseAutoApprovalType(FlowElement userTask) {
+        String autoApprovalType = StrUtil.trim(parseExtensionElement(userTask, USER_TASK_AUTO_APPROVAL_TYPE));
+        if (StrUtil.isEmpty(autoApprovalType)) {
+            return null;
+        }
+        Integer type = ArrayUtil.firstMatch(item -> item.toString().equals(autoApprovalType), BpmAutoApproveTypeEnum.ARRAYS);
+        return ObjUtil.defaultIfNull(type, BpmAutoApproveTypeEnum.NONE.getType());
     }
 
     /**
@@ -996,7 +1060,7 @@ public class BpmnModelUtils {
      * 根据当前节点，获取下一个节点
      *
      * @param currentElement 当前节点
-     * @param bpmnModel  BPMN模型
+     * @param bpmnModel  BPMN 模型
      * @param variables 流程变量
      */
     @SuppressWarnings("PatternVariableCanBeUsed")

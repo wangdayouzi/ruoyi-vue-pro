@@ -2,11 +2,22 @@ package cn.iocoder.yudao.module.bpm.service.task;
 
 import cn.hutool.core.io.resource.ResourceUtil;
 import cn.hutool.extra.spring.SpringUtil;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.test.core.ut.BaseMockitoUnitTest;
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.model.BpmModelMetaInfoVO;
-import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.*;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskApproveReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskCopyReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskDelegateReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskRejectReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskReturnReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskSignCreateReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskSignDeleteReqVO;
+import cn.iocoder.yudao.module.bpm.controller.admin.task.vo.task.BpmTaskTransferReqVO;
 import cn.iocoder.yudao.module.bpm.dal.dataobject.definition.BpmProcessDefinitionInfoDO;
-import cn.iocoder.yudao.module.bpm.enums.definition.*;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskApproveTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskAssignEmptyHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskAssignStartUserHandlerTypeEnum;
+import cn.iocoder.yudao.module.bpm.enums.definition.BpmUserTaskTimeoutHandlerTypeEnum;
 import cn.iocoder.yudao.module.bpm.enums.task.BpmAttachmentTypeEnum;
 import cn.iocoder.yudao.module.bpm.enums.task.BpmCommentTypeEnum;
 import cn.iocoder.yudao.module.bpm.enums.task.BpmReasonEnum;
@@ -23,8 +34,11 @@ import cn.iocoder.yudao.module.bpm.service.definition.BpmProcessDefinitionServic
 import cn.iocoder.yudao.module.bpm.service.message.BpmMessageService;
 import cn.iocoder.yudao.module.bpm.service.message.dto.BpmMessageSendWhenTaskCreatedReqDTO;
 import cn.iocoder.yudao.module.system.api.dept.DeptApi;
+import cn.iocoder.yudao.module.system.api.dept.dto.DeptRespDTO;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Validation;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.Process;
@@ -32,6 +46,8 @@ import org.flowable.bpmn.model.UserTask;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
+import org.flowable.engine.runtime.ActivityInstance;
+import org.flowable.engine.runtime.ActivityInstanceQuery;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.task.api.Task;
 import org.flowable.task.api.TaskQuery;
@@ -47,12 +63,14 @@ import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.validation.beanvalidation.MethodValidationPostProcessor;
 
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServiceException;
 import static cn.iocoder.yudao.module.bpm.enums.ErrorCodeConstants.*;
@@ -102,7 +120,7 @@ public class BpmTaskUpdateServiceImplTest extends BaseMockitoUnitTest {
     private ProcessInstance processInstance;
 
     /**
-     * 自身代理对象，用于验证 getSelf() 发起的自动审批、自动拒绝、转办
+     * 自身代理对象，用于验证 getSelf() 发起的自动审批、自动拒绝、转办、结束超时子流程
      */
     @Mock
     private BpmTaskUpdateServiceImpl selfService;
@@ -120,7 +138,22 @@ public class BpmTaskUpdateServiceImplTest extends BaseMockitoUnitTest {
         springUtilMockedStatic.close();
     }
 
-    // ========== Update 写入相关方法 ==========
+    @Test
+    public void testApproveTask_validateFail() {
+        // 准备参数：任务编号为空
+        BpmTaskApproveReqVO reqVO = new BpmTaskApproveReqVO();
+        // mock 方法：参数校验由 Spring 代理触发
+        MethodValidationPostProcessor processor = new MethodValidationPostProcessor();
+        processor.setValidator(Validation.buildDefaultValidatorFactory().getValidator());
+        processor.afterPropertiesSet();
+        BpmTaskUpdateService proxyService = (BpmTaskUpdateService) processor.postProcessAfterInitialization(
+                taskService, "taskService");
+
+        // 调用，并断言异常
+        assertThrows(ConstraintViolationException.class, () -> proxyService.approveTask(1L, reqVO));
+        // 断言：没有查询、完成任务
+        verifyNoInteractions(taskQueryService, flowableTaskService);
+    }
 
     @Test
     public void testApproveTask_processInstanceNotExists() {
@@ -294,7 +327,7 @@ public class BpmTaskUpdateServiceImplTest extends BaseMockitoUnitTest {
         doReturn(task).when(taskQueryService).validateTask(1L, "task-1");
         when(task.getAssignee()).thenReturn(null);
 
-        // 调用，并断言：不应因 assignee 为空触发空指针
+        // 调用，并断言异常：不应因 assignee 为空触发空指针
         assertServiceException(() -> spyService.delegateTask(1L, new BpmTaskDelegateReqVO().setId("task-1")
                 .setDelegateUserId(2L).setReason("委派")), TASK_DELEGATE_FAIL_USER_NOT_EXISTS);
     }
@@ -432,8 +465,6 @@ public class BpmTaskUpdateServiceImplTest extends BaseMockitoUnitTest {
         assertServiceException(() -> taskService.withdrawTask(1L, "task-1"), TASK_WITHDRAW_FAIL_NEXT_TASK_NOT_ALLOW);
     }
 
-    // ========== Event 事件相关方法 ==========
-
     @Test
     public void testProcessTaskCreated_statusExists() {
         // 准备参数
@@ -510,8 +541,8 @@ public class BpmTaskUpdateServiceImplTest extends BaseMockitoUnitTest {
                 BpmUserTaskApproveTypeEnum.USER.getType()),
                 new BpmProcessDefinitionInfoDO().setTaskBeforeTriggerSetting(setting));
 
-        // 调用
         try (MockedStatic<BpmHttpRequestUtils> httpRequestUtilsMockedStatic = mockStatic(BpmHttpRequestUtils.class)) {
+            // 调用
             executeWithSynchronization(() -> taskService.processTaskCreated(task),
                     TransactionSynchronization.STATUS_COMMITTED);
             // 断言
@@ -665,6 +696,31 @@ public class BpmTaskUpdateServiceImplTest extends BaseMockitoUnitTest {
     }
 
     @Test
+    public void testProcessTaskAssigned_startUserTransferDeptLeader() {
+        // 准备参数：审批人是发起人，配置转交部门负责人
+        mockProcessTaskAssigned("task2", "1", null);
+        when(processInstance.getStartUserId()).thenReturn("1");
+        when(processInstance.getProcessInstanceId()).thenReturn("process-instance-1");
+        when(modelService.getBpmnModelByDefinitionId("definition-1")).thenReturn(buildBpmnModel("task2",
+                Map.of(BpmnModelConstants.USER_TASK_ASSIGN_START_USER_HANDLER_TYPE,
+                        BpmUserTaskAssignStartUserHandlerTypeEnum.TRANSFER_DEPT_LEADER.getType())));
+        when(adminUserApi.getUser(1L)).thenReturn(new AdminUserRespDTO().setId(1L).setDeptId(10L));
+        when(deptApi.getDept(10L)).thenReturn(new DeptRespDTO().setId(10L).setLeaderUserId(2L));
+
+        // 调用
+        executeWithSynchronization(() -> taskService.processTaskAssigned(task),
+                TransactionSynchronization.STATUS_COMMITTED);
+        // 断言：事务完成回调中通过新事务转办，不加入已提交的外层事务
+        ArgumentCaptor<BpmTaskTransferReqVO> reqVOCaptor = ArgumentCaptor.forClass(BpmTaskTransferReqVO.class);
+        verify(selfService).transferTaskInternal(eq(1L), reqVOCaptor.capture());
+        assertEquals("task-1", reqVOCaptor.getValue().getId());
+        assertEquals(2L, reqVOCaptor.getValue().getAssigneeUserId());
+        assertEquals(BpmReasonEnum.ASSIGN_START_USER_TRANSFER_DEPT_LEADER.getReason(), reqVOCaptor.getValue().getReason());
+        verify(selfService, never()).transferTask(any(), any());
+        verifyNoInteractions(messageService);
+    }
+
+    @Test
     public void testProcessTaskCompleted_processInstanceNotExists() {
         // 准备参数
         when(task.getProcessInstanceId()).thenReturn("process-instance-1");
@@ -701,8 +757,8 @@ public class BpmTaskUpdateServiceImplTest extends BaseMockitoUnitTest {
         when(processDefinitionService.getProcessDefinitionInfo("definition-1"))
                 .thenReturn(new BpmProcessDefinitionInfoDO().setTaskAfterTriggerSetting(setting));
 
-        // 调用
         try (MockedStatic<BpmHttpRequestUtils> httpRequestUtilsMockedStatic = mockStatic(BpmHttpRequestUtils.class)) {
+            // 调用
             taskService.processTaskCompleted(task);
             // 断言
             httpRequestUtilsMockedStatic.verify(() -> BpmHttpRequestUtils.executeBpmHttpRequest(processInstance,
@@ -733,7 +789,32 @@ public class BpmTaskUpdateServiceImplTest extends BaseMockitoUnitTest {
         verifyNoInteractions(messageService);
     }
 
-    // ========== 私有方法 ==========
+    @Test
+    public void testProcessChildProcessTimeout_success() {
+        // 准备参数：子流程活动属于租户 2
+        ActivityInstance activityInstance = mock(ActivityInstance.class);
+        when(activityInstance.getTenantId()).thenReturn("2");
+        when(activityInstance.getCalledProcessInstanceId()).thenReturn("child-process-instance-1");
+        // mock 方法（子流程活动）
+        ActivityInstanceQuery activityInstanceQuery = mock(ActivityInstanceQuery.class);
+        when(runtimeService.createActivityInstanceQuery()).thenReturn(activityInstanceQuery);
+        when(activityInstanceQuery.processInstanceId("process-instance-1")).thenReturn(activityInstanceQuery);
+        when(activityInstanceQuery.activityId("child1")).thenReturn(activityInstanceQuery);
+        when(activityInstanceQuery.list()).thenReturn(List.of(activityInstance));
+        // mock 方法：记录结束子流程时的租户
+        AtomicReference<Long> tenantIdInCallback = new AtomicReference<>();
+        doAnswer(invocation -> {
+            tenantIdInCallback.set(TenantContextHolder.getTenantId());
+            return null;
+        }).when(selfService).moveTaskToEnd(anyString(), anyString());
+
+        // 调用
+        taskService.processChildProcessTimeout("process-instance-1", "child1");
+        // 断言：通过代理对象结束子流程，使 moveTaskToEnd 的 @DataPermission 生效
+        verify(selfService).moveTaskToEnd("child-process-instance-1", BpmReasonEnum.TIMEOUT_APPROVE.getReason());
+        // 断言：在子流程活动所属的租户下执行
+        assertEquals(2L, tenantIdInCallback.get());
+    }
 
     private static TaskEntityImpl buildTaskEntity(String id, String parentTaskId) {
         TaskEntityImpl taskEntity = new TaskEntityImpl();

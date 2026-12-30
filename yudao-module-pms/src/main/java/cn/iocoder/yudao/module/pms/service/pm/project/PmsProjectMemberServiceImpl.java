@@ -21,6 +21,7 @@ import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.enums.permission.RoleCodeEnum;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -338,7 +339,8 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
      * @param userId 后台用户编号
      * @return 项目
      */
-    private PmsProjectDO validateProjectManager(Long projectId, Long userId) {
+    @VisibleForTesting
+    PmsProjectDO validateProjectManager(Long projectId, Long userId) {
         PmsProjectDO project = validateProjectReadable(projectId, userId);
         if (!hasProjectManagerPermission(projectId, userId)) {
             throw exception(PROJECT_ADMIN_REQUIRED);
@@ -362,7 +364,8 @@ public class PmsProjectMemberServiceImpl implements PmsProjectMemberService {
      * @param projectId 项目编号
      * @return 项目
      */
-    private PmsProjectDO validateProjectExists(Long projectId) {
+    @VisibleForTesting
+    PmsProjectDO validateProjectExists(Long projectId) {
         PmsProjectDO project = projectService.getProject(projectId);
         if (project == null) {
             throw exception(PROJECT_NOT_EXISTS);

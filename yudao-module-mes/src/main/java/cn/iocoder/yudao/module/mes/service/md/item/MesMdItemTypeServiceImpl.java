@@ -2,17 +2,23 @@ package cn.iocoder.yudao.module.mes.service.md.item;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.mes.controller.admin.md.item.vo.type.MesMdItemTypeListReqVO;
 import cn.iocoder.yudao.module.mes.controller.admin.md.item.vo.type.MesMdItemTypeSaveReqVO;
 import cn.iocoder.yudao.module.mes.dal.dataobject.md.item.MesMdItemTypeDO;
 import cn.iocoder.yudao.module.mes.dal.mysql.md.item.MesMdItemTypeMapper;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.mes.enums.ErrorCodeConstants.*;
@@ -59,7 +65,8 @@ public class MesMdItemTypeServiceImpl implements MesMdItemTypeService {
     /**
      * 校验物料分类的保存数据：父分类有效，名称、编码在同一父分类下唯一
      */
-    private void validateItemTypeSaveData(MesMdItemTypeSaveReqVO reqVO) {
+    @VisibleForTesting
+    void validateItemTypeSaveData(MesMdItemTypeSaveReqVO reqVO) {
         // 校验父分类编号的有效性
         validateParentItemType(reqVO.getId(), reqVO.getParentId());
         // 校验分类名称的唯一性
@@ -85,19 +92,29 @@ public class MesMdItemTypeServiceImpl implements MesMdItemTypeService {
         itemTypeMapper.deleteById(id);
     }
 
-    /**
-     * 校验物料产品分类存在
-     */
-    private void validateItemTypeExists(Long id) {
+    @Override
+    public void validateItemTypeExists(Long id) {
         if (itemTypeMapper.selectById(id) == null) {
             throw exception(MD_ITEM_TYPE_NOT_EXISTS);
+        }
+    }
+
+    @Override
+    public void validateItemTypeExistsAndEnable(Long id) {
+        MesMdItemTypeDO itemType = itemTypeMapper.selectById(id);
+        if (itemType == null) {
+            throw exception(MD_ITEM_TYPE_NOT_EXISTS);
+        }
+        if (CommonStatusEnum.isDisable(itemType.getStatus())) {
+            throw exception(MD_ITEM_TYPE_IS_DISABLE);
         }
     }
 
     /**
      * 校验父分类有效：不能是自己，父分类必须存在，且不能是自己的子孙分类（防止成环）
      */
-    private void validateParentItemType(Long id, Long parentId) {
+    @VisibleForTesting
+    void validateParentItemType(Long id, Long parentId) {
         if (parentId == null || MesMdItemTypeDO.PARENT_ID_ROOT.equals(parentId)) {
             return;
         }
@@ -134,7 +151,8 @@ public class MesMdItemTypeServiceImpl implements MesMdItemTypeService {
     /**
      * 校验分类名称在同一父分类下唯一
      */
-    private void validateItemTypeNameUnique(Long id, Long parentId, String name) {
+    @VisibleForTesting
+    void validateItemTypeNameUnique(Long id, Long parentId, String name) {
         MesMdItemTypeDO itemType = itemTypeMapper.selectByParentIdAndName(parentId, name);
         if (itemType == null) {
             return;
@@ -147,7 +165,8 @@ public class MesMdItemTypeServiceImpl implements MesMdItemTypeService {
     /**
      * 校验分类编码在同一父分类下唯一
      */
-    private void validateItemTypeCodeUnique(Long id, Long parentId, String code) {
+    @VisibleForTesting
+    void validateItemTypeCodeUnique(Long id, Long parentId, String code) {
         MesMdItemTypeDO itemType = itemTypeMapper.selectByParentIdAndCode(parentId, code);
         if (itemType == null) {
             return;

@@ -4,7 +4,10 @@ import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /**
  * MES 供应商 DO
@@ -45,7 +48,7 @@ public class MesMdVendorDO extends BaseDO {
      */
     private String description;
     /**
-     * 供应商LOGO地址
+     * 供应商 LOGO 地址
      */
     private String logo;
     /**

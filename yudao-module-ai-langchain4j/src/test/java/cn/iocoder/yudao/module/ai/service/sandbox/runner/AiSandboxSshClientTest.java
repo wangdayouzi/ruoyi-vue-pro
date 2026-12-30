@@ -42,6 +42,9 @@ public class AiSandboxSshClientTest extends BaseMockitoUnitTest {
      * 空字节的 SHA-256 摘要，按 OpenSSH 格式（Base64 无填充）
      */
     private static final String EMPTY_FINGERPRINT = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
+    /**
+     * 登录口令，用于校验异常信息不回显凭据
+     */
     private static final String PASSWORD = "secret-pass";
 
     @Mock
@@ -93,6 +96,7 @@ public class AiSandboxSshClientTest extends BaseMockitoUnitTest {
 
         // 调用，并断言异常：归类提示，不含凭据
         RuntimeException exception = assertThrows(RuntimeException.class, () -> AiSandboxSshClient.connect(config));
+        // 断言
         assertTrue(exception.getMessage().contains("连接被拒绝"), exception.getMessage());
         assertFalse(exception.getMessage().contains(PASSWORD));
         assertNull(exception.getCause());
@@ -119,6 +123,7 @@ public class AiSandboxSshClientTest extends BaseMockitoUnitTest {
         // 调用，并断言异常：带退出码，口令被遮盖
         AiSandboxSshClient client = new AiSandboxSshClient(session, buildConfig(22));
         RuntimeException exception = assertThrows(RuntimeException.class, () -> client.execute("false"));
+        // 断言
         assertTrue(exception.getMessage().contains("exit code 2"), exception.getMessage());
         assertTrue(exception.getMessage().contains("denied " + AiSanitizerUtils.MASK), exception.getMessage());
         assertFalse(exception.getMessage().contains(PASSWORD));
@@ -184,6 +189,7 @@ public class AiSandboxSshClientTest extends BaseMockitoUnitTest {
 
         // 调用，并断言异常
         RuntimeException exception = assertThrows(RuntimeException.class, client::probe);
+        // 断言
         assertTrue(exception.getMessage().contains("创建临时目录失败"), exception.getMessage());
         // 断言：不写入、不清理主机返回的路径
         verify(client, never()).openSftp();
@@ -302,6 +308,7 @@ public class AiSandboxSshClientTest extends BaseMockitoUnitTest {
 
         // 调用，并断言异常：不写入、不清理主机返回的路径
         RuntimeException exception = assertThrows(RuntimeException.class, client::probe);
+        // 断言
         assertTrue(exception.getMessage().contains("创建临时目录失败"), exception.getMessage());
         verify(client, never()).openSftp();
         verify(client, never()).executeQuietly(anyString());

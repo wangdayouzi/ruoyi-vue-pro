@@ -27,13 +27,25 @@ import java.util.Map;
  */
 public class IotOpcUaServerValueConverter {
 
+    /**
+     * INT 类型的最小值
+     */
     private static final BigDecimal INT_MIN = BigDecimal.valueOf(Integer.MIN_VALUE);
+    /**
+     * INT 类型的最大值
+     */
     private static final BigDecimal INT_MAX = BigDecimal.valueOf(Integer.MAX_VALUE);
     /**
      * int 整数部分的最大位数（Integer.MAX_VALUE = 2147483647 共 10 位）
      */
     private static final int MAX_INT_DIGITS = 10;
+    /**
+     * LONG 类型的最小值
+     */
     private static final BigDecimal LONG_MIN = BigDecimal.valueOf(Long.MIN_VALUE);
+    /**
+     * LONG 类型的最大值
+     */
     private static final BigDecimal LONG_MAX = BigDecimal.valueOf(Long.MAX_VALUE);
 
     private IotOpcUaServerValueConverter() {
@@ -169,10 +181,10 @@ public class IotOpcUaServerValueConverter {
             return (Boolean) value;
         }
         String text = StrUtil.trim(String.valueOf(value));
-        if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
+        if (StrUtil.equalsIgnoreCase("true", text) || "1".equals(text)) {
             return true;
         }
-        if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
+        if (StrUtil.equalsIgnoreCase("false", text) || "0".equals(text)) {
             return false;
         }
         return null;

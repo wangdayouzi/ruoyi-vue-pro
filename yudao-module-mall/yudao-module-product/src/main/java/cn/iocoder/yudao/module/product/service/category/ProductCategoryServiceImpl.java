@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.product.dal.dataobject.category.ProductCategoryDO
 import cn.iocoder.yudao.module.product.dal.mysql.category.ProductCategoryMapper;
 import cn.iocoder.yudao.module.product.service.spu.ProductSpuService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -87,11 +88,12 @@ public class ProductCategoryServiceImpl implements ProductCategoryService {
     }
 
     /**
-     * 校验父分类：根分类直接通过，否则必须存在且是一级分类
+     * 校验父分类：根分类直接通过，否则必须存在、是一级分类且未停用
      *
      * @param id 父分类编号
      */
-    private void validateParentProductCategory(Long id) {
+    @VisibleForTesting
+    void validateParentProductCategory(Long id) {
         // 如果是根分类，无需验证
         if (Objects.equals(id, PARENT_ID_NULL)) {
             return;
@@ -105,6 +107,10 @@ public class ProductCategoryServiceImpl implements ProductCategoryService {
         if (ObjUtil.notEqual(category.getParentId(), PARENT_ID_NULL)) {
             throw exception(CATEGORY_PARENT_NOT_FIRST_LEVEL);
         }
+        // 父分类不能是停用状态
+        if (CommonStatusEnum.isDisable(category.getStatus())) {
+            throw exception(CATEGORY_DISABLED, category.getName());
+        }
     }
 
     /**
@@ -112,7 +118,8 @@ public class ProductCategoryServiceImpl implements ProductCategoryService {
      *
      * @param id 分类编号
      */
-    private void validateProductCategoryExists(Long id) {
+    @VisibleForTesting
+    void validateProductCategoryExists(Long id) {
         ProductCategoryDO category = productCategoryMapper.selectById(id);
         if (category == null) {
             throw exception(CATEGORY_NOT_EXISTS);
@@ -135,7 +142,7 @@ public class ProductCategoryServiceImpl implements ProductCategoryService {
                 throw exception(CATEGORY_NOT_EXISTS);
             }
             // 校验分类是否启用
-            if (!CommonStatusEnum.isEnable(category.getStatus())) {
+            if (CommonStatusEnum.isDisable(category.getStatus())) {
                 throw exception(CATEGORY_DISABLED, category.getName());
             }
             // 商品分类层级校验，必须使用第二级的商品分类

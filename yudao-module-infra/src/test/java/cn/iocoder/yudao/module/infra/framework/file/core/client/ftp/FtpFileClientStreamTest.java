@@ -13,7 +13,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 
+import static cn.iocoder.yudao.framework.test.core.util.AssertUtils.assertServiceException;
+import static cn.iocoder.yudao.module.infra.enums.ErrorCodeConstants.FILE_PATH_INVALID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -108,7 +111,7 @@ public class FtpFileClientStreamTest {
         when(ftpClient.retrieveFileStream("a.txt")).thenReturn(null);
         when(ftpClient.getReplyCode()).thenReturn(FTPReply.CANNOT_OPEN_DATA_CONNECTION);
 
-        // 调用，并断言：仍按读取失败抛出，独立连接已释放
+        // 调用，并断言异常：仍按读取失败抛出，独立连接已释放
         assertThrows(FtpException.class, () -> client.getStream("docs/a.txt"));
         verify(streamFtp).close();
     }
@@ -123,7 +126,7 @@ public class FtpFileClientStreamTest {
         when(streamFtp.cd("/home/ftp/docs/")).thenReturn(false);
         when(ftpClient.getReplyCode()).thenReturn(FTPReply.NOT_LOGGED_IN);
 
-        // 调用，并断言：抛出异常，独立连接已释放
+        // 调用，并断言异常：抛出异常，独立连接已释放
         assertThrows(FtpException.class, () -> client.getStream("docs/a.txt"));
         verify(ftpClient, never()).retrieveFileStream(anyString());
         verify(streamFtp).close();
@@ -139,7 +142,7 @@ public class FtpFileClientStreamTest {
         when(streamFtp.cd("/home/ftp/docs/")).thenReturn(true);
         when(ftpClient.retrieveFileStream("a.txt")).thenThrow(new IOException("Connection reset"));
 
-        // 调用，并断言：网络异常向上抛出，独立连接已释放
+        // 调用，并断言异常：网络异常向上抛出，独立连接已释放
         assertThrows(IOException.class, () -> client.getStream("docs/a.txt"));
         verify(streamFtp).close();
     }
@@ -168,10 +171,52 @@ public class FtpFileClientStreamTest {
         when(streamFtp.upload(anyString(), anyString(), any(InputStream.class)))
                 .thenThrow(new IORuntimeException("Broken pipe"));
 
-        // 调用，并断言：异常向上抛出，独立连接已释放
+        // 调用，并断言异常：异常向上抛出，独立连接已释放
         assertThrows(IORuntimeException.class, () -> client.upload(new ByteArrayInputStream(new byte[]{1}),
                 1, "docs/a.txt", "text/plain"));
         verify(streamFtp).close();
+    }
+
+    @Test
+    public void testGetContent_normalPath() {
+        // 准备参数：多级目录、中文和空格都是正常路径
+        String path = "docs/项目 资料/报 告.txt";
+
+        // 调用
+        client.getContent(path);
+        // 断言
+        verify(sharedFtp).download(eq("/home/ftp/docs/项目 资料/"), eq("报 告.txt"), any(OutputStream.class));
+    }
+
+    @Test
+    public void testPath_controlCharInvalid() {
+        // 准备参数
+        String path = "docs/a\r\nb.txt";
+        byte[] content = new byte[]{1};
+
+        // 调用，并断言异常
+        assertServiceException(() -> client.getContent(path), FILE_PATH_INVALID);
+        assertServiceException(() -> client.getStream(path), FILE_PATH_INVALID);
+        assertServiceException(() -> client.delete(path), FILE_PATH_INVALID);
+        assertServiceException(() -> client.upload(content, path, "text/plain"), FILE_PATH_INVALID);
+        assertServiceException(() -> client.upload(new ByteArrayInputStream(content), 1, path, "text/plain"),
+                FILE_PATH_INVALID);
+        // 断言：没有访问 FTP 服务器
+        verifyNoInteractions(sharedFtp);
+        verify(client, never()).createFtp();
+    }
+
+    @Test
+    public void testPath_basePathControlCharInvalid() {
+        // 准备参数：后台配置的基础路径包含换行
+        FtpFileClientConfig config = new FtpFileClientConfig();
+        config.setBasePath("/home/ftp\n");
+        ReflectionTestUtils.setField(client, "config", config);
+
+        // 调用，并断言异常
+        assertServiceException(() -> client.getContent("docs/a.txt"), FILE_PATH_INVALID);
+        // 断言：没有访问 FTP 服务器
+        verifyNoInteractions(sharedFtp);
     }
 
 }

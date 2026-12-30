@@ -11,7 +11,9 @@ import com.anji.captcha.util.RandomUtils;
 import cn.hutool.core.util.RandomUtil;
 import org.apache.commons.lang3.Strings;
 
-import java.awt.*;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.util.Properties;
@@ -33,8 +35,17 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
      */
     private static final Integer LENGTH = 4;
 
+    /**
+     * 图片宽度，单位：像素
+     */
     private static final int WIDTH = 120;
+    /**
+     * 图片高度，单位：像素
+     */
     private static final int HEIGHT = 40;
+    /**
+     * 干扰线数量
+     */
     private static final int LINES = 10;
 
     @Override
@@ -44,7 +55,7 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
 
     @Override
     public void destroy(Properties config) {
-        logger.info("start-clear-history-data-{}", captchaType());
+        logger.info("[destroy][开始清理历史数据 captchaType({})]", captchaType());
     }
 
     @Override

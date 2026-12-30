@@ -35,6 +35,7 @@ import cn.iocoder.yudao.module.ai.service.model.AiModelProviderService;
 import cn.iocoder.yudao.module.ai.service.model.AiModelService;
 import cn.iocoder.yudao.module.ai.util.AiChatUtils;
 import cn.iocoder.yudao.module.ai.util.AiDocumentUtils;
+import cn.iocoder.yudao.module.ai.util.AiSanitizerUtils;
 import cn.iocoder.yudao.module.infra.api.file.FileApi;
 import com.google.common.annotations.VisibleForTesting;
 import io.agentscope.core.message.Msg;
@@ -44,6 +45,7 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -78,6 +80,7 @@ import static cn.iocoder.yudao.module.ai.enums.ErrorCodeConstants.*;
  * @author 芋道源码
  */
 @Service
+@Validated
 @Slf4j
 public class AiPptServiceImpl implements AiPptService {
 
@@ -90,6 +93,10 @@ public class AiPptServiceImpl implements AiPptService {
      * 上传材料读取的最大长度：超出部分截断
      */
     private static final int CONTENT_MAX_LENGTH = 25000;
+    /**
+     * 失败原因的最大长度：超出部分截断
+     */
+    private static final int ERROR_MESSAGE_MAX_LENGTH = 1024;
     /**
      * 标题占位的最大长度
      */
@@ -172,7 +179,8 @@ public class AiPptServiceImpl implements AiPptService {
      * @param modelId 模型编号
      * @return 模型
      */
-    private AiModelDO validateImageModel(Long modelId) {
+    @VisibleForTesting
+    AiModelDO validateImageModel(Long modelId) {
         AiModelDO model = modelService.validateModel(modelId);
         if (ObjUtil.notEqual(model.getType(), AiModelTypeEnum.IMAGE.getType())
                 || !IMAGE_PLATFORMS.contains(model.getPlatform())) {
@@ -286,7 +294,7 @@ public class AiPptServiceImpl implements AiPptService {
                 generateSlides(ppt);
             } catch (Exception ex) {
                 log.error("[executeGeneratePpt][ppt({}) attempt({}) 分镜生成失败]", id, attempt, ex);
-                finishPpt(ppt, "分镜生成失败：" + ex.getMessage());
+                finishPpt(ppt, buildErrorMessage("分镜生成失败：", ex));
             }
             // 写入失败（已被超时、新一轮取代），或分镜失败时，结束
             if (!updatePpt(ppt, AiPptStatusEnum.IN_PROGRESS.getStatus(), attempt) || !isRunning(ppt, attempt)) {
@@ -398,8 +406,8 @@ public class AiPptServiceImpl implements AiPptService {
                 addSlideImage(slide, drawSlideImage(ppt.getImageModelId(), slide.getImagePrompt()), slide.getImagePrompt());
             } catch (Exception ex) {
                 log.error("[generateSlideImages][ppt({}) slide({}) 生图失败]", ppt.getId(), slide.getIndex(), ex);
-                slide.setStatus(AiPptStatusEnum.FAIL.getStatus()).setErrorMessage(ex.getMessage());
-                finishPpt(ppt, StrUtil.format("第 {} 页：{}", slide.getIndex(), ex.getMessage()));
+                slide.setStatus(AiPptStatusEnum.FAIL.getStatus()).setErrorMessage(buildErrorMessage("", ex));
+                finishPpt(ppt, buildErrorMessage(StrUtil.format("第 {} 页：", slide.getIndex()), ex));
             }
             // 写入失败（已被超时、新一轮取代），或本页失败时，结束
             if (!updatePpt(ppt, AiPptStatusEnum.IN_PROGRESS.getStatus(), attempt) || !isRunning(ppt, attempt)) {
@@ -433,7 +441,7 @@ public class AiPptServiceImpl implements AiPptService {
             addSlideImage(slide, drawSlideImage(ppt.getImageModelId(), prompt), prompt);
         } catch (Exception ex) {
             log.error("[executeRedrawSlide][ppt({}) attempt({}) slide({}) 重绘失败]", id, attempt, index, ex);
-            slide.setStatus(AiPptStatusEnum.FAIL.getStatus()).setErrorMessage(ex.getMessage());
+            slide.setStatus(AiPptStatusEnum.FAIL.getStatus()).setErrorMessage(buildErrorMessage("", ex));
         }
 
         // 2. 结束：仍为这一轮时才写入；保留其它页原有的失败原因
@@ -545,6 +553,18 @@ public class AiPptServiceImpl implements AiPptService {
     }
 
     /**
+     * 构建用户可见的失败原因：异常信息可能带有密钥、认证头，需脱敏并截断；前缀完整保留
+     *
+     * @param prefix 前缀，例如说页码
+     * @param ex 异常
+     * @return 失败原因，长度不超过 {@link #ERROR_MESSAGE_MAX_LENGTH}
+     */
+    private static String buildErrorMessage(String prefix, Exception ex) {
+        // 截断时会追加 3 位省略号，需预留
+        return prefix + AiSanitizerUtils.sanitizeMessage(ex.getMessage(), ERROR_MESSAGE_MAX_LENGTH - 3 - prefix.length());
+    }
+
+    /**
      * 追加图片版本，并设为当前
      */
     private static void addSlideImage(AiPptDO.Slide slide, String imageUrl, String prompt) {
@@ -555,7 +575,8 @@ public class AiPptServiceImpl implements AiPptService {
     /**
      * 校验 PPT 中存在指定序号的页
      */
-    private static AiPptDO.Slide validateSlideExists(AiPptDO ppt, Integer index) {
+    @VisibleForTesting
+    static AiPptDO.Slide validateSlideExists(AiPptDO ppt, Integer index) {
         AiPptDO.Slide slide = findFirst(ppt.getSlides(), item -> ObjUtil.equals(item.getIndex(), index));
         if (slide == null) {
             throw exception(PPT_SLIDE_NOT_EXISTS, index);
@@ -566,7 +587,8 @@ public class AiPptServiceImpl implements AiPptService {
     /**
      * 校验 PPT 不在生成中
      */
-    private static void validatePptNotInProgress(AiPptDO ppt) {
+    @VisibleForTesting
+    static void validatePptNotInProgress(AiPptDO ppt) {
         if (ObjUtil.equals(ppt.getStatus(), AiPptStatusEnum.IN_PROGRESS.getStatus())) {
             throw exception(PPT_STATUS_IN_PROGRESS);
         }
@@ -620,14 +642,15 @@ public class AiPptServiceImpl implements AiPptService {
                     : AiDocumentUtils.buildPdf(images);
         } catch (Exception ex) {
             log.error("[exportPpt][ppt({}) format({}) 导出失败]", ppt.getId(), format, ex);
-            throw exception(PPT_EXPORT_FAIL, ex.getMessage());
+            throw exception(PPT_EXPORT_FAIL, buildErrorMessage("", ex));
         }
     }
 
     /**
      * 校验 PPT 存在，且属于该用户；不属于时同样按不存在处理
      */
-    private AiPptDO validateMyPptExists(Long id, Long userId) {
+    @VisibleForTesting
+    AiPptDO validateMyPptExists(Long id, Long userId) {
         AiPptDO ppt = validatePptExists(id);
         if (ObjUtil.notEqual(ppt.getUserId(), userId)) {
             throw exception(PPT_NOT_EXISTS);

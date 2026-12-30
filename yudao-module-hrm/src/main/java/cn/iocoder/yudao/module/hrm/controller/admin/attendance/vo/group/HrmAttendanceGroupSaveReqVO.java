@@ -40,6 +40,7 @@ import java.util.Set;
 @Data
 public class HrmAttendanceGroupSaveReqVO {
 
+    /** 打卡地点允许选择的有效范围，单位：米 */
     private static final Set<Integer> POINT_RADIUS_VALUES = new HashSet<>(
             Arrays.asList(100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 2000, 3000));
 
@@ -171,7 +172,7 @@ public class HrmAttendanceGroupSaveReqVO {
         @NotNull(message = "休息结束时间不能为空")
         private LocalTime restEndTime;
 
-        @Schema(description = "休息时间是否不计入工作时长", requiredMode = Schema.RequiredMode.REQUIRED)
+        @Schema(description = "休息时间是否不计入工作时长", requiredMode = Schema.RequiredMode.REQUIRED, example = "true")
         @NotNull(message = "休息时间计算方式不能为空")
         private Boolean excludeRestTime;
     }

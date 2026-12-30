@@ -5,7 +5,10 @@ import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /**
  * 文章管理 DO
@@ -30,7 +33,9 @@ public class ArticleDO extends BaseDO {
      */
     private Long categoryId;
     /**
-     * 关联商品编号 ProductSpuDO#id
+     * 商品 SPU 编号
+     *
+     * 关联 ProductSpuDO 的 id 字段
      */
     private Long spuId;
     /**

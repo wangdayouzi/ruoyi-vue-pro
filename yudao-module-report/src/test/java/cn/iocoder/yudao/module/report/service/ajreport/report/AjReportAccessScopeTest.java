@@ -50,11 +50,29 @@ import static org.mockito.Mockito.when;
 @Import({AjReportServiceImpl.class, AjShareServiceImpl.class})
 public class AjReportAccessScopeTest extends BaseDbUnitTest {
 
+    /**
+     * 报表类型：大屏
+     */
     private static final String SCREEN = "screen";
+    /**
+     * 报表类型：Excel
+     */
     private static final String EXCEL = "excel";
+    /**
+     * 报表类型：Word
+     */
     private static final String WORD = "word";
+    /**
+     * 报表类型：PDF
+     */
     private static final String PDF = "pdf";
+    /**
+     * 报表类型：打印
+     */
     private static final String PRINT = "print";
+    /**
+     * 全部报表类型
+     */
     private static final List<String> ALL_TYPES = Arrays.asList(SCREEN, EXCEL, WORD, PDF, PRINT);
 
     @Resource
@@ -136,8 +154,6 @@ public class AjReportAccessScopeTest extends BaseDbUnitTest {
         reqVO.setStatus(CommonStatusEnum.ENABLE.getStatus());
         return reqVO;
     }
-
-    // ========== validateReportReadable ==========
 
     @Test
     public void testReadable_scopeAll_passes() {
@@ -264,8 +280,6 @@ public class AjReportAccessScopeTest extends BaseDbUnitTest {
         verifyNoInteractions(permissionApi, roleApi);
     }
 
-    // ========== updateReport：修改可见范围 ==========
-
     @Test
     public void testUpdate_scopeNotPassed_notChanged() {
         // mock 数据：指定范围的报表（创建人 100，名单用户 2、7，角色 3）；用户 2 在名单里
@@ -343,7 +357,6 @@ public class AjReportAccessScopeTest extends BaseDbUnitTest {
 
         // 调用，并断言异常：名单不合法时整体拒绝
         assertThrows(IllegalStateException.class, () -> reportService.updateReport(reqVO, ALL_TYPES));
-
         // 断言：基本信息、名单都没有写入
         AjReportDO after = selectMeta(report.getId());
         assertEquals("名称-r1", after.getName());
@@ -583,8 +596,9 @@ public class AjReportAccessScopeTest extends BaseDbUnitTest {
         AjReportDO report = insertAssignReport("r1", EXCEL, "100", Arrays.asList(2L, 7L), Collections.singletonList(3L));
         loginAs(100L);
 
+        // 调用
         reportService.updateReport(newUpdateReq(report, "只改名称"), ALL_TYPES);
-
+        // 断言
         AjReportDO after = selectMeta(report.getId());
         assertEquals("只改名称", after.getName());
         assertEquals(AjReportViewScopeEnum.ASSIGN.getScope(), after.getViewScope());
@@ -612,7 +626,7 @@ public class AjReportAccessScopeTest extends BaseDbUnitTest {
         assertEquals(1, after.getVersion());
     }
 
-    // ========== validateReportViewable：设计权限与关闭状态 ==========
+    // validateReportViewable：设计权限与关闭状态
 
     private AjReportDO viewableReport(String type, CommonStatusEnum status) {
         AjReportDO report = new AjReportDO().setCode("r").setName("n").setType(type).setViewScope(AjReportViewScopeEnum.ALL.getScope());
@@ -670,6 +684,8 @@ public class AjReportAccessScopeTest extends BaseDbUnitTest {
 
         // 有设计权限也要在可见范围内
         when(securityFrameworkService.hasPermission(AJ_DASHBOARD_DESIGN)).thenReturn(true);
+
+        // 调用，并断言异常
         assertServiceException(() -> reportService.validateReportViewable(enabled), AJ_REPORT_NO_ACCESS);
         assertServiceException(() -> reportService.validateReportViewable(disabled), AJ_REPORT_NO_ACCESS);
         // 没有设计权限：开启的不在范围内 -> 无访问权限；关闭的先按不存在处理（不暴露它的范围）
@@ -677,10 +693,16 @@ public class AjReportAccessScopeTest extends BaseDbUnitTest {
         assertServiceException(() -> reportService.validateReportViewable(enabled), AJ_REPORT_NO_ACCESS);
         assertServiceException(() -> reportService.validateReportViewable(disabled), AJ_REPORT_NOT_EXISTS);
 
-        // 在范围内（名单用户）：按设计权限返回
+        // 准备参数：在范围内（名单用户）登录
         loginAs(100L);
+
+        // 调用，并断言：按设计权限返回，没有设计权限时为 false
         assertFalse(reportService.validateReportViewable(enabled));
+
+        // mock 方法：有设计权限
         when(securityFrameworkService.hasPermission(AJ_DASHBOARD_DESIGN)).thenReturn(true);
+
+        // 调用，并断言：有设计权限时为 true
         assertTrue(reportService.validateReportViewable(disabled));
     }
 

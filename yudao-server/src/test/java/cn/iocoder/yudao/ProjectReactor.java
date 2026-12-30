@@ -37,9 +37,21 @@ import static java.io.File.separator;
 @Slf4j
 public class ProjectReactor {
 
+    /**
+     * 原 Maven groupId
+     */
     private static final String GROUP_ID = "cn.iocoder.boot";
+    /**
+     * 原 Maven artifactId
+     */
     private static final String ARTIFACT_ID = "yudao";
+    /**
+     * 原基础包名
+     */
     private static final String PACKAGE_NAME = "cn.iocoder.yudao";
+    /**
+     * 原项目标题
+     */
     private static final String TITLE = "芋道管理系统";
 
     /**
@@ -64,10 +76,19 @@ public class ProjectReactor {
             .put("cn.iocoder.spring-ai", SetUtils.asSet(
                     "yudao-spring-ai-agent-utils", "yudao-spring-ai-agent-utils-bom", "yudao-spring-ai-agent-utils-docker-cli"))
             .build();
+    /**
+     * POM 中不参与替换的版本与依赖
+     */
     private static final Pattern POM_KEEP_VERSION = Pattern.compile(
             "</?(?:yudao-milo|yudao-spring-ai-agent-utils)\\.version\\s*>|\\$\\{(?:yudao-milo|yudao-spring-ai-agent-utils)\\.version}");
+    /**
+     * POM 中的注释
+     */
     private static final Pattern POM_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
     private static final Pattern POM_TAG = Pattern.compile("<(/?)([\\w.-]+)[^>]*?(/?)>"); // 1：结束标签；2：标签名；3：自闭合
+    /**
+     * 不参与替换内容的占位符；参数为序号
+     */
     private static final String POM_KEEP_PLACEHOLDER = "__PROJECT_REACTOR_KEEP_%d__";
 
     /**
@@ -79,7 +100,7 @@ public class ProjectReactor {
     public static void main(String[] args) {
         long start = System.currentTimeMillis();
         String projectBaseDir = getProjectBaseDir();
-        log.info("[main][原项目路劲改地址 ({})]", projectBaseDir);
+        log.info("[main][原项目路径地址({})]", projectBaseDir);
 
         // ========== 配置，需要你手动修改 ==========
         String groupIdNew = "cn.star.gg";
@@ -87,22 +108,22 @@ public class ProjectReactor {
         String packageNameNew = "cn.start.pp";
         String titleNew = "土豆管理系统";
         String projectBaseDirNew = projectBaseDir + "-new"; // 一键改名后，“新”项目所在的目录
-        log.info("[main][检测新项目目录 ({})是否存在]", projectBaseDirNew);
+        log.info("[main][检测新项目目录({}) 是否存在]", projectBaseDirNew);
         if (FileUtil.exist(projectBaseDirNew)) {
-            log.error("[main][新项目目录检测 ({})已存在，请更改新的目录！程序退出]", projectBaseDirNew);
+            log.error("[main][新项目目录检测({}) 已存在，请更改新的目录！程序退出]", projectBaseDirNew);
             return;
         }
         // 如果新目录中存在 PACKAGE_NAME，ARTIFACT_ID 等关键字，路径会被替换，导致生成的文件不在预期目录
         if (StrUtil.containsAny(projectBaseDirNew, PACKAGE_NAME, ARTIFACT_ID, StrUtil.upperFirst(ARTIFACT_ID))) {
-            log.error("[main][新项目目录 `projectBaseDirNew` 检测 ({}) 存在冲突名称「{}」或者「{}」，请更改新的目录！程序退出]",
+            log.error("[main][新项目目录 projectBaseDirNew({}) 存在冲突名称({}) 或者({})，请更改新的目录！程序退出]",
                     projectBaseDirNew, PACKAGE_NAME, ARTIFACT_ID);
             return;
         }
-        log.info("[main][完成新项目目录检测，新项目路径地址 ({})]", projectBaseDirNew);
+        log.info("[main][完成新项目目录检测，新项目路径地址({})]", projectBaseDirNew);
         // 获得需要复制的文件
         log.info("[main][开始获得需要重写的文件，预计需要 10-20 秒]");
         Collection<File> files = listFiles(projectBaseDir);
-        log.info("[main][需要重写的文件数量：{}，预计需要 15-30 秒]", files.size());
+        log.info("[main][需要重写的文件数量({})，预计需要 15-30 秒]", files.size());
         // 写入文件
         files.forEach(file -> {
             // 如果是白名单的文件类型，不进行重写，直接拷贝
@@ -115,7 +136,7 @@ public class ProjectReactor {
             String content = replaceFileContent(file, groupIdNew, artifactIdNew, packageNameNew, titleNew);
             writeFile(file, content, projectBaseDir, projectBaseDirNew, packageNameNew, artifactIdNew);
         });
-        log.info("[main][重写完成]共耗时：{} 秒", (System.currentTimeMillis() - start) / 1000);
+        log.info("[main][重写完成，共耗时({}) 秒]", (System.currentTimeMillis() - start) / 1000);
     }
 
     private static String getProjectBaseDir() {

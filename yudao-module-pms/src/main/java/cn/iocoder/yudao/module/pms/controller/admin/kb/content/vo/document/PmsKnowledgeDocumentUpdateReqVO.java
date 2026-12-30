@@ -16,14 +16,12 @@ public class PmsKnowledgeDocumentUpdateReqVO {
     @Schema(description = "文档编号", requiredMode = Schema.RequiredMode.REQUIRED, example = "1024")
     @NotNull(message = "文档编号不能为空")
     private Long id;
-    @Schema(description = "编辑时读取的版本号，用于避免覆盖其他人的修改")
-    private Long expectedVersionNo;
 
     @Schema(description = "文档标题", example = "产品说明")
     @Size(max = 255, message = "文档标题不能超过 255 个字符")
     private String title;
 
-    @Schema(description = "文档内容或文件地址")
+    @Schema(description = "文档内容或文件地址", example = "## 需求说明\n支持手机号登录")
     private String content;
 
     @Schema(description = "标签编号列表；传空集合表示清空标签")

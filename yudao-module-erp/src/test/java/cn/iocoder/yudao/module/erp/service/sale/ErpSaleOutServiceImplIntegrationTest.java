@@ -1,7 +1,7 @@
 package cn.iocoder.yudao.module.erp.service.sale;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
+import cn.iocoder.yudao.framework.test.core.ut.BaseDbAndRedisUnitTest;
 import cn.iocoder.yudao.module.erp.controller.admin.sale.vo.out.ErpSaleOutPageReqVO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpSaleOutDO;
 import cn.iocoder.yudao.module.erp.dal.dataobject.sale.ErpSaleOutItemDO;
@@ -12,7 +12,9 @@ import cn.iocoder.yudao.module.erp.enums.ErpAuditStatus;
 import cn.iocoder.yudao.module.erp.service.finance.ErpAccountService;
 import cn.iocoder.yudao.module.erp.service.product.ErpProductService;
 import cn.iocoder.yudao.module.erp.service.stock.ErpStockRecordService;
+import cn.iocoder.yudao.module.erp.service.stock.ErpWarehouseService;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
+import com.github.yulichang.autoconfigure.MybatisPlusJoinAutoConfiguration;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
@@ -37,8 +39,8 @@ import static org.mockito.Mockito.verify;
  *
  * @author 芋道源码
  */
-@Import(ErpSaleOutServiceImpl.class)
-public class ErpSaleOutServiceImplIntegrationTest extends BaseDbUnitTest {
+@Import({ErpSaleOutServiceImpl.class, ErpNoRedisDAO.class, MybatisPlusJoinAutoConfiguration.class})
+public class ErpSaleOutServiceImplIntegrationTest extends BaseDbAndRedisUnitTest {
 
     @Resource
     private ErpSaleOutService saleOutService;
@@ -49,10 +51,9 @@ public class ErpSaleOutServiceImplIntegrationTest extends BaseDbUnitTest {
     private ErpSaleOutItemMapper saleOutItemMapper;
 
     @MockitoBean
-    private ErpNoRedisDAO noRedisDAO;
-
-    @MockitoBean
     private ErpProductService productService;
+    @MockitoBean
+    private ErpWarehouseService warehouseService;
     @MockitoBean
     private ErpSaleOrderService saleOrderService;
     @MockitoBean

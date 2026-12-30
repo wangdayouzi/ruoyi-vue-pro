@@ -48,6 +48,9 @@ import static cn.iocoder.yudao.module.iot.gateway.enums.ErrorCodeConstants.OPC_U
 @Slf4j
 public class IotOpcUaServerCertificateManager {
 
+    /**
+     * 密钥库类型
+     */
     private static final String KEYSTORE_TYPE = "PKCS12";
     /**
      * 产品 URI：固定不开放配置
@@ -89,7 +92,7 @@ public class IotOpcUaServerCertificateManager {
             KeyPair keyPair = loadOrCreateKeyStore(pkiDir.resolve("own").resolve("server.pfx"));
             this.trustListManager = FileBasedTrustListManager.createAndInitialize(pkiDir);
             this.certificateManager = buildCertificateManager(pkiDir, keyPair);
-            log.info("[initialize][OPC UA Server 证书已加载，PKI 目录: {}，应用 URI: {}]", pkiDir, applicationUri);
+            log.info("[initialize][OPC UA Server 证书已加载，PKI 目录({})，应用 URI({})]", pkiDir, applicationUri);
         } catch (Exception e) {
             close();
             throw exception(OPC_UA_SERVER_SECURITY_INIT_FAILED, e.getMessage());
@@ -191,7 +194,7 @@ public class IotOpcUaServerCertificateManager {
         this.certificate = cert;
         this.certificateChain = new X509Certificate[]{cert};
         this.applicationUri = uri;
-        log.info("[loadOrCreateKeyStore][已生成 OPC UA Server 证书: {}]", file);
+        log.info("[loadOrCreateKeyStore][已生成 OPC UA Server 证书({})]", file);
         return keyPair;
     }
 

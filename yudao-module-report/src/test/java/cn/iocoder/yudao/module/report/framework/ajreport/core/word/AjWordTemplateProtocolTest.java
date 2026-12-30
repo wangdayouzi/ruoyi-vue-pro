@@ -15,7 +15,13 @@ import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRow;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTc;
 
 import java.io.ByteArrayInputStream;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 import static cn.iocoder.yudao.module.report.framework.ajreport.core.word.AjWordTestFixtures.writeSample;
 import static org.junit.jupiter.api.Assertions.*;
@@ -37,6 +43,9 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class AjWordTemplateProtocolTest {
 
+    /**
+     * XPath 使用的 Word 命名空间声明
+     */
     private static final String W = "declare namespace w='http://schemas.openxmlformats.org/wordprocessingml/2006/main' ";
 
     /**

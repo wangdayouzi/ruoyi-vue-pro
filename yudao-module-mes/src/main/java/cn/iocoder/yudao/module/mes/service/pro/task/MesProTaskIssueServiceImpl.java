@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.mes.dal.dataobject.pro.task.MesProTaskIssueDO;
 import cn.iocoder.yudao.module.mes.dal.mysql.pro.task.MesProTaskIssueMapper;
 import cn.iocoder.yudao.module.mes.service.md.item.MesMdItemService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -35,11 +36,12 @@ public class MesProTaskIssueServiceImpl implements MesProTaskIssueService {
 
     @Override
     public Long createTaskIssue(MesProTaskIssueSaveReqVO createReqVO) {
-        // 1. 校验关联数据存在
+        // 1. 校验任务存在，物料存在且启用
         taskService.validateTaskExists(createReqVO.getTaskId());
         if (createReqVO.getItemId() != null) {
-            itemService.validateItemExists(createReqVO.getItemId());
+            itemService.validateItemExistsAndEnable(createReqVO.getItemId());
         }
+
         // 2. 插入
         MesProTaskIssueDO taskIssue = BeanUtils.toBean(createReqVO, MesProTaskIssueDO.class);
         taskIssueMapper.insert(taskIssue);
@@ -50,9 +52,9 @@ public class MesProTaskIssueServiceImpl implements MesProTaskIssueService {
     public void updateTaskIssue(MesProTaskIssueSaveReqVO updateReqVO) {
         // 1. 校验存在
         validateTaskIssueExists(updateReqVO.getId());
-        // 2. 校验关联数据存在
+        // 2. 校验物料存在且启用
         if (updateReqVO.getItemId() != null) {
-            itemService.validateItemExists(updateReqVO.getItemId());
+            itemService.validateItemExistsAndEnable(updateReqVO.getItemId());
         }
         // 3. 更新
         MesProTaskIssueDO updateObj = BeanUtils.toBean(updateReqVO, MesProTaskIssueDO.class);
@@ -91,7 +93,8 @@ public class MesProTaskIssueServiceImpl implements MesProTaskIssueService {
     /**
      * 校验生产任务投料存在
      */
-    private void validateTaskIssueExists(Long id) {
+    @VisibleForTesting
+    void validateTaskIssueExists(Long id) {
         if (taskIssueMapper.selectById(id) == null) {
             throw exception(PRO_TASK_ISSUE_NOT_EXISTS);
         }

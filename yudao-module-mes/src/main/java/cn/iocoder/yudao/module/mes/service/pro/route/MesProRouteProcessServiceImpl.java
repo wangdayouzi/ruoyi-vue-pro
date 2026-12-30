@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.mes.dal.dataobject.pro.route.MesProRouteProductDO
 import cn.iocoder.yudao.module.mes.dal.mysql.pro.route.MesProRouteProcessMapper;
 import cn.iocoder.yudao.module.mes.service.pro.process.MesProProcessService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -68,13 +69,14 @@ public class MesProRouteProcessServiceImpl implements MesProRouteProcessService 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateRouteProcess(MesProRouteProcessSaveReqVO updateReqVO) {
-        // 1.0 已启用的工艺路线，不允许操作
-        routeService.validateRouteNotEnable(updateReqVO.getRouteId());
         // 1.1 校验存在
-        validateRouteProcessExists(updateReqVO.getId());
-        // 1.2 校验工艺路线、工序存在
+        MesProRouteProcessDO routeProcess = validateRouteProcessExists(updateReqVO.getId());
+        // 1.2 已启用的工艺路线，不允许操作
+        updateReqVO.setRouteId(routeProcess.getRouteId()); // 不允许更换工艺路线
+        routeService.validateRouteNotEnable(updateReqVO.getRouteId());
+        // 1.3 校验工艺路线、工序存在
         validateRouteAndProcessExists(updateReqVO.getRouteId(), updateReqVO.getProcessId());
-        // 1.3 校验唯一性
+        // 1.4 校验唯一性
         validateSortUnique(updateReqVO.getId(), updateReqVO.getRouteId(), updateReqVO.getSort());
         validateProcessUnique(updateReqVO.getId(), updateReqVO.getRouteId(), updateReqVO.getProcessId());
         validateKeyProcessUnique(updateReqVO.getId(), updateReqVO.getRouteId(), updateReqVO.getKeyFlag());
@@ -126,7 +128,8 @@ public class MesProRouteProcessServiceImpl implements MesProRouteProcessService 
     /**
      * 校验工艺路线工序存在
      */
-    private MesProRouteProcessDO validateRouteProcessExists(Long id) {
+    @VisibleForTesting
+    MesProRouteProcessDO validateRouteProcessExists(Long id) {
         MesProRouteProcessDO routeProcess = routeProcessMapper.selectById(id);
         if (routeProcess == null) {
             throw exception(PRO_ROUTE_PROCESS_NOT_EXISTS);
@@ -137,19 +140,17 @@ public class MesProRouteProcessServiceImpl implements MesProRouteProcessService 
     /**
      * 校验工艺路线、工序都存在
      */
-    private void validateRouteAndProcessExists(Long routeId, Long processId) {
-        if (routeService.getRoute(routeId) == null) {
-            throw exception(PRO_ROUTE_NOT_EXISTS);
-        }
-        if (processService.getProcess(processId) == null) {
-            throw exception(PRO_ROUTE_PROCESS_NOT_EXISTS);
-        }
+    @VisibleForTesting
+    void validateRouteAndProcessExists(Long routeId, Long processId) {
+        routeService.validateRouteExists(routeId);
+        processService.validateProcessExists(processId);
     }
 
     /**
      * 校验同一工艺路线下序号唯一
      */
-    private void validateSortUnique(Long id, Long routeId, Integer sort) {
+    @VisibleForTesting
+    void validateSortUnique(Long id, Long routeId, Integer sort) {
         MesProRouteProcessDO existing = routeProcessMapper.selectByRouteIdAndSort(routeId, sort);
         if (existing != null && ObjUtil.notEqual(existing.getId(), id)) {
             throw exception(PRO_ROUTE_PROCESS_SORT_DUPLICATE);
@@ -159,7 +160,8 @@ public class MesProRouteProcessServiceImpl implements MesProRouteProcessService 
     /**
      * 校验同一工艺路线下工序不重复
      */
-    private void validateProcessUnique(Long id, Long routeId, Long processId) {
+    @VisibleForTesting
+    void validateProcessUnique(Long id, Long routeId, Long processId) {
         MesProRouteProcessDO existing = routeProcessMapper.selectByRouteIdAndProcessId(routeId, processId);
         if (existing != null && ObjUtil.notEqual(existing.getId(), id)) {
             throw exception(PRO_ROUTE_PROCESS_DUPLICATE);
@@ -169,7 +171,8 @@ public class MesProRouteProcessServiceImpl implements MesProRouteProcessService 
     /**
      * 校验同一工艺路线下只有一个关键工序；本次不是关键工序时不校验
      */
-    private void validateKeyProcessUnique(Long id, Long routeId, Boolean keyFlag) {
+    @VisibleForTesting
+    void validateKeyProcessUnique(Long id, Long routeId, Boolean keyFlag) {
         if (!Boolean.TRUE.equals(keyFlag)) {
             return;
         }

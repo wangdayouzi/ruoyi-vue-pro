@@ -11,14 +11,26 @@ import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.common.util.object.ObjectUtils;
-import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.*;
-import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.audio.*;
-import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.character.*;
-import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.location.*;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.AiDramaImageGenerateReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.audio.AiDramaAudioCreateReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.audio.AiDramaAudioGenerateReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.audio.AiDramaAudioMusicReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.audio.AiDramaAudioUpdateReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.character.AiDramaAppearanceSaveReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.character.AiDramaCharacterSaveReqVO;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.location.AiDramaLocationSaveReqVO;
 import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.motion.AiDramaMotionReferenceCreateReqVO;
-import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.visualAsset.*;
+import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.asset.visualAsset.AiDramaVisualAssetSaveReqVO;
 import cn.iocoder.yudao.module.ai.controller.admin.creation.drama.vo.task.AiDramaTaskPageReqVO;
-import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.*;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaAudioDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaCharacterAppearanceDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaCharacterDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaLocationDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaMotionReferenceDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaProjectDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaScriptDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaStoryboardDO;
+import cn.iocoder.yudao.module.ai.dal.dataobject.creation.drama.AiDramaVisualAssetDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.creation.image.AiImageDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelProviderDO;
 import cn.iocoder.yudao.module.ai.dal.dataobject.model.AiModelDO;
@@ -26,7 +38,12 @@ import cn.iocoder.yudao.module.ai.dal.dataobject.creation.music.AiMusicDO;
 import cn.iocoder.yudao.module.ai.enums.creation.music.AiMusicStatusEnum;
 import cn.iocoder.yudao.module.ai.service.creation.music.AiMusicService;
 import cn.iocoder.yudao.module.ai.util.AiFfmpegUtils;
-import cn.iocoder.yudao.module.ai.dal.mysql.creation.drama.*;
+import cn.iocoder.yudao.module.ai.dal.mysql.creation.drama.AiDramaAudioMapper;
+import cn.iocoder.yudao.module.ai.dal.mysql.creation.drama.AiDramaCharacterAppearanceMapper;
+import cn.iocoder.yudao.module.ai.dal.mysql.creation.drama.AiDramaCharacterMapper;
+import cn.iocoder.yudao.module.ai.dal.mysql.creation.drama.AiDramaLocationMapper;
+import cn.iocoder.yudao.module.ai.dal.mysql.creation.drama.AiDramaMotionReferenceMapper;
+import cn.iocoder.yudao.module.ai.dal.mysql.creation.drama.AiDramaVisualAssetMapper;
 import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaAspectRatioEnum;
 import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaAudioTypeEnum;
 import cn.iocoder.yudao.module.ai.enums.creation.drama.AiDramaStatusEnum;
@@ -65,7 +82,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -133,7 +154,6 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     @Resource
     @Lazy // 延迟加载，避免循环依赖
     private AiDramaScriptService scriptService;
-
     @Resource
     @Lazy // 延迟加载，避免循环依赖
     private AiMusicService musicService;
@@ -201,7 +221,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     /**
      * 校验角色存在，且属于该用户的项目
      */
-    private AiDramaCharacterDO validateCharacterMy(Long id, Long userId) {
+    @VisibleForTesting
+    AiDramaCharacterDO validateCharacterMy(Long id, Long userId) {
         AiDramaCharacterDO character = characterMapper.selectById(id);
         if (character == null) {
             throw exception(DRAMA_CHARACTER_NOT_EXISTS);
@@ -350,14 +371,18 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
         validateStatusRunning(appearance.getStatus());
 
         // 2. 以读取到的状态、任务编号为条件更新：期间已结束或已重新提交时，不结束新的一轮
-        appearanceMapper.updateByIdAndStatusAndTaskId(id, appearance.getStatus(), appearance.getTaskId(),
+        int updated = appearanceMapper.updateByIdAndStatusAndTaskId(id, appearance.getStatus(), appearance.getTaskId(),
                 new AiDramaCharacterAppearanceDO().setStatus(AiDramaStatusEnum.FAIL.getStatus()).setErrorMessage(errorMessage));
+        if (updated == 0) {
+            throw exception(DRAMA_TASK_NOT_RUNNING);
+        }
     }
 
     /**
      * 校验角色形象存在，且属于该用户的项目
      */
-    private AiDramaCharacterAppearanceDO validateAppearanceMy(Long id, Long userId) {
+    @VisibleForTesting
+    AiDramaCharacterAppearanceDO validateAppearanceMy(Long id, Long userId) {
         AiDramaCharacterAppearanceDO appearance = appearanceMapper.selectById(id);
         if (appearance == null) {
             throw exception(DRAMA_APPEARANCE_NOT_EXISTS);
@@ -507,14 +532,18 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
         validateStatusRunning(location.getStatus());
 
         // 2. 以读取到的状态、任务编号为条件更新：期间已结束或已重新提交时，不结束新的一轮
-        locationMapper.updateByIdAndStatusAndTaskId(id, location.getStatus(), location.getTaskId(),
+        int updated = locationMapper.updateByIdAndStatusAndTaskId(id, location.getStatus(), location.getTaskId(),
                 new AiDramaLocationDO().setStatus(AiDramaStatusEnum.FAIL.getStatus()).setErrorMessage(errorMessage));
+        if (updated == 0) {
+            throw exception(DRAMA_TASK_NOT_RUNNING);
+        }
     }
 
     /**
      * 校验场景存在，且属于该用户的项目
      */
-    private AiDramaLocationDO validateLocationMy(Long id, Long userId) {
+    @VisibleForTesting
+    AiDramaLocationDO validateLocationMy(Long id, Long userId) {
         AiDramaLocationDO location = locationMapper.selectById(id);
         if (location == null) {
             throw exception(DRAMA_LOCATION_NOT_EXISTS);
@@ -692,7 +721,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     /**
      * 校验是当前的道具：历史版本、关键帧不能直接修改
      */
-    private static void validateCurrentProp(AiDramaVisualAssetDO visualAsset) {
+    @VisibleForTesting
+    static void validateCurrentProp(AiDramaVisualAssetDO visualAsset) {
         if (visualAsset.getParentId() != null
                 || ObjUtil.notEqual(visualAsset.getKind(), AiDramaVisualAssetKindEnum.PROP.getType())) {
             throw exception(DRAMA_VISUAL_ASSET_NOT_EXISTS);
@@ -727,14 +757,18 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
         validateStatusRunning(visualAsset.getStatus());
 
         // 2. 以读取到的状态、任务编号为条件更新：期间已结束或已重新提交时，不结束新的一轮
-        visualAssetMapper.updateByIdAndStatusAndTaskId(id, visualAsset.getStatus(), visualAsset.getTaskId(),
+        int updated = visualAssetMapper.updateByIdAndStatusAndTaskId(id, visualAsset.getStatus(), visualAsset.getTaskId(),
                 new AiDramaVisualAssetDO().setStatus(AiDramaStatusEnum.FAIL.getStatus()).setErrorMessage(errorMessage));
+        if (updated == 0) {
+            throw exception(DRAMA_TASK_NOT_RUNNING);
+        }
     }
 
     /**
      * 校验视觉资产存在，且属于该用户的项目
      */
-    private AiDramaVisualAssetDO validateVisualAssetMy(Long id, Long userId) {
+    @VisibleForTesting
+    AiDramaVisualAssetDO validateVisualAssetMy(Long id, Long userId) {
         AiDramaVisualAssetDO visualAsset = visualAssetMapper.selectById(id);
         if (visualAsset == null) {
             throw exception(DRAMA_VISUAL_ASSET_NOT_EXISTS);
@@ -900,6 +934,7 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
         // 2. 回写结果
         Integer status = imageUrl != null ? AiDramaStatusEnum.SUCCESS.getStatus() : AiDramaStatusEnum.FAIL.getStatus();
         Integer whereStatus = AiDramaStatusEnum.IN_PROGRESS.getStatus();
+        int updated;
         switch (type) {
             case APPEARANCE: {
                 // 成功时追加候选图，原来的候选图记为上一版，用于撤销；被重新提交时任务编号已变，下面的条件更新不会写入
@@ -916,7 +951,7 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
                             .setImageDescriptions(append(appearance.getImageDescriptions(), prompt))
                             .setSelectedIndex(appearance.getSelectedIndex() == null ? imageUrls.size() : null);
                 }
-                appearanceMapper.updateByIdAndStatusAndTaskId(id, whereStatus, taskId, updateObj);
+                updated = appearanceMapper.updateByIdAndStatusAndTaskId(id, whereStatus, taskId, updateObj);
                 break;
             }
             case LOCATION: {
@@ -933,17 +968,20 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
                             .setImageDescriptions(append(location.getImageDescriptions(), prompt))
                             .setSelectedIndex(location.getSelectedIndex() == null ? imageUrls.size() : null);
                 }
-                locationMapper.updateByIdAndStatusAndTaskId(id, whereStatus, taskId, updateObj);
+                updated = locationMapper.updateByIdAndStatusAndTaskId(id, whereStatus, taskId, updateObj);
                 break;
             }
             case VISUAL_ASSET: {
                 // 原来的图片已在提交时归档为历史版本
-                visualAssetMapper.updateByIdAndStatusAndTaskId(id, whereStatus, taskId, new AiDramaVisualAssetDO()
+                updated = visualAssetMapper.updateByIdAndStatusAndTaskId(id, whereStatus, taskId, new AiDramaVisualAssetDO()
                         .setImageUrl(imageUrl).setStatus(status).setErrorMessage(errorMessage));
                 break;
             }
             default:
-                break;
+                return;
+        }
+        if (updated == 0) {
+            log.info("[executeImage][type({}) id({}) task({}) 已结束或已重新提交，忽略本次结果]", type.getType(), id, taskId);
         }
     }
 
@@ -1145,7 +1183,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     /**
      * 校验候选图下标存在
      */
-    private static void validateImageIndex(List<String> imageUrls, Integer index) {
+    @VisibleForTesting
+    static void validateImageIndex(List<String> imageUrls, Integer index) {
         if (imageUrls == null || index == null || index < 0 || index >= imageUrls.size()) {
             throw exception(DRAMA_SELECTED_INDEX_INVALID);
         }
@@ -1154,7 +1193,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     /**
      * 校验选用的候选图：为空表示不修改
      */
-    private static void validateSelectedIndex(List<String> imageUrls, Integer selectedIndex) {
+    @VisibleForTesting
+    static void validateSelectedIndex(List<String> imageUrls, Integer selectedIndex) {
         if (selectedIndex != null) {
             validateImageIndex(imageUrls, selectedIndex);
         }
@@ -1181,7 +1221,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     /**
      * 校验不在生成中
      */
-    private static void validateStatusNotRunning(Integer status) {
+    @VisibleForTesting
+    static void validateStatusNotRunning(Integer status) {
         if (AiDramaStatusEnum.isRunning(status)) {
             throw exception(DRAMA_TASK_RUNNING);
         }
@@ -1190,7 +1231,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     /**
      * 校验生成中
      */
-    private static void validateStatusRunning(Integer status) {
+    @VisibleForTesting
+    static void validateStatusRunning(Integer status) {
         if (!AiDramaStatusEnum.isRunning(status)) {
             throw exception(DRAMA_TASK_NOT_RUNNING);
         }
@@ -1199,7 +1241,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     /**
      * 校验已失败
      */
-    private static void validateStatusFail(Integer status) {
+    @VisibleForTesting
+    static void validateStatusFail(Integer status) {
         if (ObjUtil.notEqual(status, AiDramaStatusEnum.FAIL.getStatus())) {
             throw exception(DRAMA_TASK_NOT_FAIL);
         }
@@ -1361,7 +1404,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
     /**
      * 校验音频存在，且属于该用户的项目
      */
-    private AiDramaAudioDO validateAudioMy(Long id, Long userId) {
+    @VisibleForTesting
+    AiDramaAudioDO validateAudioMy(Long id, Long userId) {
         AiDramaAudioDO audio = audioMapper.selectById(id);
         if (audio == null) {
             throw exception(DRAMA_AUDIO_NOT_EXISTS);
@@ -1375,7 +1419,8 @@ public class AiDramaAssetServiceImpl implements AiDramaAssetService {
      *
      * @return 角色编号
      */
-    private Long validateCharacterOfProject(Long characterId, Long projectId) {
+    @VisibleForTesting
+    Long validateCharacterOfProject(Long characterId, Long projectId) {
         AiDramaCharacterDO character = characterId != null ? characterMapper.selectById(characterId) : null;
         if (character == null || ObjUtil.notEqual(character.getProjectId(), projectId)) {
             throw exception(DRAMA_CHARACTER_NOT_EXISTS);

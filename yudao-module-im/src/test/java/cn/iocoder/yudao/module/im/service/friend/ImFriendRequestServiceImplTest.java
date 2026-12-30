@@ -1,23 +1,35 @@
 package cn.iocoder.yudao.module.im.service.friend;
 
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
+import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
 import cn.iocoder.yudao.framework.test.core.ut.BaseMockitoUnitTest;
 import cn.iocoder.yudao.module.im.controller.admin.friend.vo.request.ImFriendRequestApplyReqVO;
 import cn.iocoder.yudao.module.im.dal.dataobject.friend.ImFriendDO;
 import cn.iocoder.yudao.module.im.dal.dataobject.friend.ImFriendRequestDO;
 import cn.iocoder.yudao.module.im.dal.mysql.friend.ImFriendRequestMapper;
+import cn.iocoder.yudao.module.im.enums.ImContentTypeEnum;
 import cn.iocoder.yudao.module.im.enums.friend.ImFriendRequestHandleResultEnum;
 import cn.iocoder.yudao.module.im.enums.friend.ImFriendStateEnum;
 import cn.iocoder.yudao.module.im.framework.config.ImProperties;
 import cn.iocoder.yudao.module.im.service.websocket.ImWebSocketService;
+import cn.iocoder.yudao.module.im.service.websocket.ImWebSocketServiceImpl;
+import cn.iocoder.yudao.module.im.service.websocket.notification.ImNotificationWebSocketDTO;
+import cn.iocoder.yudao.module.infra.api.websocket.WebSocketSenderApi;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
+import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.test.context.NestedTestConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -30,6 +42,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -50,12 +63,10 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
     private ImFriendService friendService;
     @Mock
     private ImWebSocketService websocketService;
-    @Mock
-    private ImProperties imProperties;
+    @Spy
+    private ImProperties imProperties = new ImProperties();
     @Mock
     private AdminUserApi adminUserApi;
-
-    // ========== applyFriend ==========
 
     @Test
     public void testApplyFriend_addSelf() {
@@ -107,7 +118,6 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         ImFriendRequestDO result = friendRequestService.applyFriend(1L, reqVO);
-
         // 断言：走静默重新加好友，不落申请记录
         assertNull(result);
         verify(friendService).silentReAddFriend(eq(1L), eq(2L), eq("老张"), eq(1));
@@ -142,11 +152,9 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
         when(friendService.getFriend(2L, 1L)).thenReturn(null);
         when(friendRequestMapper.selectByFromUserIdAndToUserId(1L, 2L)).thenReturn(null);
         when(adminUserApi.getUser(1L)).thenReturn(new AdminUserRespDTO().setNickname("张三").setAvatar("a.png"));
-        when(imProperties.getFriend()).thenReturn(new ImProperties.Friend());
 
         // 调用
         ImFriendRequestDO result = friendRequestService.applyFriend(1L, reqVO);
-
         // 断言：落新申请记录
         ArgumentCaptor<ImFriendRequestDO> captor = ArgumentCaptor.forClass(ImFriendRequestDO.class);
         verify(friendRequestMapper).insert(captor.capture());
@@ -173,7 +181,6 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
                 .setHandleContent("旧拒绝").setApplyContent("旧内容");
         when(friendRequestMapper.selectByFromUserIdAndToUserId(1L, 2L)).thenReturn(old);
         when(adminUserApi.getUser(1L)).thenReturn(null);
-        when(imProperties.getFriend()).thenReturn(new ImProperties.Friend());
 
         // 调用
         ImFriendRequestDO result = friendRequestService.applyFriend(1L, reqVO);
@@ -201,7 +208,6 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
         when(friendRequestMapper.selectByFromUserIdAndToUserId(1L, 2L)).thenReturn(null, old);
         when(friendRequestMapper.insert(any(ImFriendRequestDO.class))).thenThrow(new DuplicateKeyException("dup"));
         when(adminUserApi.getUser(1L)).thenReturn(null);
-        when(imProperties.getFriend()).thenReturn(new ImProperties.Friend());
 
         // 调用
         ImFriendRequestDO result = friendRequestService.applyFriend(1L, reqVO);
@@ -212,8 +218,6 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
         assertEquals(ImFriendRequestHandleResultEnum.UNHANDLED.getResult(), result.getHandleResult());
         verify(websocketService).sendNotificationAsync(eq(2L), anyInt(), anyInt(), any());
     }
-
-    // ========== agreeFriendRequest ==========
 
     @Test
     public void testAgreeFriendRequest_success() {
@@ -226,7 +230,6 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         friendRequestService.agreeFriendRequest(2L, 100L);
-
         // 断言：双向建立好友 + 推 APPROVED 给发起方
         verify(adminUserApi, never()).validateUserList(any());
         verify(friendService).becomeFriends(request);
@@ -285,8 +288,6 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
         verify(friendService, never()).becomeFriends(any(ImFriendRequestDO.class));
     }
 
-    // ========== refuseFriendRequest ==========
-
     @Test
     public void testRefuseFriendRequest_success() {
         // 准备
@@ -298,7 +299,6 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
 
         // 调用
         friendRequestService.refuseFriendRequest(2L, 100L, "不认识");
-
         // 断言：handleResult / handleContent 写入；推 REJECTED 给发起方
         ArgumentCaptor<ImFriendRequestDO> captor = ArgumentCaptor.forClass(ImFriendRequestDO.class);
         verify(friendRequestMapper).updateByIdAndHandleResult(eq(100L),
@@ -322,8 +322,6 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
         assertEquals(FRIEND_REQUEST_HANDLED.getCode(), exception.getCode());
         verify(websocketService, never()).sendNotificationAsync(anyLong(), anyInt(), anyInt(), any());
     }
-
-    // ========== getMyFriendRequestList ==========
 
     @Test
     public void testGetMyFriendRequestList_delegate() {
@@ -355,6 +353,92 @@ public class ImFriendRequestServiceImplTest extends BaseMockitoUnitTest {
         // 断言：返回空列表，不再按游标查询
         assertTrue(result.isEmpty());
         verify(friendRequestMapper, never()).selectListByUserId(anyLong(), any(), anyLong(), anyInt());
+    }
+
+    /**
+     * 经过 Spring 事务代理、真实读写 H2，并使用真实的 {@link ImWebSocketServiceImpl}，验证自动通过的提交后推送和失败回滚
+     */
+    @Nested
+    @NestedTestConfiguration(NestedTestConfiguration.EnclosingConfiguration.OVERRIDE)
+    @Import({ImFriendRequestServiceImpl.class, ImWebSocketServiceImpl.class})
+    class TransactionTest extends BaseDbUnitTest {
+
+        @Resource
+        private ImFriendRequestServiceImpl friendRequestService;
+        @Resource
+        private ImFriendRequestMapper friendRequestMapper;
+
+        @MockitoBean
+        private ImFriendService friendService;
+        @MockitoBean
+        private AdminUserApi adminUserApi;
+        @MockitoBean
+        private WebSocketSenderApi webSocketSenderApi;
+        @MockitoBean
+        private ImProperties imProperties;
+
+        @Test
+        public void testApplyFriend_autoAccept_success() {
+            // 准备参数
+            ImFriendRequestApplyReqVO reqVO = new ImFriendRequestApplyReqVO();
+            reqVO.setToUserId(2L).setApplyContent("加个好友").setAddSource(1);
+            // mock 方法（开启自动通过，双方无关系）
+            mockAutoAccept();
+
+            // 调用
+            ImFriendRequestDO result = friendRequestService.applyFriend(1L, reqVO);
+            // 断言：申请已自动同意，并建立好友关系
+            ImFriendRequestDO request = friendRequestMapper.selectById(result.getId());
+            assertEquals(ImFriendRequestHandleResultEnum.AGREED.getResult(), request.getHandleResult());
+            assertNotNull(request.getHandleTime());
+            verify(friendService).becomeFriends(any(ImFriendRequestDO.class));
+            // 断言：接收方收到申请通知，申请方收到通过通知
+            assertNotificationSent(2L, ImContentTypeEnum.FRIEND_REQUEST_RECEIVED);
+            assertNotificationSent(1L, ImContentTypeEnum.FRIEND_REQUEST_APPROVED);
+        }
+
+        @Test
+        public void testApplyFriend_autoAccept_becomeFriendsFailed() {
+            // 准备参数
+            ImFriendRequestApplyReqVO reqVO = new ImFriendRequestApplyReqVO();
+            reqVO.setToUserId(2L).setApplyContent("加个好友").setAddSource(1);
+            // mock 方法（开启自动通过，双方无关系；建立好友关系失败）
+            mockAutoAccept();
+            doThrow(new RuntimeException("become friends failed"))
+                    .when(friendService).becomeFriends(any(ImFriendRequestDO.class));
+
+            // 调用
+            ImFriendRequestDO result = friendRequestService.applyFriend(1L, reqVO);
+            // 断言：申请保留，自动同意已回滚，仍可手动处理
+            verify(friendService).becomeFriends(any(ImFriendRequestDO.class));
+            ImFriendRequestDO request = friendRequestMapper.selectById(result.getId());
+            assertEquals(ImFriendRequestHandleResultEnum.UNHANDLED.getResult(), request.getHandleResult());
+            assertNull(request.getHandleTime());
+            // 断言：接收方仍收到申请通知，申请方没有收到通知
+            assertNotificationSent(2L, ImContentTypeEnum.FRIEND_REQUEST_RECEIVED);
+            verify(webSocketSenderApi, never()).sendObject(anyInt(), eq(1L), anyString(), any());
+        }
+
+        /**
+         * 开启自动通过，并让申请方、接收方之间没有好友关系
+         */
+        private void mockAutoAccept() {
+            ImProperties.Friend friendProperties = new ImProperties.Friend();
+            friendProperties.setAutoAccept(true);
+            when(imProperties.getFriend()).thenReturn(friendProperties);
+            when(friendService.getFriendState(1L, 2L)).thenReturn(ImFriendStateEnum.NONE.getState());
+        }
+
+        /**
+         * 断言用户只收到一条指定类型的通知
+         */
+        private void assertNotificationSent(Long userId, ImContentTypeEnum contentType) {
+            ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+            verify(webSocketSenderApi).sendObject(eq(UserTypeEnum.ADMIN.getValue()), eq(userId),
+                    eq(ImNotificationWebSocketDTO.TYPE), captor.capture());
+            assertEquals(contentType.getType(), ((ImNotificationWebSocketDTO) captor.getValue()).getContentType());
+        }
+
     }
 
 }

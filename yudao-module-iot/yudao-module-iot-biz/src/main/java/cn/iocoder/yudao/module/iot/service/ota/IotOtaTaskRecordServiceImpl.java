@@ -20,12 +20,17 @@ import cn.iocoder.yudao.module.iot.enums.ota.IotOtaTaskRecordStatusEnum;
 import cn.iocoder.yudao.module.iot.service.device.IotDeviceService;
 import cn.iocoder.yudao.module.iot.service.device.message.IotDeviceMessageService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
-import java.util.*;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.*;
@@ -151,8 +156,9 @@ public class IotOtaTaskRecordServiceImpl implements IotOtaTaskRecordService {
             return true;
         } catch (Exception ex) {
             log.error("[pushOtaTaskRecord][推送 OTA 任务记录({}) 失败]", record.getId(), ex);
-            otaTaskRecordMapper.updateById(IotOtaTaskRecordDO.builder().id(record.getId())
-                    .description(StrUtil.format("推送失败，错误信息({})", ex.getMessage())).build());
+            // 只更新仍待推送的记录，避免覆盖推送期间已取消等最新状态的描述
+            otaTaskRecordMapper.updateByIdAndStatus(record.getId(), IotOtaTaskRecordStatusEnum.PENDING.getStatus(),
+                    IotOtaTaskRecordDO.builder().description(StrUtil.format("推送失败，错误信息({})", ex.getMessage())).build());
             return false;
         }
     }
@@ -163,7 +169,8 @@ public class IotOtaTaskRecordServiceImpl implements IotOtaTaskRecordService {
      * @param id 升级记录编号
      * @return 升级记录
      */
-    private IotOtaTaskRecordDO validateOtaTaskRecordExists(Long id) {
+    @VisibleForTesting
+    IotOtaTaskRecordDO validateOtaTaskRecordExists(Long id) {
         IotOtaTaskRecordDO upgradeRecord = otaTaskRecordMapper.selectById(id);
         if (upgradeRecord == null) {
             throw exception(OTA_TASK_RECORD_NOT_EXISTS);

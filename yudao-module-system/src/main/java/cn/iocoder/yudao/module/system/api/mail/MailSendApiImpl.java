@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.system.api.mail;
 import cn.iocoder.yudao.module.system.api.mail.dto.MailSendSingleReqDTO;
 import cn.iocoder.yudao.module.system.api.mail.dto.MailSendSingleToUserReqDTO;
 import cn.iocoder.yudao.module.system.service.mail.MailSendService;
+import cn.iocoder.yudao.module.system.service.mail.MailTemplateService;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -19,6 +20,9 @@ public class MailSendApiImpl implements MailSendApi {
 
     @Resource
     private MailSendService mailSendService;
+
+    @Resource
+    private MailTemplateService mailTemplateService;
 
     @Override
     public Long sendSingleMailToAdmin(MailSendSingleToUserReqDTO reqDTO) {
@@ -38,6 +42,11 @@ public class MailSendApiImpl implements MailSendApi {
     public Long sendSingleMail(MailSendSingleReqDTO reqDTO) {
         return mailSendService.sendSingleMail(reqDTO.getToMails(), null, null, null, null,
                 reqDTO.getTemplateCode(), reqDTO.getTemplateParams());
+    }
+
+    @Override
+    public void validateMailTemplateEnabled(String code) {
+        mailTemplateService.validateMailTemplateEnabled(code);
     }
 
 }

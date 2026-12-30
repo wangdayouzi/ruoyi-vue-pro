@@ -1,6 +1,6 @@
 package cn.iocoder.yudao.module.pms.controller.admin.kb.interaction;
 
-import cn.iocoder.yudao.module.pms.service.kb.content.PmsKnowledgeOfficePreviewService;
+import cn.iocoder.yudao.module.infra.api.file.FileApi;
 import cn.iocoder.yudao.module.pms.controller.admin.kb.interaction.vo.share.PmsKnowledgeDocumentSharePublicRespVO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.kb.content.PmsKnowledgeDocumentDO;
 import cn.iocoder.yudao.module.pms.enums.kb.content.PmsKnowledgeDocumentTypeEnum;
@@ -30,24 +30,45 @@ public class PmsKnowledgeDocumentShareControllerTest {
         PmsKnowledgeDocumentDO document = new PmsKnowledgeDocumentDO().setId(1L).setTitle("测试文件")
                 .setType(PmsKnowledgeDocumentTypeEnum.FILE.getType()).setContent(rawUrl).setFileType("pdf");
         PmsKnowledgeDocumentShareService shareService = mock(PmsKnowledgeDocumentShareService.class);
-        PmsKnowledgeOfficePreviewService officePreviewService = mock(PmsKnowledgeOfficePreviewService.class);
-        when(shareService.getDocumentByShareToken(token, null)).thenReturn(document);
-        var share = new cn.iocoder.yudao.module.pms.dal.dataobject.kb.interaction.PmsKnowledgeDocumentShareDO().setToken(token);
-        when(shareService.getActiveDocumentShare(document.getId())).thenReturn(share);
-        when(officePreviewService.isPreviewAvailable()).thenReturn(true);
-        when(officePreviewService.isPreviewSourceRegistered(document)).thenReturn(true);
-        when(officePreviewService.buildSharePreviewUrl(document, share)).thenReturn(previewUrl);
+        FileApi fileApi = mock(FileApi.class);
+        // mock 方法（并注入 Controller）
+        when(shareService.getDocumentByShareToken(token)).thenReturn(document);
+        when(fileApi.presignGetUrlQuietly(rawUrl, null)).thenReturn(previewUrl);
         PmsKnowledgeDocumentShareController controller = new PmsKnowledgeDocumentShareController();
         ReflectionTestUtils.setField(controller, "documentShareService", shareService);
-        ReflectionTestUtils.setField(controller, "officePreviewService", officePreviewService);
+        ReflectionTestUtils.setField(controller, "fileApi", fileApi);
 
         // 调用
-        PmsKnowledgeDocumentSharePublicRespVO result = controller.getDocumentByToken(token, null).getData();
-
+        PmsKnowledgeDocumentSharePublicRespVO result = controller.getDocumentByToken(token).getData();
         // 断言
         assertNull(result.getContent());
         assertEquals(previewUrl, result.getPreviewUrl());
-        verify(officePreviewService).buildSharePreviewUrl(document, share);
+        verify(fileApi).presignGetUrlQuietly(rawUrl, null);
+    }
+
+    @Test
+    public void testGetDocumentByToken_nonS3Fallback() {
+        // mock 数据
+        String token = "share-token-local";
+        String rawUrl = "http://127.0.0.1:48080/admin-api/infra/file/4/get/demo.pdf";
+        PmsKnowledgeDocumentDO document = new PmsKnowledgeDocumentDO().setId(2L).setTitle("本地文件")
+                .setType(PmsKnowledgeDocumentTypeEnum.FILE.getType()).setContent(rawUrl).setFileType("pdf");
+        PmsKnowledgeDocumentShareService shareService = mock(PmsKnowledgeDocumentShareService.class);
+        FileApi fileApi = mock(FileApi.class);
+        // mock 方法（并注入 Controller）
+        when(shareService.getDocumentByShareToken(token)).thenReturn(document);
+        when(fileApi.presignGetUrlQuietly(rawUrl, null)).thenCallRealMethod();
+        when(fileApi.presignGetUrl(rawUrl, null)).thenThrow(new UnsupportedOperationException("不支持的操作"));
+        PmsKnowledgeDocumentShareController controller = new PmsKnowledgeDocumentShareController();
+        ReflectionTestUtils.setField(controller, "documentShareService", shareService);
+        ReflectionTestUtils.setField(controller, "fileApi", fileApi);
+
+        // 调用
+        PmsKnowledgeDocumentSharePublicRespVO result = controller.getDocumentByToken(token).getData();
+        // 断言
+        assertNull(result.getContent());
+        assertEquals(rawUrl, result.getPreviewUrl());
+        verify(fileApi).presignGetUrlQuietly(rawUrl, null);
     }
 
 }

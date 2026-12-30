@@ -6,7 +6,10 @@ import cn.iocoder.yudao.module.im.enums.friend.ImFriendRequestHandleResultEnum;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 
@@ -14,7 +17,7 @@ import java.time.LocalDateTime;
  * IM 好友申请记录 DO
  * <p>
  * 配合「申请 - 审批」流程：
- * - 发起方调 apply 接口落库（handleResult=UNHANDLED）
+ * - 发起方调 apply 接口落库（handleResult = UNHANDLED）
  * - 接收方调 agree / refuse 处理（更新 handleResult / handleTime / handleContent）
  * - 申请通过后，displayName / addSource 同步写入 {@link ImFriendDO}
  *

@@ -13,12 +13,11 @@ import cn.iocoder.yudao.module.pms.dal.mysql.kb.content.PmsKnowledgeDocumentMapp
 import cn.iocoder.yudao.module.pms.enums.kb.content.PmsKnowledgeDocumentStatusEnum;
 import cn.iocoder.yudao.module.pms.service.kb.library.PmsKnowledgeLibraryMemberService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.Collection;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -66,17 +65,11 @@ public class PmsKnowledgeDocumentLabelServiceImpl implements PmsKnowledgeDocumen
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void deleteDocumentLabel(Long id) {
         // 1. 校验文档标签存在
         validateDocumentLabelExists(id);
 
-        // 2. 清理所有引用（包括回收站文档），避免旧标签使后续编辑无法保存。
-        for (PmsKnowledgeDocumentDO document : documentMapper.selectListByLabelId(id)) {
-            List<Long> labels = new ArrayList<>(document.getLabelIds());
-            labels.removeIf(id::equals);
-            documentMapper.updateById(new PmsKnowledgeDocumentDO().setId(document.getId()).setLabelIds(labels));
-        }
+        // 2. 删除文档标签
         documentLabelMapper.deleteById(id);
     }
 
@@ -137,7 +130,8 @@ public class PmsKnowledgeDocumentLabelServiceImpl implements PmsKnowledgeDocumen
      * @param id 文档标签编号
      * @return 文档标签
      */
-    private PmsKnowledgeDocumentLabelDO validateDocumentLabelExists(Long id) {
+    @VisibleForTesting
+    PmsKnowledgeDocumentLabelDO validateDocumentLabelExists(Long id) {
         PmsKnowledgeDocumentLabelDO documentLabel = documentLabelMapper.selectById(id);
         if (documentLabel == null) {
             throw exception(KNOWLEDGE_DOCUMENT_LABEL_NOT_EXISTS);

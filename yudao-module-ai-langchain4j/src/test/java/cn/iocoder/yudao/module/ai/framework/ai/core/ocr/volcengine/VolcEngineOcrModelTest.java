@@ -35,12 +35,27 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class VolcEngineOcrModelTest {
 
+    /**
+     * 测试用的 Access Key ID
+     */
     private static final String ACCESS_KEY_ID = "AKLTvolcTestId001";
+    /**
+     * 测试用的 Secret Access Key
+     */
     private static final String SECRET_ACCESS_KEY = "volcTestSecretKey001==";
+    /**
+     * 测试用的 API Key：由 Access Key ID 和 Secret Access Key 拼接
+     */
     private static final String API_KEY = ACCESS_KEY_ID + "|" + SECRET_ACCESS_KEY;
 
+    /**
+     * 文字识别成功的响应
+     */
     private static final String SUCCESS_RESPONSE = "{\"code\":10000,\"data\":{\"line_texts\":[\"火山引擎\",\"通用文字识别 \"],\"line_rects\":[]},\"message\":\"Success\",\"request_id\":\"req-volc-1\",\"time_elapsed\":\"20ms\"}";
 
+    /**
+     * 测试用的图片
+     */
     private static final byte[] IMAGE = ResourceUtil.readBytes("ocr/yudao-ocr-2026.png");
 
     private OcrStubServer server;
@@ -102,6 +117,7 @@ public class VolcEngineOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(API_KEY, server).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.RATE_LIMITED, ex.getType());
         assertEquals("50429", ex.getVendorCode());
         assertEquals("req-volc-2", ex.getRequestId());
@@ -116,6 +132,7 @@ public class VolcEngineOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(API_KEY, server).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.AUTH_FAILED, ex.getType());
         assertEquals("SignatureDoesNotMatch", ex.getVendorCode());
         assertEquals("req-volc-3", ex.getRequestId());
@@ -130,6 +147,7 @@ public class VolcEngineOcrModelTest {
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class,
                 () -> buildModel(API_KEY, server).call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.UPSTREAM_ERROR, ex.getType());
         assertEquals("50500", ex.getVendorCode());
         assertEquals("req-volc-4", ex.getRequestId());
@@ -144,6 +162,7 @@ public class VolcEngineOcrModelTest {
 
         // 调用，并断言异常
         OcrException ex = assertThrows(OcrException.class, () -> model.call(buildPrompt(MimeTypeUtils.IMAGE_PNG, IMAGE)));
+        // 断言
         assertEquals(OcrException.Type.TIMEOUT, ex.getType());
         assertFalse(ex.getMessage().contains(SECRET_ACCESS_KEY));
     }
@@ -188,6 +207,7 @@ public class VolcEngineOcrModelTest {
         byte[] tooLarge = new byte[(int) (VolcEngineOcrModel.MAX_ENCODED_LENGTH / 4 * 3) + 3];
         assertEquals(OcrException.Type.INVALID_IMAGE, assertThrows(OcrException.class, () -> buildModel(API_KEY, server)
                 .call(buildPrompt(MimeTypeUtils.IMAGE_PNG, tooLarge))).getType());
+
         // 调用，并断言异常：类型不支持
         assertEquals(OcrException.Type.INVALID_IMAGE, assertThrows(OcrException.class, () -> buildModel(API_KEY, server)
                 .call(buildPrompt(MimeTypeUtils.IMAGE_GIF, IMAGE))).getType());

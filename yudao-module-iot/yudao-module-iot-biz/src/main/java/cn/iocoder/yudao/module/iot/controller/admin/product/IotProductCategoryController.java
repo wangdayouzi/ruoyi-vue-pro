@@ -1,6 +1,5 @@
 package cn.iocoder.yudao.module.iot.controller.admin.product;
 
-import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
@@ -16,7 +15,14 @@ import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
@@ -74,13 +80,13 @@ public class IotProductCategoryController {
     }
 
     @GetMapping("/simple-list")
-    @Operation(summary = "查询产品分类精简列表")
+    @Operation(summary = "查询产品分类精简列表", description = "包含启用和停用的分类，主要用于前端的下拉选项")
     @PreAuthorize("@ss.hasPermission('iot:product-category:query')")
     public CommonResult<List<IotProductCategoryRespVO>> getSimpleProductCategoryList() {
-        List<IotProductCategoryDO> list = productCategoryService.getProductCategoryListByStatus(
-                CommonStatusEnum.ENABLE.getStatus());
+        List<IotProductCategoryDO> list = productCategoryService.getProductCategoryListByStatus(null);
         return success(convertList(list, category ->
-                new IotProductCategoryRespVO().setId(category.getId()).setName(category.getName())));
+                new IotProductCategoryRespVO().setId(category.getId()).setName(category.getName())
+                        .setStatus(category.getStatus())));
     }
 
 }

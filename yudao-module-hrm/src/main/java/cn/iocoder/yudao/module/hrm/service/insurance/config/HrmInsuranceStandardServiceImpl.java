@@ -20,6 +20,7 @@ import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,14 +38,24 @@ import static cn.iocoder.yudao.module.hrm.dal.redis.RedisKeyConstants.INSURANCE_
  * @author 芋道源码
  */
 @Service
+@Validated
 @Slf4j
 public class HrmInsuranceStandardServiceImpl implements HrmInsuranceStandardService {
 
+    /**
+     * 查询地区社保类型的第三方接口地址
+     */
     private static final String INSURANCE_TYPE_URL =
             "https://user.1renshi.com/Home/GetSocialTypeAndHouseRange";
+    /**
+     * 查询社保缴费比例的第三方接口地址
+     */
     private static final String INSURANCE_SCALE_URL =
             "https://www.shebao100.cn/user/funbasequery";
 
+    /**
+     * 调用第三方接口的超时时间，单位：毫秒
+     */
     private static final int HTTP_TIMEOUT_MILLIS = 5000;
 
     /**
@@ -66,7 +77,7 @@ public class HrmInsuranceStandardServiceImpl implements HrmInsuranceStandardServ
                 .timeout(HTTP_TIMEOUT_MILLIS)
                 .execute()) {
             if (!response.isOk()) {
-                log.warn("[getStandardTypeList][areaId({}) cityName({}) 查询失败，响应状态码为 {}]",
+                log.warn("[getStandardTypeList][areaId({}) cityName({}) 查询失败，响应状态码({})]",
                         areaId, cityName, response.getStatus());
                 return Collections.emptyList();
             }
@@ -102,7 +113,7 @@ public class HrmInsuranceStandardServiceImpl implements HrmInsuranceStandardServ
                 .timeout(HTTP_TIMEOUT_MILLIS)
                 .execute()) {
             if (!response.isOk()) {
-                log.warn("[getStandardProjectList][areaId({}) cityName({}) typeCode({}) 查询失败，响应状态码为 {}]",
+                log.warn("[getStandardProjectList][areaId({}) cityName({}) typeCode({}) 查询失败，响应状态码({})]",
                         areaId, cityName, typeCode, response.getStatus());
                 return Collections.emptyList();
             }

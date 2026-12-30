@@ -6,7 +6,10 @@ import cn.iocoder.yudao.module.im.enums.friend.ImFriendAddSourceEnum;
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 
@@ -14,7 +17,7 @@ import java.time.LocalDateTime;
  * IM 好友关系 DO
  * <p>
  * 业务语义：
- * - 双向关系：A-B 互为好友会存 2 条记录（userId=A, friendUserId=B 和 userId=B, friendUserId=A）
+ * - 双向关系：A-B 互为好友会存 2 条记录（userId = A, friendUserId = B 和 userId=B, friendUserId=A）
  * - 状态管理：{@link #status} 使用 {@link CommonStatusEnum}，ENABLE=正常，DISABLE=已删除
  * - 免打扰：{@link #silent} 控制是否屏蔽来自该好友的通知
  * - 联系人置顶：{@link #pinned} 单边，影响联系人 / 会话排序

@@ -32,6 +32,7 @@ import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import cn.iocoder.yudao.module.system.enums.permission.RoleCodeEnum;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -328,7 +329,7 @@ public class PmsKnowledgeRecycleServiceImpl implements PmsKnowledgeRecycleServic
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void deleteContentRecycle(Long recordId, Long userId) {
+    public void deleteContentRecyclePermanently(Long recordId, Long userId) {
         // 1. 校验回收站记录存在
         PmsKnowledgeRecycleRecordDO record = validateRecycleRecordExists(recordId);
         validateRecycleType(record.getType());
@@ -675,7 +676,6 @@ public class PmsKnowledgeRecycleServiceImpl implements PmsKnowledgeRecycleServic
         // 1. 先删除依赖文档编号的分享和评论
         documentShareService.deleteDocumentShareListByDocumentIds(documentIds);
         documentCommentService.deleteDocumentCommentListByDocumentIds(documentIds);
-        documentService.deleteDocumentVersions(documentIds);
         // 2. 再删除文档主记录
         documentService.deleteDocumentList(documentIds);
     }
@@ -750,7 +750,8 @@ public class PmsKnowledgeRecycleServiceImpl implements PmsKnowledgeRecycleServic
      * @param id 回收站记录编号
      * @return 回收站记录
      */
-    private PmsKnowledgeRecycleRecordDO validateRecycleRecordExists(Long id) {
+    @VisibleForTesting
+    PmsKnowledgeRecycleRecordDO validateRecycleRecordExists(Long id) {
         PmsKnowledgeRecycleRecordDO record = recycleRecordMapper.selectById(id);
         if (record == null) {
             throw exception(KNOWLEDGE_RECYCLE_RECORD_NOT_EXISTS);
@@ -765,7 +766,8 @@ public class PmsKnowledgeRecycleServiceImpl implements PmsKnowledgeRecycleServic
      * @param userId 当前用户编号
      * @return 已校验的回收站记录
      */
-    private PmsKnowledgeRecycleRecordDO validateContentRecycleRecord(Long recordId, Long userId) {
+    @VisibleForTesting
+    PmsKnowledgeRecycleRecordDO validateContentRecycleRecord(Long recordId, Long userId) {
         PmsKnowledgeRecycleRecordDO record = validateRecycleRecordExists(recordId);
         if (PmsKnowledgeObjectTypeEnum.LIBRARY.getType().equals(record.getType())) {
             throw exception(KNOWLEDGE_RECYCLE_TYPE_INVALID);
@@ -818,7 +820,8 @@ public class PmsKnowledgeRecycleServiceImpl implements PmsKnowledgeRecycleServic
      * @param record 回收站记录
      * @param userId 当前用户编号
      */
-    private void validateRecycleContentDeletable(PmsKnowledgeRecycleRecordDO record, Long userId) {
+    @VisibleForTesting
+    void validateRecycleContentDeletable(PmsKnowledgeRecycleRecordDO record, Long userId) {
         // 1.1 先校验知识库可读
         libraryMemberService.validateLibraryReadable(record.getLibraryId(), userId);
 
@@ -844,7 +847,8 @@ public class PmsKnowledgeRecycleServiceImpl implements PmsKnowledgeRecycleServic
      * @param record 知识库回收站记录
      * @param userId 当前用户编号
      */
-    private void validateRecycledLibraryAdmin(PmsKnowledgeRecycleRecordDO record, Long userId) {
+    @VisibleForTesting
+    void validateRecycledLibraryAdmin(PmsKnowledgeRecycleRecordDO record, Long userId) {
         if (permissionApi.hasAnyRoles(userId, RoleCodeEnum.SUPER_ADMIN.getCode())) {
             return;
         }
@@ -889,7 +893,8 @@ public class PmsKnowledgeRecycleServiceImpl implements PmsKnowledgeRecycleServic
      *
      * @param type 回收站对象类型
      */
-    private void validateRecycleType(Integer type) {
+    @VisibleForTesting
+    void validateRecycleType(Integer type) {
         if (equalsAny(type, PmsKnowledgeObjectTypeEnum.LIBRARY.getType(),
                 PmsKnowledgeObjectTypeEnum.FOLDER.getType(), PmsKnowledgeObjectTypeEnum.DOCUMENT.getType(),
                 PmsKnowledgeObjectTypeEnum.FILE.getType())) {

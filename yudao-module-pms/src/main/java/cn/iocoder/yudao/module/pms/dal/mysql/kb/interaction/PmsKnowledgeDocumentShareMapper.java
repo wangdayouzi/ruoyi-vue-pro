@@ -17,24 +17,23 @@ import java.util.Collection;
 public interface PmsKnowledgeDocumentShareMapper extends BaseMapperX<PmsKnowledgeDocumentShareDO> {
 
     default PmsKnowledgeDocumentShareDO selectByDocumentId(Long documentId) {
-        return selectOne(new LambdaQueryWrapperX<PmsKnowledgeDocumentShareDO>()
-                .eq(PmsKnowledgeDocumentShareDO::getDocumentId, documentId));
+        return selectOne(PmsKnowledgeDocumentShareDO::getDocumentId, documentId);
     }
 
     default PmsKnowledgeDocumentShareDO selectByToken(String token) {
-        return selectOne(new LambdaQueryWrapperX<PmsKnowledgeDocumentShareDO>()
-                .eq(PmsKnowledgeDocumentShareDO::getToken, token));
+        return selectOne(PmsKnowledgeDocumentShareDO::getToken, token);
     }
 
+    /**
+     * 重新开启分享：按更新对象写入新的令牌、成员和状态，并清空关闭人和关闭时间
+     *
+     * @param updateObj 更新对象，必须带编号
+     * @return 影响行数
+     */
     default int updateReopenedById(PmsKnowledgeDocumentShareDO updateObj) {
-        // Wrapper 与实体同时设置同一列会生成重复赋值，PostgreSQL 会直接拒绝。
-        int updated = updateById(updateObj);
-        if (updated == 0) return 0;
-        return update(null, new LambdaUpdateWrapper<PmsKnowledgeDocumentShareDO>()
+        return update(updateObj, new LambdaUpdateWrapper<PmsKnowledgeDocumentShareDO>()
                 .set(PmsKnowledgeDocumentShareDO::getCloseUserId, null)
                 .set(PmsKnowledgeDocumentShareDO::getCloseTime, null)
-                .set(updateObj.getExpireTime() == null, PmsKnowledgeDocumentShareDO::getExpireTime, null)
-                .set(updateObj.getAccessCodeHash() == null, PmsKnowledgeDocumentShareDO::getAccessCodeHash, null)
                 .eq(PmsKnowledgeDocumentShareDO::getId, updateObj.getId()));
     }
 

@@ -17,7 +17,14 @@ import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
@@ -82,9 +89,16 @@ public class TenantPackageController {
         return success(BeanUtils.toBean(pageResult, TenantPackageRespVO.class));
     }
 
-    @GetMapping({"/get-simple-list", "simple-list"})
-    @Operation(summary = "查询租户套餐精简列表", description = "只包含被开启的租户套餐，主要用于前端的下拉选项")
+    @GetMapping("/simple-list")
+    @Operation(summary = "查询租户套餐精简列表", description = "包含启用和停用的租户套餐，主要用于前端的下拉选项")
     public CommonResult<List<TenantPackageSimpleRespVO>> getSimpleTenantPackageList() {
+        List<TenantPackageDO> list = tenantPackageService.getTenantPackageListByStatus(null);
+        return success(BeanUtils.toBean(list, TenantPackageSimpleRespVO.class));
+    }
+
+    @GetMapping("/get-simple-list")
+    @Operation(summary = "查询已启用的租户套餐精简列表", description = "兼容旧版管理端", deprecated = true)
+    public CommonResult<List<TenantPackageSimpleRespVO>> getEnabledTenantPackageList() {
         List<TenantPackageDO> list = tenantPackageService.getTenantPackageListByStatus(CommonStatusEnum.ENABLE.getStatus());
         return success(BeanUtils.toBean(list, TenantPackageSimpleRespVO.class));
     }

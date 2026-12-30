@@ -1,7 +1,6 @@
 package cn.iocoder.yudao.module.system.controller.admin.sms;
 
 import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
-import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
@@ -22,7 +21,15 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.util.List;
@@ -33,6 +40,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 @Tag(name = "管理后台 - 短信模板")
 @RestController
 @RequestMapping("/system/sms-template")
+@Validated
 public class SmsTemplateController {
 
     @Resource
@@ -90,11 +98,10 @@ public class SmsTemplateController {
         return success(BeanUtils.toBean(pageResult, SmsTemplateRespVO.class));
     }
 
-    @GetMapping({"/list-all-simple", "/simple-list"})
-    @Operation(summary = "查询短信模板精简列表", description = "只包含被开启的短信模板，主要用于前端的下拉选项")
+    @GetMapping("/simple-list")
+    @Operation(summary = "查询短信模板精简列表", description = "包含启用和停用的短信模板，主要用于前端的下拉选项")
     public CommonResult<List<SmsTemplateSimpleRespVO>> getSimpleSmsTemplateList() {
-        List<SmsTemplateDO> list = smsTemplateService.getSmsTemplateListByStatus(
-                CommonStatusEnum.ENABLE.getStatus());
+        List<SmsTemplateDO> list = smsTemplateService.getSmsTemplateListByStatus(null);
         return success(BeanUtils.toBean(list, SmsTemplateSimpleRespVO.class));
     }
 

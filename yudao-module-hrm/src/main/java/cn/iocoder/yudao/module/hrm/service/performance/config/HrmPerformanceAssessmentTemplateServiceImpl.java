@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.hrm.dal.mysql.performance.config.HrmPerformanceAs
 import cn.iocoder.yudao.module.hrm.enums.performance.plan.HrmPerformanceQuotaScoreTypeEnum;
 import cn.iocoder.yudao.module.hrm.util.HrmPerformanceUtils;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -40,7 +41,7 @@ public class HrmPerformanceAssessmentTemplateServiceImpl implements HrmPerforman
     private HrmPerformanceAssessmentTemplateMapper assessmentTemplateMapper;
 
     @Resource
-    @Lazy
+    @Lazy // 延迟，避免循环依赖报错
     private HrmPerformancePlanService performancePlanService;
 
     @Override
@@ -75,8 +76,7 @@ public class HrmPerformanceAssessmentTemplateServiceImpl implements HrmPerforman
         HrmPerformanceAssessmentTemplateDO template = BeanUtils.toBean(
                 updateReqVO, HrmPerformanceAssessmentTemplateDO.class)
                 .setId(null).setStatus(CommonStatusEnum.ENABLE.getStatus());
-        template.setCreator(oldTemplate.getCreator());
-        template.setCreateTime(oldTemplate.getCreateTime());
+        template.setCreator(oldTemplate.getCreator()).setCreateTime(oldTemplate.getCreateTime());
         normalizeAssessmentTemplate(template);
         assessmentTemplateMapper.insert(template);
     }
@@ -142,13 +142,14 @@ public class HrmPerformanceAssessmentTemplateServiceImpl implements HrmPerforman
     @Override
     public HrmPerformanceAssessmentTemplateDO validatePerformanceAssessmentTemplateEnabled(Long id) {
         HrmPerformanceAssessmentTemplateDO template = validatePerformanceAssessmentTemplateExists(id);
-        if (ObjectUtil.notEqual(template.getStatus(), CommonStatusEnum.ENABLE.getStatus())) {
+        if (CommonStatusEnum.isDisable(template.getStatus())) {
             throw exception(PERFORMANCE_ASSESSMENT_TEMPLATE_NOT_EXISTS);
         }
         return template;
     }
 
-    private void validateAssessmentTemplateNameUnique(Long id, String name) {
+    @VisibleForTesting
+    void validateAssessmentTemplateNameUnique(Long id, String name) {
         HrmPerformanceAssessmentTemplateDO template = assessmentTemplateMapper.selectByName(name);
         if (template != null && ObjectUtil.notEqual(template.getId(), id)) {
             throw exception(PERFORMANCE_ASSESSMENT_TEMPLATE_NAME_DUPLICATE);

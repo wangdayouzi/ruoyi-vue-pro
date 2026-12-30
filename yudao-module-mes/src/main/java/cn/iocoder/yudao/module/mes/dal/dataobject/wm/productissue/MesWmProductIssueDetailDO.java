@@ -9,7 +9,10 @@ import cn.iocoder.yudao.module.mes.dal.dataobject.wm.warehouse.MesWmWarehouseLoc
 import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 
@@ -30,7 +33,7 @@ public class MesWmProductIssueDetailDO extends BaseDO {
     @TableId
     private Long id;
     /**
-     * 领料单ID
+     * 领料单 ID
      *
      * 关联 {@link MesWmProductIssueDO#getId()}
      */

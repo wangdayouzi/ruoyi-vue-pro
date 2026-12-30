@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.report.framework.ajreport.core.excel;
 
+import cn.hutool.core.util.StrUtil;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONException;
@@ -25,7 +26,7 @@ public final class AjUniverSnapshotUtil {
     /**
      * 快照的 appVersion：前端外置运行时锁定的 Univer 版本
      */
-    public static final String APP_VERSION = "1.6.2";
+    public static final String APP_VERSION = "1.7.0";
     /**
      * 格式版本号，写在快照的 custom.ajFormat.version；结构不兼容时递增
      */
@@ -269,7 +270,7 @@ public final class AjUniverSnapshotUtil {
         if ("@".equals(fa) || (type != null && type == VALUE_TYPE_FORCE_STRING)) {
             return "s";
         }
-        if (fa == null || fa.isEmpty() || "General".equalsIgnoreCase(fa)) {
+        if (fa == null || fa.isEmpty() || StrUtil.equalsIgnoreCase("General", fa)) {
             return "g";
         }
         return isDatePattern(fa) ? "d" : "n";
@@ -368,7 +369,7 @@ public final class AjUniverSnapshotUtil {
         if (value instanceof Number) {
             return ((Number) value).intValue() == 1;
         }
-        return value != null && ("1".equals(value.toString().trim()) || "true".equalsIgnoreCase(value.toString().trim()));
+        return value != null && ("1".equals(value.toString().trim()) || StrUtil.equalsIgnoreCase("true", value.toString().trim()));
     }
 
     /**

@@ -4,7 +4,6 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.pms.controller.admin.kb.content.vo.folder.PmsKnowledgeFolderMoveReqVO;
-import cn.iocoder.yudao.module.infra.api.number.NumberRuleApi;
 import cn.iocoder.yudao.module.pms.controller.admin.kb.content.vo.folder.PmsKnowledgeFolderSaveReqVO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.kb.content.PmsKnowledgeDocumentDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.kb.content.PmsKnowledgeFolderDO;
@@ -16,6 +15,7 @@ import cn.iocoder.yudao.module.pms.service.kb.interaction.PmsKnowledgeViewRecord
 import cn.iocoder.yudao.module.pms.service.kb.library.PmsKnowledgeLibraryMemberService;
 import cn.iocoder.yudao.module.pms.service.kb.recycle.PmsKnowledgeRecycleService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,7 +30,6 @@ import java.util.Map;
 import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
 import static cn.iocoder.yudao.module.pms.enums.ErrorCodeConstants.KNOWLEDGE_FOLDER_MOVE_INVALID;
 import static cn.iocoder.yudao.module.pms.enums.ErrorCodeConstants.KNOWLEDGE_FOLDER_NOT_EXISTS;
@@ -64,8 +63,6 @@ public class PmsKnowledgeFolderServiceImpl implements PmsKnowledgeFolderService 
     @Resource
     @Lazy // 延迟加载，避免循环依赖
     private PmsKnowledgeRecycleService recycleService;
-    @Resource
-    private NumberRuleApi numberRuleApi;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -74,7 +71,6 @@ public class PmsKnowledgeFolderServiceImpl implements PmsKnowledgeFolderService 
         libraryMemberService.validateLibraryReadable(saveReqVO.getLibraryId(), userId);
         // 1.2 校验父文件夹存在
         PmsKnowledgeFolderDO parent = validateFolderParent(saveReqVO.getLibraryId(), saveReqVO.getParentId());
-        validateNumberRule(saveReqVO.getNumberRuleId(), parent);
         Long permissionId;
         if (parent == null) {
             // 1.3 根目录下校验知识库编辑权限
@@ -106,19 +102,10 @@ public class PmsKnowledgeFolderServiceImpl implements PmsKnowledgeFolderService 
         if (ObjUtil.notEqual(folder.getLibraryId(), saveReqVO.getLibraryId())) {
             throw exception(KNOWLEDGE_FOLDER_PARENT_INVALID);
         }
-        if (ObjUtil.notEqual(folder.getNumberRuleId(), saveReqVO.getNumberRuleId())) {
-            validateNumberRule(saveReqVO.getNumberRuleId(),
-                    folder.getParentId() == null || folder.getParentId() == 0L ? null : folderMapper.selectById(folder.getParentId()));
-        }
 
         // 2. 更新文件夹名称；目录位置通过移动接口维护
         folderMapper.updateById(BeanUtils.toBean(saveReqVO, PmsKnowledgeFolderDO.class)
                 .setId(folder.getId()).setLibraryId(null).setParentId(null));
-        if (saveReqVO.getNumberRuleId() == null) {
-            folderMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PmsKnowledgeFolderDO>()
-                    .eq(PmsKnowledgeFolderDO::getId, folder.getId())
-                    .set(PmsKnowledgeFolderDO::getNumberRuleId, null));
-        }
     }
 
     @Override
@@ -282,7 +269,8 @@ public class PmsKnowledgeFolderServiceImpl implements PmsKnowledgeFolderService 
      * @param id 文件夹编号
      * @return 文件夹
      */
-    private PmsKnowledgeFolderDO validateFolderExists(Long id) {
+    @VisibleForTesting
+    PmsKnowledgeFolderDO validateFolderExists(Long id) {
         PmsKnowledgeFolderDO folder = folderMapper.selectById(id);
         if (folder == null || PmsKnowledgeDocumentStatusEnum.RECYCLED.getStatus().equals(folder.getStatus())) {
             throw exception(KNOWLEDGE_FOLDER_NOT_EXISTS);
@@ -297,7 +285,8 @@ public class PmsKnowledgeFolderServiceImpl implements PmsKnowledgeFolderService 
      * @param parentId 父文件夹编号，为空或根节点时不校验
      * @return 父文件夹；放在知识库根目录时返回 null
      */
-    private PmsKnowledgeFolderDO validateFolderParent(Long libraryId, Long parentId) {
+    @VisibleForTesting
+    PmsKnowledgeFolderDO validateFolderParent(Long libraryId, Long parentId) {
         if (parentId == null || PmsKnowledgeFolderDO.PARENT_ID_ROOT.equals(parentId)) {
             return null;
         }
@@ -307,12 +296,6 @@ public class PmsKnowledgeFolderServiceImpl implements PmsKnowledgeFolderService 
             throw exception(KNOWLEDGE_FOLDER_PARENT_INVALID);
         }
         return parent;
-    }
-
-    private void validateNumberRule(Long ruleId, PmsKnowledgeFolderDO parent) {
-        if (ruleId == null) return;
-        if (parent != null) throw invalidParamException("只有一级主文件夹可覆盖编号规则");
-        if (numberRuleApi.findSharedRule(ruleId) == null) throw invalidParamException("编号规则不可选用");
     }
 
     /**

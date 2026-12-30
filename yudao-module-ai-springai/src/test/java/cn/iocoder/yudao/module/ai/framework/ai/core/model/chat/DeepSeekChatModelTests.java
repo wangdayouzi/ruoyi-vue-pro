@@ -26,8 +26,14 @@ import static cn.iocoder.yudao.module.ai.framework.ai.core.model.AiModelTestUtil
  */
 public class DeepSeekChatModelTests {
 
+    /**
+     * DeepSeek API Key，从环境变量读取
+     */
     private static final String API_KEY = SystemUtil.get("DEEPSEEK_API_KEY",
             "sk-xxxx");
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = SystemUtil.get("DEEPSEEK_MODEL",
             "deepseek-flash");
 
@@ -42,7 +48,7 @@ public class DeepSeekChatModelTests {
             .build();
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 DeepSeek API 密钥并访问外网，手动执行")
     public void testCall() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -57,7 +63,7 @@ public class DeepSeekChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 DeepSeek API 密钥并访问外网，手动执行")
     public void testStream() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -72,7 +78,7 @@ public class DeepSeekChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 DeepSeek API 密钥并访问外网，手动执行")
     public void testStream_thinking() {
         validateModelProvider(API_KEY);
         // 准备参数

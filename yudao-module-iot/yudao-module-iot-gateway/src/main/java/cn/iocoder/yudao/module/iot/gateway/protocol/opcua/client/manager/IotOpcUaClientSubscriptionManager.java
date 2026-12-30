@@ -184,7 +184,7 @@ public class IotOpcUaClientSubscriptionManager {
             });
             group.subscription = subscription;
             group.rebuild = false;
-            log.info("[reconcile][会话 {} 创建订阅组 interval={}ms，MonitoredItem {} 个]", session.getKey(),
+            log.info("[reconcile][会话({}) 创建订阅组 interval({}) ms，MonitoredItem 数量({})]", session.getKey(),
                     group.interval, items.size());
             execute(session, group, () -> {
                 if (old != null) {
@@ -224,7 +224,7 @@ public class IotOpcUaClientSubscriptionManager {
             return;
         }
         OpcUaSubscription subscription = group.subscription;
-        log.debug("[reconcile][会话 {} 订阅组 interval={}ms 删除 {} 个、新增 {} 个 MonitoredItem]", session.getKey(),
+        log.debug("[reconcile][会话({}) 订阅组 interval({}) ms 删除 MonitoredItem 数量({}) 新增数量({})]", session.getKey(),
                 group.interval, removed.size(), added.size());
         execute(session, group, () -> {
             subscription.removeMonitoredItems(removed);
@@ -267,19 +267,19 @@ public class IotOpcUaClientSubscriptionManager {
             }
             if (ar.failed() && session.getGeneration() != generation) {
                 // 旧代的失败（期间断线、重连过）：不给新代的订阅组标记重建、安排重试
-                log.debug("[execute][会话 {} 订阅组 interval={}ms 旧代的同步失败，忽略]", session.getKey(),
+                log.debug("[execute][会话({}) 订阅组 interval({}) ms 旧代的同步失败，忽略]", session.getKey(),
                         group.interval, ar.cause());
             } else if (ar.failed()) {
                 // 订阅级失败（创建 Subscription 失败、同步 MonitoredItem 服务级失败）：重建
                 group.rebuild = true;
-                log.warn("[execute][会话 {} 订阅组 interval={}ms 同步失败，稍后重建]", session.getKey(),
+                log.warn("[execute][会话({}) 订阅组 interval({}) ms 同步失败，稍后重建]", session.getKey(),
                         group.interval, ar.cause());
                 scheduleRetry(session, group);
             } else if (CollUtil.isNotEmpty(ar.result()) && session.getGeneration() == generation) {
                 // MonitoredItem 级失败（例如 NodeId 不存在）：只告警，不重试
                 for (String failure : ar.result()) {
                     if (session.warnOnce("monitored-item:" + failure)) {
-                        log.warn("[execute][会话 {} 订阅组 interval={}ms MonitoredItem 创建失败: {}]",
+                        log.warn("[execute][会话({}) 订阅组 interval({}) ms MonitoredItem 创建失败，原因({})]",
                                 session.getKey(), group.interval, failure);
                     }
                 }
@@ -450,11 +450,11 @@ public class IotOpcUaClientSubscriptionManager {
     void requestRebuild(IotOpcUaClientSession session, long generation, SubscriptionGroup group,
                         OpcUaSubscription subscription, String reason) {
         if (session.getGeneration() != generation || !isCurrent(session, group) || group.subscription != subscription) {
-            log.debug("[requestRebuild][会话 {} 订阅组 interval={}ms 的重建请求已过期，忽略: {}]", session.getKey(),
+            log.debug("[requestRebuild][会话({}) 订阅组 interval({}) ms 的重建请求已过期，忽略，原因({})]", session.getKey(),
                     group.interval, reason);
             return;
         }
-        log.warn("[requestRebuild][会话 {} 订阅组 interval={}ms 需要重建: {}]", session.getKey(), group.interval, reason);
+        log.warn("[requestRebuild][会话({}) 订阅组 interval({}) ms 需要重建，原因({})]", session.getKey(), group.interval, reason);
         group.rebuild = true;
         reconcile(session, group);
     }
@@ -467,7 +467,7 @@ public class IotOpcUaClientSubscriptionManager {
         // 1. 会话代数变化（回调后断线、重连过）、会话未激活、订阅组已重建：整批丢弃
         if (session.getGeneration() != generation || !session.isActive() || !isCurrent(session, group)
                 || group.subscription != subscription) {
-            log.debug("[handleData][会话 {} 订阅组 interval={}ms 的通知已过期，丢弃]", session.getKey(), group.interval);
+            log.debug("[handleData][会话({}) 订阅组 interval({}) ms 的通知已过期，丢弃]", session.getKey(), group.interval);
             return;
         }
         // 2. 按设备合并
@@ -498,7 +498,7 @@ public class IotOpcUaClientSubscriptionManager {
             session.getUpstreamQueue().submit(() -> {
                 upstreamHandler.handlePropertyPost(deviceConfig, properties);
                 return null;
-            }).onFailure(e -> log.warn("[handleData][设备 {} 属性上报无法提交，丢弃]", deviceId, e));
+            }).onFailure(e -> log.warn("[handleData][设备({}) 属性上报无法提交，丢弃]", deviceId, e));
         });
     }
 
@@ -538,6 +538,9 @@ public class IotOpcUaClientSubscriptionManager {
      */
     public static class SubscriptionGroup {
 
+        /**
+         * 订阅的发布间隔，单位：毫秒
+         */
         private final int interval;
         /**
          * 当前的 Milo Subscription；重建时换成新的对象，旧对象的回调据此丢弃
@@ -559,6 +562,9 @@ public class IotOpcUaClientSubscriptionManager {
          * 是否需要重建
          */
         private boolean rebuild;
+        /**
+         * 重试定时器编号
+         */
         private Long retryTimerId;
 
         SubscriptionGroup(Integer interval) {
@@ -602,8 +608,17 @@ public class IotOpcUaClientSubscriptionManager {
      */
     static class ItemBinding {
 
+        /**
+         * 设备编号
+         */
         private final Long deviceId;
+        /**
+         * 属性标识符
+         */
         private final String identifier;
+        /**
+         * 节点编号
+         */
         private final NodeId nodeId;
         /**
          * 创建（或最近一次确认未变化）时设备的配置版本
@@ -613,6 +628,9 @@ public class IotOpcUaClientSubscriptionManager {
          * 是否有效：点位移除、变化、订阅组重建后置为 false，之后的通知丢弃
          */
         private boolean active = true;
+        /**
+         * 监控项
+         */
         private OpcUaMonitoredItem monitoredItem;
 
         ItemBinding(Long deviceId, String identifier, NodeId nodeId, long epoch) {

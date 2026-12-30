@@ -76,7 +76,6 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
     public void testCreateProjectTemplate_nameDuplicate() {
         // mock 数据
         projectTemplateService.createProjectTemplate(buildProjectTemplateSaveReqVO("通用项目模板-重名"));
-
         // 准备参数
         PmsProjectTemplateSaveReqVO reqVO = buildProjectTemplateSaveReqVO("通用项目模板-重名");
 
@@ -90,7 +89,6 @@ public class PmsProjectTemplateServiceImplTest extends BaseDbUnitTest {
         // mock 数据
         Long templateId = projectTemplateService.createProjectTemplate(
                 buildProjectTemplateSaveReqVO("通用项目模板-修改前"));
-
         // 准备参数
         PmsProjectTemplateSaveReqVO reqVO = buildProjectTemplateSaveReqVO("通用项目模板-修改后")
                 .setId(templateId).setDescription("更新后的通用协作模板");

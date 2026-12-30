@@ -30,6 +30,7 @@ import cn.iocoder.yudao.module.hrm.service.insurance.config.HrmInsuranceSchemeSe
 import cn.iocoder.yudao.module.hrm.service.insurance.employee.HrmInsuranceEmployeeInfoService;
 import cn.iocoder.yudao.module.system.api.notify.NotifyMessageSendApi;
 import cn.iocoder.yudao.module.system.api.notify.dto.NotifySendSingleToUserReqDTO;
+import com.google.common.annotations.VisibleForTesting;
 import com.mzt.logapi.context.LogRecordContext;
 import com.mzt.logapi.starter.annotation.LogRecord;
 import jakarta.annotation.Resource;
@@ -103,8 +104,7 @@ public class HrmInsuranceMonthEmployeeRecordServiceImpl implements HrmInsuranceM
                 insuranceEmployeeInfoService.getInsuranceEmployeeInfoList(), info -> info,
                 info -> info.getSchemeId() != null);
         Set<Long> schemeIds = convertSet(insuranceEmployeeInfos, HrmInsuranceEmployeeInfoDO::getSchemeId);
-        Map<Long, HrmInsuranceSchemeDO> schemeMap = convertMap(
-                insuranceSchemeService.getSchemeListByIds(schemeIds), HrmInsuranceSchemeDO::getId);
+        Map<Long, HrmInsuranceSchemeDO> schemeMap = insuranceSchemeService.getSchemeMap(schemeIds);
         Map<Long, List<HrmInsuranceSchemeProjectDO>> schemeProjectMap =
                 insuranceSchemeService.getSchemeProjectListMap(schemeIds);
         Map<Long, HrmEmployeeDO> employeeMap = employeeService.getEmployeeMap(
@@ -154,8 +154,7 @@ public class HrmInsuranceMonthEmployeeRecordServiceImpl implements HrmInsuranceM
                 insuranceEmployeeInfoService.getInsuranceEmployeeInfoMap(reqVO.getEmployeeIds());
         Set<Long> schemeIds = convertSet(insuranceEmployeeInfoMap.values(),
                 HrmInsuranceEmployeeInfoDO::getSchemeId);
-        Map<Long, HrmInsuranceSchemeDO> schemeMap = convertMap(
-                insuranceSchemeService.getSchemeListByIds(schemeIds), HrmInsuranceSchemeDO::getId);
+        Map<Long, HrmInsuranceSchemeDO> schemeMap = insuranceSchemeService.getSchemeMap(schemeIds);
         Map<Long, List<HrmInsuranceSchemeProjectDO>> schemeProjectMap =
                 insuranceSchemeService.getSchemeProjectListMap(schemeIds);
 
@@ -316,7 +315,7 @@ public class HrmInsuranceMonthEmployeeRecordServiceImpl implements HrmInsuranceM
         Map<Long, HrmInsuranceEmployeeInfoDO> insuranceEmployeeInfoMap = insuranceEmployeeInfoService
                 .getInsuranceEmployeeInfoMap(convertSet(employees, HrmEmployeeDO::getId));
         Set<Long> schemeIds = convertSet(insuranceEmployeeInfoMap.values(), HrmInsuranceEmployeeInfoDO::getSchemeId);
-        Set<Long> validSchemeIds = convertSet(insuranceSchemeService.getSchemeListByIds(schemeIds),
+        Set<Long> validSchemeIds = convertSet(insuranceSchemeService.getSchemeList(schemeIds),
                 HrmInsuranceSchemeDO::getId);
 
         // 3. 筛选本月可参保员工
@@ -335,7 +334,8 @@ public class HrmInsuranceMonthEmployeeRecordServiceImpl implements HrmInsuranceM
         return convertMap(list, HrmInsuranceMonthEmployeeRecordDO::getEmployeeId);
     }
 
-    private HrmInsuranceMonthEmployeeRecordDO validateMonthEmployeeRecordExists(Long id) {
+    @VisibleForTesting
+    HrmInsuranceMonthEmployeeRecordDO validateMonthEmployeeRecordExists(Long id) {
         HrmInsuranceMonthEmployeeRecordDO employeeRecord = monthEmployeeRecordMapper.selectById(id);
         if (employeeRecord == null) {
             throw exception(INSURANCE_MONTH_EMP_RECORD_NOT_EXISTS);
@@ -343,7 +343,8 @@ public class HrmInsuranceMonthEmployeeRecordServiceImpl implements HrmInsuranceM
         return employeeRecord;
     }
 
-    private HrmInsuranceMonthEmployeeRecordDO validateMonthEmployeeRecordEditable(Long id) {
+    @VisibleForTesting
+    HrmInsuranceMonthEmployeeRecordDO validateMonthEmployeeRecordEditable(Long id) {
         // 1. 校验员工月记录存在
         HrmInsuranceMonthEmployeeRecordDO employeeRecord = validateMonthEmployeeRecordExists(id);
         // 2. 校验月表可编辑
@@ -385,6 +386,16 @@ public class HrmInsuranceMonthEmployeeRecordServiceImpl implements HrmInsuranceM
         return project;
     }
 
+    /**
+     * 根据更新请求构建员工月度参保项目，并重新计算请求涉及的项目金额
+     * <p>
+     * 未切换方案且已有月度快照时沿用快照，否则加载所选方案的项目；请求项目不能重复，且必须属于快照或所选方案
+     *
+     * @param employeeRecord 员工月度记录
+     * @param scheme 本次选择的参保方案
+     * @param projectUpdates 项目更新请求列表
+     * @return 参保项目列表，包含请求未涉及的项目
+     */
     private List<Project> buildProjectsFromUpdateReqVO(
             HrmInsuranceMonthEmployeeRecordDO employeeRecord, HrmInsuranceSchemeDO scheme,
             List<HrmInsuranceMonthEmployeeProjectUpdateReqVO> projectUpdates) {

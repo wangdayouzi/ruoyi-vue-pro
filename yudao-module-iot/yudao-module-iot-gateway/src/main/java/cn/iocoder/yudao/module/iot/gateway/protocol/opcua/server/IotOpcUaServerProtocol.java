@@ -68,6 +68,9 @@ import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.
 @Slf4j
 public class IotOpcUaServerProtocol implements IotProtocol {
 
+    /**
+     * 停止服务的超时时间，单位：毫秒
+     */
     private static final long STOP_TIMEOUT_MILLIS = 10000;
     /**
      * 用户名令牌策略：口令始终按 Basic256Sha256 加密（包括 None 安全通道）
@@ -139,7 +142,7 @@ public class IotOpcUaServerProtocol implements IotProtocol {
     @Override
     public synchronized void start() {
         if (running) {
-            log.warn("[start][IoT OPC UA Server 协议 {} 已经在运行中]", getId());
+            log.warn("[start][IoT OPC UA Server 协议({}) 已经在运行中]", getId());
             return;
         }
         try {
@@ -169,10 +172,10 @@ public class IotOpcUaServerProtocol implements IotProtocol {
                 this.subscriber = new PropertyPostSubscriber();
                 messageBus.register(subscriber);
             }
-            log.info("[start][IoT OPC UA Server 协议 {} 启动成功，端点: opc.tcp://{}:{}{}，serverId={}]", getId(),
+            log.info("[start][IoT OPC UA Server 协议({}) 启动成功，端点 hostname({}) port({}) path({}) serverId({})]", getId(),
                     serverConfig.getHostname(), properties.getPort(), normalizeBasePath(serverConfig.getPath()), serverId);
         } catch (Exception e) {
-            log.error("[start][IoT OPC UA Server 协议 {} 启动失败]", getId(), e);
+            log.error("[start][IoT OPC UA Server 协议({}) 启动失败]", getId(), e);
             stop0();
             throw e instanceof RuntimeException ? (RuntimeException) e : new IllegalStateException(e);
         }
@@ -195,7 +198,7 @@ public class IotOpcUaServerProtocol implements IotProtocol {
             try {
                 messageBus.unregister(subscriber);
             } catch (Exception e) {
-                log.warn("[stop][IoT OPC UA Server 协议 {} 取消订阅失败]", getId(), e);
+                log.warn("[stop0][IoT OPC UA Server 协议({}) 取消订阅失败]", getId(), e);
             }
             subscriber = null;
         }
@@ -207,19 +210,19 @@ public class IotOpcUaServerProtocol implements IotProtocol {
             try {
                 namespace.shutdown();
             } catch (Exception e) {
-                log.warn("[stop][IoT OPC UA Server 协议 {} 关闭命名空间失败]", getId(), e);
+                log.warn("[stop0][IoT OPC UA Server 协议({}) 关闭命名空间失败]", getId(), e);
             }
         }
         if (server != null) {
             try {
                 server.shutdown().get(STOP_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
             } catch (Exception e) {
-                log.warn("[stop][IoT OPC UA Server 协议 {} 关闭 Server 未完成]", getId(), e);
+                log.warn("[stop0][IoT OPC UA Server 协议({}) 关闭 Server 未完成]", getId(), e);
             }
         }
         certificateManager.close();
         identityValidator.clearSessions();
-        log.info("[stop][IoT OPC UA Server 协议 {} 已停止]", getId());
+        log.info("[stop0][IoT OPC UA Server 协议({}) 已停止]", getId());
     }
 
     /**
@@ -306,13 +309,13 @@ public class IotOpcUaServerProtocol implements IotProtocol {
         try {
             CommonResult<List<IotOpcUaServerConfigRespDTO>> result = deviceApi.getOpcUaServerConfigList();
             if (result == null || !result.isSuccess() || result.getData() == null) {
-                log.warn("[refreshConfig][获取 OPC UA Server 配置失败，保留当前配置: {}]", result != null ? result.getMsg() : null);
+                log.warn("[refreshConfig][获取 OPC UA Server 配置失败，保留当前配置，原因({})]", result != null ? result.getMsg() : null);
                 return;
             }
             List<IotOpcUaServerConfigRespDTO> configs = filterConfigs(result.getData());
             namespace.applyConfigs(configs);
             limits.update(configs);
-            log.debug("[refreshConfig][生效 OPC UA Server 配置 {} 个]", configs.size());
+            log.debug("[refreshConfig][生效 OPC UA Server 配置数量({})]", configs.size());
         } catch (Exception e) {
             log.error("[refreshConfig][刷新 OPC UA Server 配置失败]", e);
         }
@@ -385,8 +388,17 @@ public class IotOpcUaServerProtocol implements IotProtocol {
      */
     static class DynamicLimits implements OpcUaServerConfigLimits {
 
+        /**
+         * 服务端配置
+         */
         private final IotOpcUaServerConfig config;
+        /**
+         * 单个会话的最多订阅数
+         */
         private volatile int maxSubscriptionsPerSession;
+        /**
+         * 单个会话的最多监控项数
+         */
         private volatile int maxMonitoredItemsPerSession;
 
         DynamicLimits(IotOpcUaServerConfig config) {

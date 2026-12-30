@@ -39,7 +39,6 @@ import ${subSimpleClassName}Form from './${subSimpleClassName_strikeCases.get($s
 #end
 
 #if ($table.templateType == 11)
-const { t } = useI18n()
 const message = useMessage()
 #end
 const props = defineProps<{
@@ -62,7 +61,9 @@ const queryParams = reactive<PageParam>({
 /** 刷新列表 */
 async function handleRefresh() {
   const ${subJoinColumn.javaField} = props.${subJoinColumn.javaField}
-  if (!${subJoinColumn.javaField}) return
+  if (!${subJoinColumn.javaField}) {
+    return
+  }
   loading.value = true
   try {
 #if ($table.templateType == 11)
@@ -83,8 +84,9 @@ async function handleRefresh() {
 }
 
 #if ($table.templateType == 11)
-/** 新增或编辑${subTable.classComment} */
 const formRef = ref<InstanceType<typeof ${subSimpleClassName}Form>>()
+
+/** 新增或编辑${subTable.classComment} */
 function handleForm(id?: number) {
   if (!props.${subJoinColumn.javaField}) {
     message.error('请选择一个${table.classComment}')
@@ -99,15 +101,16 @@ async function handleDelete(id: number) {
     await message.delConfirm()
     // 发起删除
     await delete${subSimpleClassName}(id)
-    message.success(t('common.delSuccess'))
+    message.success('删除成功')
     // 刷新列表
     await handleRefresh()
   } catch {}
 }
 
 #if ($table.templateType == 11 && $deleteBatchEnable)
-/** 记录勾选的${subTable.classComment}编号 */
 const checkedIds = ref<number[]>([])
+
+/** 记录勾选的${subTable.classComment}编号 */
 function handleRowCheckboxChange(records: ${subSimpleClassName}[]) {
   checkedIds.value = records.map((item) => item.id!)
 }
@@ -119,7 +122,7 @@ async function handleDeleteBatch() {
     // 发起批量删除
     await delete${subSimpleClassName}List(checkedIds.value)
     checkedIds.value = []
-    message.success(t('common.delSuccess'))
+    message.success('删除成功')
     // 刷新列表
     await handleRefresh()
   } catch {}
@@ -150,16 +153,16 @@ onMounted(handleRefresh)
   <!-- 列表 -->
   <ContentWrap>
 #if ($table.templateType == 11)
-    <el-button
+    <ElButton
       type="primary"
       plain
       @click="handleForm()"
       v-hasPermi="['${permissionPrefix}:create']"
     >
       <Icon icon="ep:plus" class="mr-5px" /> 新增
-    </el-button>
+    </ElButton>
     #if ($deleteBatchEnable)
-      <el-button
+      <ElButton
           type="danger"
           plain
           :disabled="isEmpty(checkedIds)"
@@ -167,10 +170,10 @@ onMounted(handleRefresh)
           v-hasPermi="['${permissionPrefix}:delete']"
       >
         <Icon icon="ep:delete" class="mr-5px" /> 批量删除
-      </el-button>
+      </ElButton>
     #end
 #end
-    <el-table
+    <ElTable
         row-key="id"
         v-loading="loading"
         :data="list"
@@ -181,7 +184,7 @@ onMounted(handleRefresh)
         #end
     >
         #if ($table.templateType == 11 && $deleteBatchEnable)
-          <el-table-column type="selection" width="55" />
+          <ElTableColumn type="selection" width="55" />
         #end
       #foreach($column in $subColumns)
       #if ($column.listOperationResult)
@@ -191,7 +194,7 @@ onMounted(handleRefresh)
         #set ($comment=$column.columnComment)
         #if ( $column.id == $subJoinColumn.id) ## 特殊：忽略主子表的 join 字段，不用填写
         #elseif ($column.javaType == "LocalDateTime")## 时间类型
-      <el-table-column
+      <ElTableColumn
         label="${comment}"
         align="center"
         prop="${javaField}"
@@ -199,39 +202,39 @@ onMounted(handleRefresh)
         width="180px"
       />
         #elseif($column.dictType && "" != $column.dictType)## 数据字典
-      <el-table-column label="${comment}" align="center" prop="${javaField}">
+      <ElTableColumn label="${comment}" align="center" prop="${javaField}">
         <template #default="scope">
           <dict-tag :type="DICT_TYPE.$dictType.toUpperCase()" :value="scope.row.${column.javaField}" />
         </template>
-      </el-table-column>
+      </ElTableColumn>
         #else
-      <el-table-column label="${comment}" align="center" prop="${javaField}" />
+      <ElTableColumn label="${comment}" align="center" prop="${javaField}" />
         #end
       #end
     #end
     #if ($table.templateType == 11)
-      <el-table-column label="操作" align="center">
+      <ElTableColumn label="操作" align="center">
         <template #default="scope">
-          <el-button
+          <ElButton
             link
             type="primary"
             @click="handleForm(scope.row.id)"
             v-hasPermi="['${permissionPrefix}:update']"
           >
             编辑
-          </el-button>
-          <el-button
+          </ElButton>
+          <ElButton
             link
             type="danger"
             @click="handleDelete(scope.row.id)"
             v-hasPermi="['${permissionPrefix}:delete']"
           >
             删除
-          </el-button>
+          </ElButton>
         </template>
-      </el-table-column>
+      </ElTableColumn>
     #end
-    </el-table>
+    </ElTable>
     #if ($table.templateType == 11)
     <!-- 分页 -->
     <Pagination

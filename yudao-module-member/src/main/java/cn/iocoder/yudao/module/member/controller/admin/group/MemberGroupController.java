@@ -1,9 +1,14 @@
 package cn.iocoder.yudao.module.member.controller.admin.group;
 
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.module.member.controller.admin.group.vo.*;
-import cn.iocoder.yudao.module.member.convert.group.MemberGroupConvert;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.common.validation.InEnum;
+import cn.iocoder.yudao.module.member.controller.admin.group.vo.MemberGroupPageReqVO;
+import cn.iocoder.yudao.module.member.controller.admin.group.vo.MemberGroupRespVO;
+import cn.iocoder.yudao.module.member.controller.admin.group.vo.MemberGroupSaveReqVO;
+import cn.iocoder.yudao.module.member.controller.admin.group.vo.MemberGroupSimpleRespVO;
 import cn.iocoder.yudao.module.member.dal.dataobject.group.MemberGroupDO;
 import cn.iocoder.yudao.module.member.service.group.MemberGroupService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -11,7 +16,14 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
@@ -59,15 +71,16 @@ public class MemberGroupController {
     @PreAuthorize("@ss.hasPermission('member:group:query')")
     public CommonResult<MemberGroupRespVO> getGroup(@RequestParam("id") Long id) {
         MemberGroupDO group = groupService.getGroup(id);
-        return success(MemberGroupConvert.INSTANCE.convert(group));
+        return success(BeanUtils.toBean(group, MemberGroupRespVO.class));
     }
 
-    @GetMapping("/list-all-simple")
-    @Operation(summary = "查询用户分组精简列表", description = "只包含被开启的用户分组，主要用于前端的下拉选项")
-    public CommonResult<List<MemberGroupSimpleRespVO>> getSimpleGroupList() {
-        // 获得用户分组列表，只要开启状态的
-        List<MemberGroupDO> list = groupService.getEnableGroupList();
-        return success(MemberGroupConvert.INSTANCE.convertSimpleList(list));
+    @GetMapping("/simple-list")
+    @Operation(summary = "查询用户分组精简列表", description = "默认包含启用和停用的用户分组，可按状态筛选，主要用于前端的下拉选项")
+    @Parameter(name = "status", description = "状态，参见 CommonStatusEnum 枚举，不传时返回全部", example = "0")
+    public CommonResult<List<MemberGroupSimpleRespVO>> getSimpleGroupList(
+            @RequestParam(value = "status", required = false) @InEnum(CommonStatusEnum.class) Integer status) {
+        List<MemberGroupDO> list = groupService.getGroupListByStatus(status);
+        return success(BeanUtils.toBean(list, MemberGroupSimpleRespVO.class));
     }
 
     @GetMapping("/page")
@@ -75,7 +88,7 @@ public class MemberGroupController {
     @PreAuthorize("@ss.hasPermission('member:group:query')")
     public CommonResult<PageResult<MemberGroupRespVO>> getGroupPage(@Valid MemberGroupPageReqVO pageVO) {
         PageResult<MemberGroupDO> pageResult = groupService.getGroupPage(pageVO);
-        return success(MemberGroupConvert.INSTANCE.convertPage(pageResult));
+        return success(BeanUtils.toBean(pageResult, MemberGroupRespVO.class));
     }
 
 }

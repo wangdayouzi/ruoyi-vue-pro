@@ -30,7 +30,9 @@ import static cn.iocoder.yudao.framework.test.core.util.RandomUtils.randomPojo;
 import static cn.iocoder.yudao.module.fms.enums.ErrorCodeConstants.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -118,6 +120,10 @@ public class FmsAuxiliaryItemServiceImplTest extends BaseDbUnitTest {
         assertServiceException(() -> auxiliaryItemService.deleteAuxiliaryItemList(
                 1L, Collections.singletonList(auxiliaryItem.getId()), 10L),
                 AUXILIARY_ITEM_VOUCHER_TEMPLATE_IN_USE, 1L);
+        // 断言：辅助核算项目仍在，也没有清理辅助核算组合
+        assertNotNull(auxiliaryItemMapper.selectById(auxiliaryItem.getId()));
+        verify(auxiliaryCombinationService, never()).deleteAuxiliaryCombinationListByAuxiliaryItemIds(
+                anyLong(), anyCollection());
     }
 
     @Test
@@ -206,7 +212,7 @@ public class FmsAuxiliaryItemServiceImplTest extends BaseDbUnitTest {
 
     @Test
     public void testImportAuxiliaryItemList_inventory() {
-        // mock 数据
+        // mock 方法
         when(auxiliaryTypeService.validateAuxiliaryTypeList(eq(1L), anyCollection()))
                 .thenReturn(Collections.singletonList(new FmsAuxiliaryTypeDO()
                         .setId(16L).setAccountSetId(1L).setName("存货").setSystemPreset(true)
@@ -225,8 +231,6 @@ public class FmsAuxiliaryItemServiceImplTest extends BaseDbUnitTest {
         assertEquals("标准版", item.getSpecification());
         assertEquals("台", item.getUnit());
     }
-
-    // ========== 随机对象 ==========
 
     private void mockAuxiliaryType(Long accountSetId, Long auxiliaryTypeId) {
         when(auxiliaryTypeService.validateAuxiliaryTypeList(eq(accountSetId), anyCollection()))

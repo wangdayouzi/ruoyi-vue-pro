@@ -49,7 +49,12 @@ import cn.iocoder.yudao.module.trade.dal.mysql.order.TradeOrderItemMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.order.TradeOrderMapper;
 import cn.iocoder.yudao.module.trade.dal.redis.no.TradeNoRedisDAO;
 import cn.iocoder.yudao.module.trade.enums.delivery.DeliveryTypeEnum;
-import cn.iocoder.yudao.module.trade.enums.order.*;
+import cn.iocoder.yudao.module.trade.enums.order.TradeOrderCancelTypeEnum;
+import cn.iocoder.yudao.module.trade.enums.order.TradeOrderItemAfterSaleStatusEnum;
+import cn.iocoder.yudao.module.trade.enums.order.TradeOrderOperateTypeEnum;
+import cn.iocoder.yudao.module.trade.enums.order.TradeOrderRefundStatusEnum;
+import cn.iocoder.yudao.module.trade.enums.order.TradeOrderStatusEnum;
+import cn.iocoder.yudao.module.trade.enums.order.TradeOrderTypeEnum;
 import cn.iocoder.yudao.module.trade.framework.order.config.TradeOrderProperties;
 import cn.iocoder.yudao.module.trade.framework.order.core.annotations.TradeOrderLog;
 import cn.iocoder.yudao.module.trade.framework.order.core.utils.TradeOrderLogUtils;
@@ -65,12 +70,14 @@ import cn.iocoder.yudao.module.trade.service.price.bo.TradePriceCalculateRespBO;
 import cn.iocoder.yudao.module.trade.service.price.calculator.TradePriceCalculatorHelper;
 import jakarta.annotation.Resource;
 import jakarta.validation.constraints.NotNull;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -93,6 +100,7 @@ import static cn.iocoder.yudao.module.trade.enums.MessageTemplateConstants.WXA_O
  * @since 2022-08-26
  */
 @Service
+@Validated
 @Slf4j
 public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
 
@@ -218,20 +226,20 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
      */
     private TradeOrderDO buildTradeOrder(Long userId, AppTradeOrderCreateReqVO createReqVO,
                                          TradePriceCalculateRespBO calculateRespBO) {
-        TradeOrderDO order = TradeOrderConvert.INSTANCE.convert(userId, createReqVO, calculateRespBO);
-        order.setType(calculateRespBO.getType());
-        order.setNo(tradeNoRedisDAO.generate(TradeNoRedisDAO.TRADE_ORDER_NO_PREFIX));
-        order.setStatus(TradeOrderStatusEnum.UNPAID.getStatus());
-        order.setRefundStatus(TradeOrderRefundStatusEnum.NONE.getStatus());
-        order.setProductCount(getSumValue(calculateRespBO.getItems(), TradePriceCalculateRespBO.OrderItem::getCount, Integer::sum));
-        order.setUserIp(getClientIP()).setTerminal(getTerminal());
-        // 使用 + 赠送优惠券
-        order.setGiveCouponTemplateCounts(calculateRespBO.getGiveCouponTemplateCounts());
-        // 支付 + 退款信息
-        order.setAdjustPrice(0).setPayStatus(false);
-        order.setRefundStatus(TradeOrderRefundStatusEnum.NONE.getStatus()).setRefundPrice(0);
-        // 物流信息
-        order.setDeliveryType(createReqVO.getDeliveryType());
+        TradeOrderDO order = TradeOrderConvert.INSTANCE.convert(userId, createReqVO, calculateRespBO)
+                .setType(calculateRespBO.getType())
+                .setNo(tradeNoRedisDAO.generate(TradeNoRedisDAO.TRADE_ORDER_NO_PREFIX))
+                .setStatus(TradeOrderStatusEnum.UNPAID.getStatus())
+                .setRefundStatus(TradeOrderRefundStatusEnum.NONE.getStatus())
+                .setProductCount(getSumValue(calculateRespBO.getItems(), TradePriceCalculateRespBO.OrderItem::getCount, Integer::sum))
+                .setUserIp(getClientIP()).setTerminal(getTerminal())
+                // 使用 + 赠送优惠券
+                .setGiveCouponTemplateCounts(calculateRespBO.getGiveCouponTemplateCounts())
+                // 支付 + 退款信息
+                .setAdjustPrice(0).setPayStatus(false)
+                .setRefundStatus(TradeOrderRefundStatusEnum.NONE.getStatus()).setRefundPrice(0)
+                // 物流信息
+                .setDeliveryType(createReqVO.getDeliveryType());
         if (Objects.equals(createReqVO.getDeliveryType(), DeliveryTypeEnum.EXPRESS.getType())) {
             MemberAddressRespDTO address = addressApi.getAddress(createReqVO.getAddressId(), userId);
             Assert.notNull(address, "地址({}) 不能为空", createReqVO.getAddressId()); // 价格计算时，已经计算
@@ -318,7 +326,7 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
                 log.warn("[updateOrderPaid][order({}) 已支付，且支付单号相同({})，直接返回]", order, payOrderId);
                 return;
             }
-            log.error("[updateOrderPaid][order({}) 支付单不匹配({})，请进行处理！order 数据是：{}]",
+            log.error("[updateOrderPaid][order({}) 支付单不匹配({})，请进行处理！order 数据({})]",
                     id, payOrderId, JsonUtils.toJsonString(order));
             throw exception(ORDER_UPDATE_PAID_FAIL_PAY_ORDER_ID_ERROR);
         }
@@ -372,7 +380,8 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
      * @param payOrderId 支付订单编号
      * @return 支付订单
      */
-    private PayOrderRespDTO validatePayOrderPaid(TradeOrderDO order, Long payOrderId) {
+    @VisibleForTesting
+    PayOrderRespDTO validatePayOrderPaid(TradeOrderDO order, Long payOrderId) {
         // 1. 校验支付单是否存在
         PayOrderRespDTO payOrder = payOrderApi.getOrder(payOrderId);
         if (payOrder == null) {
@@ -382,19 +391,19 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
 
         // 2.1 校验支付单已支付
         if (!PayOrderStatusEnum.isSuccess(payOrder.getStatus())) {
-            log.error("[validatePayOrderPaid][order({}) payOrder({}) 未支付，请进行处理！payOrder 数据是：{}]",
+            log.error("[validatePayOrderPaid][order({}) payOrder({}) 未支付，请进行处理！payOrder 数据({})]",
                     order.getId(), payOrderId, JsonUtils.toJsonString(payOrder));
             throw exception(ORDER_UPDATE_PAID_FAIL_PAY_ORDER_STATUS_NOT_SUCCESS);
         }
         // 2.2 校验支付金额一致
         if (ObjectUtil.notEqual(payOrder.getPrice(), order.getPayPrice())) {
-            log.error("[validatePayOrderPaid][order({}) payOrder({}) 支付金额不匹配，请进行处理！order 数据是：{}，payOrder 数据是：{}]",
+            log.error("[validatePayOrderPaid][order({}) payOrder({}) 支付金额不匹配，请进行处理！order 数据({}) payOrder 数据({})]",
                     order.getId(), payOrderId, JsonUtils.toJsonString(order), JsonUtils.toJsonString(payOrder));
             throw exception(ORDER_UPDATE_PAID_FAIL_PAY_PRICE_NOT_MATCH);
         }
         // 2.3 校验支付订单匹配（二次）
         if (ObjectUtil.notEqual(payOrder.getMerchantOrderId(), order.getId().toString())) {
-            log.error("[validatePayOrderPaid][order({}) 支付单不匹配({})，请进行处理！payOrder 数据是：{}]",
+            log.error("[validatePayOrderPaid][order({}) 支付单不匹配({})，请进行处理！payOrder 数据({})]",
                     order.getId(), payOrderId, JsonUtils.toJsonString(payOrder));
             throw exception(ORDER_UPDATE_PAID_FAIL_PAY_ORDER_ID_ERROR);
         }
@@ -477,7 +486,8 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
      * @param id 交易订单编号
      * @return 交易订单
      */
-    private TradeOrderDO validateOrderDeliverable(Long id) {
+    @VisibleForTesting
+    TradeOrderDO validateOrderDeliverable(Long id) {
         TradeOrderDO order = validateOrderExists(id);
         // 1.1 校验订单状态：仅待发货、已发货（修改物流信息）可发货，见 https://github.com/YunaiV/ruoyi-vue-pro/issues/1310
         if (!TradeOrderStatusEnum.isUndelivered(order.getStatus())
@@ -500,8 +510,9 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
      * @param id 交易订单编号
      * @return 交易订单
      */
+    @VisibleForTesting
     @NotNull
-    private TradeOrderDO validateOrderExists(Long id) {
+    TradeOrderDO validateOrderExists(Long id) {
         // 校验订单是否存在
         TradeOrderDO order = tradeOrderMapper.selectById(id);
         if (order == null) {
@@ -586,7 +597,8 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
      * @param id     交易订单编号
      * @return 交易订单
      */
-    private TradeOrderDO validateOrderReceivable(Long userId, Long id) {
+    @VisibleForTesting
+    TradeOrderDO validateOrderReceivable(Long userId, Long id) {
         // 校验订单是否存在
         TradeOrderDO order = tradeOrderMapper.selectByIdAndUserId(id, userId);
         if (order == null) {
@@ -760,20 +772,38 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
     @Transactional(rollbackFor = Exception.class)
     @TradeOrderLog(operateType = TradeOrderOperateTypeEnum.MEMBER_DELETE)
     public void deleteOrder(Long userId, Long id) {
-        // 1.1 校验存在
-        TradeOrderDO order = tradeOrderMapper.selectByIdAndUserId(id, userId);
-        if (order == null) {
-            throw exception(ORDER_NOT_FOUND);
-        }
-        // 1.2 校验状态
-        if (ObjectUtil.notEqual(order.getStatus(), TradeOrderStatusEnum.CANCELED.getStatus())) {
-            throw exception(ORDER_DELETE_FAIL_STATUS_NOT_CANCEL);
-        }
+        // 1. 校验并获得交易订单（可删除）
+        TradeOrderDO order = validateOrderDeletable(userId, id);
+
         // 2. 删除订单
         tradeOrderMapper.deleteById(id);
 
         // 3. 记录日志
         TradeOrderLogUtils.setOrderInfo(order.getId(), order.getStatus(), order.getStatus());
+    }
+
+    /**
+     * 校验交易订单满足可删除的条件
+     * <p>
+     * 1. 交易订单属于该用户
+     * 2. 交易订单已取消
+     *
+     * @param userId 用户编号
+     * @param id     交易订单编号
+     * @return 交易订单
+     */
+    @VisibleForTesting
+    TradeOrderDO validateOrderDeletable(Long userId, Long id) {
+        // 校验订单是否存在
+        TradeOrderDO order = tradeOrderMapper.selectByIdAndUserId(id, userId);
+        if (order == null) {
+            throw exception(ORDER_NOT_FOUND);
+        }
+        // 校验订单是否已取消
+        if (ObjectUtil.notEqual(order.getStatus(), TradeOrderStatusEnum.CANCELED.getStatus())) {
+            throw exception(ORDER_DELETE_FAIL_STATUS_NOT_CANCEL);
+        }
+        return order;
     }
 
     @Override
@@ -858,11 +888,6 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
     @TradeOrderLog(operateType = TradeOrderOperateTypeEnum.ADMIN_PICK_UP_RECEIVE)
     public void pickUpOrderByAdmin(Long userId, String pickUpVerifyCode) {
         getSelf().pickUpOrder(userId, tradeOrderMapper.selectByPickUpVerifyCode(pickUpVerifyCode));
-    }
-
-    @Override
-    public TradeOrderDO getOrderByPickUpVerifyCode(String pickUpVerifyCode) {
-        return tradeOrderMapper.selectByPickUpVerifyCode(pickUpVerifyCode);
     }
 
     /**
@@ -978,22 +1003,10 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
     @Transactional(rollbackFor = Exception.class)
     @TradeOrderLog(operateType = TradeOrderOperateTypeEnum.MEMBER_COMMENT)
     public Long createOrderItemCommentByMember(Long userId, AppTradeOrderItemCommentCreateReqVO createReqVO) {
-        // 1.1 先通过订单项 ID，查询订单项是否存在
-        TradeOrderItemDO orderItem = tradeOrderItemMapper.selectByIdAndUserId(createReqVO.getOrderItemId(), userId);
-        if (orderItem == null) {
-            throw exception(ORDER_ITEM_NOT_FOUND);
-        }
-        // 1.2 校验订单相关状态
-        TradeOrderDO order = tradeOrderMapper.selectByIdAndUserId(orderItem.getOrderId(), userId);
-        if (order == null) {
-            throw exception(ORDER_NOT_FOUND);
-        }
-        if (ObjectUtil.notEqual(order.getStatus(), TradeOrderStatusEnum.COMPLETED.getStatus())) {
-            throw exception(ORDER_COMMENT_FAIL_STATUS_NOT_COMPLETED);
-        }
-        if (ObjectUtil.notEqual(order.getCommentStatus(), Boolean.FALSE)) {
-            throw exception(ORDER_COMMENT_STATUS_NOT_FALSE);
-        }
+        // 1.1 校验订单项存在
+        TradeOrderItemDO orderItem = validateOrderItemExists(userId, createReqVO.getOrderItemId());
+        // 1.2 校验并获得交易订单（可评价）
+        TradeOrderDO order = validateOrderCommentable(userId, orderItem.getOrderId());
 
         // 2. 创建评价
         Long commentId = createOrderItemComment0(orderItem, createReqVO);
@@ -1007,6 +1020,51 @@ public class TradeOrderUpdateServiceImpl implements TradeOrderUpdateService {
             TradeOrderLogUtils.setOrderInfo(order.getId(), order.getStatus(), order.getStatus());
         }
         return commentId;
+    }
+
+    /**
+     * 校验用户的交易订单项存在
+     *
+     * @param userId 用户编号
+     * @param id     交易订单项编号
+     * @return 交易订单项
+     */
+    @VisibleForTesting
+    TradeOrderItemDO validateOrderItemExists(Long userId, Long id) {
+        TradeOrderItemDO orderItem = tradeOrderItemMapper.selectByIdAndUserId(id, userId);
+        if (orderItem == null) {
+            throw exception(ORDER_ITEM_NOT_FOUND);
+        }
+        return orderItem;
+    }
+
+    /**
+     * 校验交易订单满足可评价的条件
+     * <p>
+     * 1. 交易订单属于该用户
+     * 2. 交易订单已完成
+     * 3. 交易订单未评价
+     *
+     * @param userId 用户编号
+     * @param id     交易订单编号
+     * @return 交易订单
+     */
+    @VisibleForTesting
+    TradeOrderDO validateOrderCommentable(Long userId, Long id) {
+        // 校验订单是否存在
+        TradeOrderDO order = tradeOrderMapper.selectByIdAndUserId(id, userId);
+        if (order == null) {
+            throw exception(ORDER_NOT_FOUND);
+        }
+        // 校验订单是否已完成
+        if (ObjectUtil.notEqual(order.getStatus(), TradeOrderStatusEnum.COMPLETED.getStatus())) {
+            throw exception(ORDER_COMMENT_FAIL_STATUS_NOT_COMPLETED);
+        }
+        // 校验订单是否未评价
+        if (ObjectUtil.notEqual(order.getCommentStatus(), Boolean.FALSE)) {
+            throw exception(ORDER_COMMENT_STATUS_NOT_FALSE);
+        }
+        return order;
     }
 
     @Override

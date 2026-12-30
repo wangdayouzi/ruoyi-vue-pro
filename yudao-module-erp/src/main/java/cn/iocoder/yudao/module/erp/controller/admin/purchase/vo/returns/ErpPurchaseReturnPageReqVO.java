@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.erp.controller.admin.purchase.vo.returns;
 
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -13,8 +14,17 @@ import static cn.iocoder.yudao.framework.common.util.date.DateUtils.FORMAT_YEAR_
 @Data
 public class ErpPurchaseReturnPageReqVO extends PageParam {
 
+    /**
+     * 退款状态：未退款
+     */
     public static final Integer REFUND_STATUS_NONE = 0;
+    /**
+     * 退款状态：部分退款
+     */
     public static final Integer REFUND_STATUS_PART = 1;
+    /**
+     * 退款状态：全部退款
+     */
     public static final Integer REFUND_STATUS_ALL = 2;
 
     @Schema(description = "采购单编号", example = "XS001")
@@ -25,6 +35,7 @@ public class ErpPurchaseReturnPageReqVO extends PageParam {
 
     @Schema(description = "退货时间")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "退货时间范围格式不正确")
     private LocalDateTime[] returnTime;
 
     @Schema(description = "备注", example = "你猜")
@@ -33,7 +44,7 @@ public class ErpPurchaseReturnPageReqVO extends PageParam {
     @Schema(description = "退货状态，参见 ErpAuditStatus 枚举", example = "10")
     private Integer status;
 
-    @Schema(description = "创建者")
+    @Schema(description = "创建者", example = "666")
     private String creator;
 
     @Schema(description = "产品编号", example = "1")

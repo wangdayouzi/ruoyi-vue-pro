@@ -100,7 +100,9 @@ async function getDetail() {
 #else
   const id = props.id
 #end
-  if (!id || deleting.value) return
+  if (!id || deleting.value) {
+    return
+  }
   try {
     toast.loading('加载中...')
     const [data#foreach ($subTable in $subTables)#set ($index = $foreach.count - 1), ${subClassNameVars.get($index)}Data#end] = await Promise.all([
@@ -117,7 +119,7 @@ async function getDetail() {
 #end
 #end
     ])
-    detailData.value = data
+    detailData.value = data ?? undefined
 #foreach ($subTable in $subTables)
 #set ($index = $foreach.count - 1)
 #set ($subClassNameVar = $subClassNameVars.get($index))
@@ -133,6 +135,11 @@ async function getDetail() {
   } finally {
     toast.close()
   }
+  // 等加载提示关闭后，再提示记录不存在并返回
+  if (!detailData.value) {
+    toast.warning('记录不存在或已删除')
+    delay(handleBack)
+  }
 }
 
 /** 编辑${table.classComment} */
@@ -142,7 +149,9 @@ function handleEdit() {
 #else
   const id = props.id
 #end
-  if (!id) return
+  if (!id) {
+    return
+  }
   uni.navigateTo({
     url: `/pages-${frontModuleName}/${frontBusinessName}/form/index?id=#[[${]]#id#[[}]]#`,
   })
@@ -155,7 +164,9 @@ async function handleDelete() {
 #else
   const id = props.id
 #end
-  if (!id) return
+  if (!id) {
+    return
+  }
   try {
     await dialog.confirm({ title: '提示', msg: '确定要删除该${table.classComment}吗？' })
   } catch {

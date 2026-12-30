@@ -38,6 +38,7 @@ import cn.iocoder.yudao.module.im.service.message.dto.ImGroupMessageSendDTO;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.annotation.Lazy;
@@ -46,7 +47,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -94,19 +101,9 @@ public class ImGroupServiceImpl implements ImGroupService {
                 ? new HashSet<>() : new HashSet<>(createReqVO.getMemberUserIds());
         initialMemberUserIds.remove(userId);
         // 1.2 校验初始成员都是创建者的好友
-        if (CollUtil.isNotEmpty(initialMemberUserIds)) {
-            List<ImFriendDO> friends = friendService.getActiveFriendList(userId, initialMemberUserIds);
-            Set<Long> friendUserIds = convertSet(friends, ImFriendDO::getFriendUserId);
-            Collection<Long> notFriendUserIds = CollUtil.subtract(initialMemberUserIds, friendUserIds);
-            if (CollUtil.isNotEmpty(notFriendUserIds)) {
-                throw exception(GROUP_INVITE_NOT_FRIEND, getUserNicknames(notFriendUserIds));
-            }
-        }
-        // 1.3 校验群人数上限（创建者 + 初始成员 ≤ 群成员上限）
-        int maxMember = imProperties.getGroup().getMaxMember();
-        if (initialMemberUserIds.size() + 1 > maxMember) {
-            throw exception(GROUP_MEMBER_EXCEED, maxMember);
-        }
+        validateInitialMemberFriends(userId, initialMemberUserIds);
+        // 1.3 校验群人数上限
+        validateInitialMemberCount(initialMemberUserIds);
 
         // 2.1 插入群记录
         ImGroupDO group = BeanUtils.toBean(createReqVO, ImGroupDO.class)
@@ -114,7 +111,7 @@ public class ImGroupServiceImpl implements ImGroupService {
         groupMapper.insert(group);
         // 2.2 创建者作为 OWNER 入群
         groupMemberService.addGroupMember(group.getId(), userId, ImGroupMemberRoleEnum.OWNER.getRole());
-        // 2.3 批量添加初始成员；标记 addSource=INVITE / inviter=创建者
+        // 2.3 批量添加初始成员；标记 addSource = INVITE / inviter = 创建者
         if (CollUtil.isNotEmpty(initialMemberUserIds)) {
             groupMemberService.addGroupMemberList(group.getId(), initialMemberUserIds,
                     ImGroupAddSourceEnum.INVITE.getSource(), userId);
@@ -125,6 +122,35 @@ public class ImGroupServiceImpl implements ImGroupService {
         groupMessageService.sendGroupMessage(userId, allMemberUserIds,
                 ImGroupMessageSendDTO.ofGroupCreate(group.getId(), userId, allMemberUserIds));
         return group;
+    }
+
+    /**
+     * 校验初始成员都是创建者的好友；没有初始成员时直接通过
+     */
+    @VisibleForTesting
+    void validateInitialMemberFriends(Long userId, Set<Long> initialMemberUserIds) {
+        if (CollUtil.isEmpty(initialMemberUserIds)) {
+            return;
+        }
+        List<ImFriendDO> friends = friendService.getActiveFriendList(userId, initialMemberUserIds);
+        Set<Long> friendUserIds = convertSet(friends, ImFriendDO::getFriendUserId);
+        Collection<Long> notFriendUserIds = CollUtil.subtract(initialMemberUserIds, friendUserIds);
+        if (CollUtil.isNotEmpty(notFriendUserIds)) {
+            throw exception(GROUP_INVITE_NOT_FRIEND, getUserNicknames(notFriendUserIds));
+        }
+    }
+
+    /**
+     * 校验建群人数上限：创建者 + 初始成员 ≤ 群成员上限
+     *
+     * @param initialMemberUserIds 初始成员用户编号，不含创建者
+     */
+    @VisibleForTesting
+    void validateInitialMemberCount(Set<Long> initialMemberUserIds) {
+        int maxMember = imProperties.getGroup().getMaxMember();
+        if (initialMemberUserIds.size() + 1 > maxMember) {
+            throw exception(GROUP_MEMBER_EXCEED, maxMember);
+        }
     }
 
     @Override
@@ -392,7 +418,8 @@ public class ImGroupServiceImpl implements ImGroupService {
     /**
      * 校验管理员变更目标都是当前群的有效成员（status=ENABLE）且非群主
      */
-    private void validateAdminTargets(Set<Long> targetUserIds, Map<Long, ImGroupMemberDO> targetMap) {
+    @VisibleForTesting
+    void validateAdminTargets(Set<Long> targetUserIds, Map<Long, ImGroupMemberDO> targetMap) {
         for (Long targetUserId : targetUserIds) {
             ImGroupMemberDO target = targetMap.get(targetUserId);
             if (target == null || CommonStatusEnum.isDisable(target.getStatus())) {
@@ -497,7 +524,8 @@ public class ImGroupServiceImpl implements ImGroupService {
     /**
      * 校验登录用户是群主或管理员，同时锁定群信息
      */
-    private ImGroupDO validateOwnerOrAdminAndGetGroupForUpdate(Long groupId, Long userId) {
+    @VisibleForTesting
+    ImGroupDO validateOwnerOrAdminAndGetGroupForUpdate(Long groupId, Long userId) {
         ImGroupDO group = validateGroupExistsForUpdate(groupId);
         ImGroupMemberDO member = groupMemberService.validateMemberInGroup(groupId, userId);
         if (!ImGroupMemberRoleEnum.isOwnerOrAdmin(member.getRole())) {
@@ -538,7 +566,8 @@ public class ImGroupServiceImpl implements ImGroupService {
     /**
      * 锁定群记录，并校验群存在、未封禁、未解散，且操作人是群主
      */
-    private ImGroupDO validateGroupOwnerForUpdate(Long groupId, Long userId) {
+    @VisibleForTesting
+    ImGroupDO validateGroupOwnerForUpdate(Long groupId, Long userId) {
         ImGroupDO group = validateGroupExistsForUpdate(groupId);
         if (ObjUtil.notEqual(group.getOwnerUserId(), userId)) {
             throw exception(GROUP_NOT_OWNER);
@@ -549,7 +578,8 @@ public class ImGroupServiceImpl implements ImGroupService {
     /**
      * 加行锁读取群记录（不走缓存），并校验群存在、未封禁、未解散
      */
-    private ImGroupDO validateGroupExistsForUpdate(Long groupId) {
+    @VisibleForTesting
+    ImGroupDO validateGroupExistsForUpdate(Long groupId) {
         ImGroupDO group = groupMapper.selectByIdForUpdate(groupId);
         if (group == null) {
             throw exception(GROUP_NOT_EXISTS);
@@ -566,7 +596,8 @@ public class ImGroupServiceImpl implements ImGroupService {
     /**
      * 校验群存在且未解散；不看封禁状态，供封禁后仍允许的解散操作使用
      */
-    private ImGroupDO validateGroupNotDissolved(Long id) {
+    @VisibleForTesting
+    ImGroupDO validateGroupNotDissolved(Long id) {
         ImGroupDO group = getSelf().getGroup(id);
         if (group == null) {
             throw exception(GROUP_NOT_EXISTS);
@@ -580,7 +611,8 @@ public class ImGroupServiceImpl implements ImGroupService {
     /**
      * 校验当前用户是群主或管理员，否则抛 GROUP_NOT_OWNER_OR_ADMIN
      */
-    private ImGroupMemberDO validateGroupOwnerOrAdmin(Long groupId, Long userId) {
+    @VisibleForTesting
+    ImGroupMemberDO validateGroupOwnerOrAdmin(Long groupId, Long userId) {
         validateGroupExists(groupId);
         ImGroupMemberDO member = groupMemberService.validateMemberInGroup(groupId, userId);
         if (!ImGroupMemberRoleEnum.isOwnerOrAdmin(member.getRole())) {
@@ -625,6 +657,7 @@ public class ImGroupServiceImpl implements ImGroupService {
 
     @Override
     @CacheEvict(cacheNames = GROUP, key = "#banReqVO.id")
+    @Transactional(rollbackFor = Exception.class)
     public void banGroup(Long operatorUserId, ImGroupManagerBanReqVO banReqVO) {
         // 1. 校验群存在且未解散
         ImGroupDO group = getSelf().getGroup(banReqVO.getId());
@@ -650,6 +683,7 @@ public class ImGroupServiceImpl implements ImGroupService {
 
     @Override
     @CacheEvict(cacheNames = GROUP, key = "#id")
+    @Transactional(rollbackFor = Exception.class)
     public void unbanGroup(Long operatorUserId, Long id) {
         // 1. 校验群存在
         if (getSelf().getGroup(id) == null) {
@@ -742,7 +776,8 @@ public class ImGroupServiceImpl implements ImGroupService {
     /**
      * 三档分层禁言权限校验
      */
-    private void validateMutePermission(ImGroupMemberDO operator, ImGroupMemberDO target) {
+    @VisibleForTesting
+    void validateMutePermission(ImGroupMemberDO operator, ImGroupMemberDO target) {
         // 普通成员不能禁言任何人
         if (!ImGroupMemberRoleEnum.isOwnerOrAdmin(operator.getRole())) {
             throw exception(GROUP_NOT_OWNER_OR_ADMIN);

@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.crm.controller.admin.customer.vo.customer;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.validation.InEnum;
 import cn.iocoder.yudao.module.crm.enums.common.CrmSceneTypeEnum;
+import cn.iocoder.yudao.module.crm.enums.customer.CrmCustomerLevelEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -33,6 +34,7 @@ public class CrmCustomerPageReqVO extends PageParam {
     private Integer industryId;
 
     @Schema(description = "客户等级，参见 CrmCustomerLevelEnum 枚举", example = "1")
+    @InEnum(CrmCustomerLevelEnum.class)
     private Integer level;
 
     @Schema(description = "客户来源，参见 crm_customer_source 字典", example = "1")
@@ -42,7 +44,7 @@ public class CrmCustomerPageReqVO extends PageParam {
     @InEnum(CrmSceneTypeEnum.class)
     private Integer sceneType;
 
-    @Schema(description = "是否为公海数据。为 null 则表示不是公海数据", requiredMode = Schema.RequiredMode.REQUIRED, example = "false")
+    @Schema(description = "是否为公海数据。为 null 则表示不是公海数据", example = "false")
     private Boolean pool;
 
     @Schema(description = "联系状态（backlog 查询条件）：1 - 今日需联系；2 - 已逾期；3 - 已联系", example = "1")

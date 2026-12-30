@@ -5,7 +5,6 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 
 @Schema(description = "管理后台 - PMS 知识库文档 Response VO")
 @Data
@@ -38,25 +37,13 @@ public class PmsKnowledgeDocumentRespVO {
     @Schema(description = "文档标题", requiredMode = Schema.RequiredMode.REQUIRED, example = "产品说明")
     private String title;
 
-    @Schema(description = "业务唯一编号")
-    private String documentCode;
-
-    @Schema(description = "最新有效性审阅结论")
-    private String reviewResult;
-
-    @Schema(description = "自定义属性当前值")
-    private Map<String, String> attributes;
-
-    @Schema(description = "跨知识库移动后保留的来源库属性（只读）")
-    private List<Map<String, Object>> carriedAttributes;
-
-    @Schema(description = "正文摘要")
+    @Schema(description = "正文摘要", example = "需求说明：支持手机号登录")
     private String contentSummary;
 
-    @Schema(description = "文档内容或文件地址")
+    @Schema(description = "文档内容或文件地址", example = "## 需求说明\n支持手机号登录")
     private String content;
 
-    @Schema(description = "文件预览地址（下载权限不足时仍可用于在线预览）")
+    @Schema(description = "文件预览地址（下载权限不足时仍可用于在线预览）", example = "https://www.iocoder.cn/pms/doc.pdf")
     private String previewUrl;
 
     @Schema(description = "文档类型，参见 PmsKnowledgeDocumentTypeEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "3")
@@ -67,8 +54,6 @@ public class PmsKnowledgeDocumentRespVO {
 
     @Schema(description = "文件大小，单位：字节", example = "102400")
     private Long fileSize;
-    @Schema(description = "当前内容版本号")
-    private Long versionNo;
 
     @Schema(description = "文档状态，参见 PmsKnowledgeDocumentStatusEnum 枚举", requiredMode = Schema.RequiredMode.REQUIRED, example = "1")
     private Integer status;
@@ -82,10 +67,10 @@ public class PmsKnowledgeDocumentRespVO {
     @Schema(description = "创建人姓名", example = "芋道")
     private String creatorUserName;
 
-    @Schema(description = "当前用户是否已关注")
+    @Schema(description = "当前用户是否已关注", example = "true")
     private Boolean favoriteStatus;
 
-    @Schema(description = "当前用户是否已点赞")
+    @Schema(description = "当前用户是否已点赞", example = "true")
     private Boolean likeStatus;
 
     @Schema(description = "点赞用户列表")
@@ -107,7 +92,7 @@ public class PmsKnowledgeDocumentRespVO {
         @Schema(description = "用户昵称", example = "芋道")
         private String nickname;
 
-        @Schema(description = "用户头像")
+        @Schema(description = "用户头像", example = "https://www.iocoder.cn/xx.png")
         private String avatar;
 
     }

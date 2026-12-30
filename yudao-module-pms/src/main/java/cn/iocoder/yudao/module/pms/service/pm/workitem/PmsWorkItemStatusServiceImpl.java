@@ -19,6 +19,7 @@ import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemStatusTypeEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemTypeEnum;
 import cn.iocoder.yudao.module.pms.service.pm.project.PmsProjectMemberService;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -440,7 +441,8 @@ public class PmsWorkItemStatusServiceImpl implements PmsWorkItemStatusService {
      *
      * @param project 项目
      */
-    private void validateActiveProject(PmsProjectDO project) {
+    @VisibleForTesting
+    void validateActiveProject(PmsProjectDO project) {
         if (ObjUtil.notEqual(PmsProjectStatusEnum.ACTIVE.getStatus(), project.getStatus())) {
             throw exception(PROJECT_STATUS_INVALID);
         }
@@ -452,7 +454,8 @@ public class PmsWorkItemStatusServiceImpl implements PmsWorkItemStatusService {
      * @param project 项目
      * @param workItemType 工作项类型
      */
-    private void validateWorkItemType(PmsProjectDO project, Integer workItemType) {
+    @VisibleForTesting
+    void validateWorkItemType(PmsProjectDO project, Integer workItemType) {
         boolean valid = PmsProjectTypeEnum.GENERAL.getType().equals(project.getType())
                 ? PmsWorkItemTypeEnum.TASK.getType().equals(workItemType)
                 : PmsWorkItemTypeEnum.valueOf(workItemType) != null;
@@ -469,7 +472,8 @@ public class PmsWorkItemStatusServiceImpl implements PmsWorkItemStatusService {
      * @param workItemType 工作项类型
      * @param name 状态名称
      */
-    private void validateStatusNameUnique(Long id, Long projectId, Integer workItemType, String name) {
+    @VisibleForTesting
+    void validateStatusNameUnique(Long id, Long projectId, Integer workItemType, String name) {
         PmsWorkItemStatusDO status = workItemStatusMapper
                 .selectByProjectIdAndWorkItemTypeAndName(projectId, workItemType, name);
         if (status != null && ObjUtil.notEqual(status.getId(), id)) {

@@ -9,6 +9,11 @@ import org.apache.ibatis.annotations.Mapper;
 
 import java.util.List;
 
+/**
+ * HRM 招聘渠道 Mapper
+ *
+ * @author 芋道源码
+ */
 @Mapper
 public interface HrmRecruitChannelMapper extends BaseMapperX<HrmRecruitChannelDO> {
 
@@ -22,7 +27,7 @@ public interface HrmRecruitChannelMapper extends BaseMapperX<HrmRecruitChannelDO
 
     default List<HrmRecruitChannelDO> selectListByStatus(Integer status) {
         return selectList(new LambdaQueryWrapperX<HrmRecruitChannelDO>()
-                .eq(HrmRecruitChannelDO::getStatus, status)
+                .eqIfPresent(HrmRecruitChannelDO::getStatus, status)
                 .orderByAsc(HrmRecruitChannelDO::getSort)
                 .orderByDesc(HrmRecruitChannelDO::getId));
     }

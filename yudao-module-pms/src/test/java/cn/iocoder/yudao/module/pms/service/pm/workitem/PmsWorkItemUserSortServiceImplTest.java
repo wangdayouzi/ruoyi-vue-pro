@@ -191,6 +191,7 @@ public class PmsWorkItemUserSortServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常
         assertServiceException(() -> workItemUserSortService.updateWorkItemUserSortList(999L,
                 Collections.singletonList(50L), 238L), PROJECT_NOT_EXISTS);
+        // 断言
         assertEquals(0L, workItemUserSortMapper.selectCount());
     }
 
@@ -204,6 +205,7 @@ public class PmsWorkItemUserSortServiceImplTest extends BaseDbUnitTest {
         // 调用，并断言异常
         assertServiceException(() -> workItemUserSortService.updateWorkItemUserSortList(project.getId(),
                 Collections.singletonList(50L), 238L), PROJECT_NOT_EXISTS);
+        // 断言
         assertEquals(0L, workItemUserSortMapper.selectCount());
     }
 

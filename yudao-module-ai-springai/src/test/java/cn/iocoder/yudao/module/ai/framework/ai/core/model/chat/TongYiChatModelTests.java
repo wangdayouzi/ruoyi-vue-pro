@@ -33,6 +33,9 @@ import static java.util.Arrays.asList;
  */
 public class TongYiChatModelTests {
 
+    /**
+     * DashScope API Key，从环境变量读取
+     */
     private static final String API_KEY = SystemUtil.get("DASHSCOPE_API_KEY",
             "sk-xxxx"); // 按需改成你的 DashScope API Key
 
@@ -51,7 +54,7 @@ public class TongYiChatModelTests {
             .build();
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 DashScope API 密钥并访问外网，手动执行")
     public void testCall() {
         // 准备参数
         List<Message> messages = new ArrayList<>();
@@ -66,7 +69,7 @@ public class TongYiChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 DashScope API 密钥并访问外网，手动执行")
     public void testStream() {
         // 准备参数
         List<Message> messages = new ArrayList<>();
@@ -83,7 +86,7 @@ public class TongYiChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 DashScope API 密钥并访问外网，手动执行")
     public void testStream_thinking() {
         // 准备参数
         List<Message> messages = new ArrayList<>();
@@ -104,7 +107,7 @@ public class TongYiChatModelTests {
     }
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 DashScope API 密钥并访问外网，手动执行")
     public void testRerank() {
         // 准备参数
         RerankModel rerankModel = new DashScopeRerankModel(

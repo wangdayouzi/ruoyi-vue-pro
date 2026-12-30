@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.pms.controller.admin.pm.workitem;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
@@ -62,6 +63,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import static cn.iocoder.yudao.framework.apilog.core.enums.OperateTypeEnum.EXPORT;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertListByFlatMap;
@@ -175,7 +177,7 @@ public class PmsWorkItemController {
     @Parameter(name = "id", description = "工作项编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('pms:pm:work-item:delete')")
     public CommonResult<Boolean> deleteWorkItem(@RequestParam("id") Long id) {
-        workItemService.deleteWorkItem(id, getLoginUserId());
+        workItemService.deleteWorkItemPermanently(id, getLoginUserId());
         return success(true);
     }
 
@@ -200,7 +202,8 @@ public class PmsWorkItemController {
     @GetMapping("/export-excel")
     @Operation(summary = "导出工作项 Excel")
     @PreAuthorize("@ss.hasPermission('pms:pm:work-item:export')")
-    public void exportWorkItemList(@Valid PmsWorkItemPageReqVO pageReqVO,
+    @ApiAccessLog(operateType = EXPORT)
+    public void exportWorkItemExcel(@Valid PmsWorkItemPageReqVO pageReqVO,
                                     HttpServletResponse response) throws IOException {
         pageReqVO.setPageSize(PageParam.PAGE_SIZE_NONE);
         List<PmsWorkItemDO> list = workItemService.getWorkItemList(pageReqVO, getLoginUserId());
@@ -214,7 +217,7 @@ public class PmsWorkItemController {
     @GetMapping("/get-import-template")
     @Operation(summary = "下载工作项导入模板")
     @PreAuthorize("@ss.hasPermission('pms:pm:work-item:import')")
-    public void getWorkItemImportTemplate(HttpServletResponse response) throws IOException {
+    public void importTemplate(HttpServletResponse response) throws IOException {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime deadline = now.plusDays(3);
         PmsWorkItemImportExcelVO example = PmsWorkItemImportExcelVO.builder()
@@ -235,7 +238,7 @@ public class PmsWorkItemController {
             @Parameter(name = "file", description = "Excel 文件", required = true)
     })
     @PreAuthorize("@ss.hasPermission('pms:pm:work-item:import')")
-    public CommonResult<PmsWorkItemImportRespVO> importWorkItemList(
+    public CommonResult<PmsWorkItemImportRespVO> importExcel(
             @RequestParam("projectId") Long projectId,
             @RequestParam("type") Integer workItemType,
             @RequestParam(defaultValue="false") boolean preview,

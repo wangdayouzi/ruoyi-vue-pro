@@ -6,6 +6,7 @@ import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemPriorityEnum;
 import cn.iocoder.yudao.module.pms.enums.pm.workitem.PmsWorkItemTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -42,6 +43,7 @@ public class PmsWorkbenchPageReqVO extends PageParam {
 
     @Schema(description = "截止时间范围")
     @DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND)
+    @Size(min = 2, max = 2, message = "截止时间范围格式不正确")
     private LocalDateTime[] endTime;
 
     @Pattern(regexp = "assigned|joined|created|review|today|overdue")

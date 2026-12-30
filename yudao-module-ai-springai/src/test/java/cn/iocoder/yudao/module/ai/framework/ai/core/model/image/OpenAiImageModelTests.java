@@ -18,6 +18,9 @@ import static cn.iocoder.yudao.module.ai.framework.ai.core.model.AiModelTestUtil
  */
 public class OpenAiImageModelTests {
 
+    /**
+     * OpenAI API Key，从环境变量读取
+     */
     private static final String API_KEY = SystemUtil.get("OPENAI_API_KEY", "sk-xxxx");
 
     private final OpenAiImageModel imageModel = new OpenAiImageModel(OpenAiImageOptions.builder()
@@ -26,7 +29,7 @@ public class OpenAiImageModelTests {
             .build());
 
     @Test
-    @Disabled
+    @Disabled("需要可用的 OpenAI 中转地址与密钥，会真实生成图片，手动执行")
     public void testCall() {
         validateModelProvider(API_KEY);
         // 准备参数
@@ -36,7 +39,7 @@ public class OpenAiImageModelTests {
                 .build();
         ImagePrompt prompt = new ImagePrompt("中国长城!", options);
 
-        // 方法调用
+        // 调用
         ImageResponse response = imageModel.call(prompt);
         // 打印结果
         System.out.println(response);

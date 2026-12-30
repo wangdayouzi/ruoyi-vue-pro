@@ -11,7 +11,11 @@ import cn.iocoder.yudao.module.ai.service.skill.AiSkillService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 技能只读工具 read_skill(name, path?)：不传 path 读取 SKILL.md 与文件列表，传 path 读取技能内的文本文件
@@ -39,6 +43,9 @@ public class AiSkillToolCallback implements AiToolCallback {
      */
     public static final int SKILL_PROMPT_MAX_LENGTH = 2000;
 
+    /**
+     * 入参 JSON Schema
+     */
     private static final String INPUT_SCHEMA = "{\n"
             + "  \"type\": \"object\",\n"
             + "  \"properties\": {\n"

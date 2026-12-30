@@ -21,7 +21,13 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class TongYiTextToSpeechModelTest {
 
+    /**
+     * 测试用的 API Key
+     */
     private static final String API_KEY = "sk-tongyi-test-key";
+    /**
+     * 测试用的模型标识
+     */
     private static final String MODEL = "qwen3-tts-flash";
 
     private static TongYiTextToSpeechModel createModel(SpeechMockServer server) {
@@ -174,9 +180,15 @@ public class TongYiTextToSpeechModelTest {
 
     @Test
     public void testConstructor_rejectUnlistedModel() {
+        // 调用，并断言异常
         assertThrows(IllegalArgumentException.class, () -> new TongYiTextToSpeechModel(null, API_KEY, "cosyvoice-v2"));
         assertThrows(IllegalArgumentException.class, () -> new TongYiTextToSpeechModel(null, API_KEY, "qwen-audio-3.1-tts-flash"));
         assertThrows(IllegalArgumentException.class, () -> new TongYiTextToSpeechModel(null, " ", MODEL));
+    }
+
+    @Test
+    public void testStream_unsupported() {
+        // 调用，并断言异常
         assertThrows(UnsupportedOperationException.class,
                 () -> new TongYiTextToSpeechModel(null, API_KEY, MODEL).stream(prompt("你好", "Cherry", null, null)).blockFirst());
     }

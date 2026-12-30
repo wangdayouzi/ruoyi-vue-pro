@@ -27,11 +27,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
 
 import jakarta.annotation.Resource;
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertSet;
@@ -44,6 +49,7 @@ import static cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString
  * @author 芋道源码
  */
 @Service
+@Validated
 @Slf4j
 public class PermissionServiceImpl implements PermissionService {
 
@@ -53,12 +59,15 @@ public class PermissionServiceImpl implements PermissionService {
     private UserRoleMapper userRoleMapper;
 
     @Resource
+    @Lazy // 延迟，避免循环依赖报错
     private RoleService roleService;
     @Resource
+    @Lazy // 延迟，避免循环依赖报错
     private MenuService menuService;
     @Resource
     private DeptService deptService;
     @Resource
+    @Lazy // 延迟，避免循环依赖报错
     private AdminUserService userService;
 
     @Override

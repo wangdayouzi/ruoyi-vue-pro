@@ -6,6 +6,7 @@ import cn.iocoder.yudao.module.hrm.dal.mysql.performance.assessment.HrmPerforman
 import cn.iocoder.yudao.module.hrm.enums.performance.assessment.HrmPerformanceAssessmentActionTypeEnum;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -17,6 +18,7 @@ import java.util.List;
  * @author 芋道源码
  */
 @Service
+@Validated
 public class HrmPerformanceAssessmentActionRecordServiceImpl
         implements HrmPerformanceAssessmentActionRecordService {
 
@@ -47,7 +49,7 @@ public class HrmPerformanceAssessmentActionRecordServiceImpl
         if (CollUtil.isEmpty(assessmentIds)) {
             return;
         }
-        assessmentActionRecordMapper.deleteByAssessmentIds(assessmentIds);
+        assessmentActionRecordMapper.deleteListByAssessmentIds(assessmentIds);
     }
 
 }

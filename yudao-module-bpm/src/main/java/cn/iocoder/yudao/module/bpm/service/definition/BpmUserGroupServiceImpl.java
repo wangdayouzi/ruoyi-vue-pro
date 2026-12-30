@@ -8,7 +8,9 @@ import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.group.BpmUserG
 import cn.iocoder.yudao.module.bpm.controller.admin.definition.vo.group.BpmUserGroupSaveReqVO;
 import cn.iocoder.yudao.module.bpm.dal.dataobject.definition.BpmUserGroupDO;
 import cn.iocoder.yudao.module.bpm.dal.mysql.definition.BpmUserGroupMapper;
+import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -33,8 +35,14 @@ public class BpmUserGroupServiceImpl implements BpmUserGroupService {
     @Resource
     private BpmUserGroupMapper userGroupMapper;
 
+    @Resource
+    private AdminUserApi adminUserApi;
+
     @Override
     public Long createUserGroup(BpmUserGroupSaveReqVO createReqVO) {
+        // 校验成员用户有效
+        adminUserApi.validateUserList(createReqVO.getUserIds());
+        // 插入
         BpmUserGroupDO userGroup = BeanUtils.toBean(createReqVO, BpmUserGroupDO.class);
         userGroupMapper.insert(userGroup);
         return userGroup.getId();
@@ -44,6 +52,8 @@ public class BpmUserGroupServiceImpl implements BpmUserGroupService {
     public void updateUserGroup(BpmUserGroupSaveReqVO updateReqVO) {
         // 校验存在
         validateUserGroupExists(updateReqVO.getId());
+        // 校验成员用户有效
+        adminUserApi.validateUserList(updateReqVO.getUserIds());
         // 更新
         BpmUserGroupDO updateObj = BeanUtils.toBean(updateReqVO, BpmUserGroupDO.class);
         userGroupMapper.updateById(updateObj);
@@ -57,7 +67,8 @@ public class BpmUserGroupServiceImpl implements BpmUserGroupService {
         userGroupMapper.deleteById(id);
     }
 
-    private void validateUserGroupExists(Long id) {
+    @VisibleForTesting
+    void validateUserGroupExists(Long id) {
         if (userGroupMapper.selectById(id) == null) {
             throw exception(USER_GROUP_NOT_EXISTS);
         }
@@ -98,7 +109,7 @@ public class BpmUserGroupServiceImpl implements BpmUserGroupService {
             if (userGroup == null) {
                 throw exception(USER_GROUP_NOT_EXISTS);
             }
-            if (!CommonStatusEnum.isEnable(userGroup.getStatus())) {
+            if (CommonStatusEnum.isDisable(userGroup.getStatus())) {
                 throw exception(USER_GROUP_IS_DISABLE, userGroup.getName());
             }
         });

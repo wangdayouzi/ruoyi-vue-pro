@@ -15,7 +15,11 @@ import cn.iocoder.yudao.module.trade.framework.delivery.core.client.dto.kdniao.K
 import cn.iocoder.yudao.module.trade.framework.delivery.core.client.dto.kdniao.KdNiaoExpressQueryRespDTO;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.*;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
@@ -37,6 +41,9 @@ import static cn.iocoder.yudao.module.trade.framework.delivery.core.client.conve
 @AllArgsConstructor
 public class KdNiaoExpressClient implements ExpressClient {
 
+    /**
+     * 实时查询物流的接口地址
+     */
     private static final String REAL_TIME_QUERY_URL = "https://api.kdniao.com/Ebusiness/EbusinessOrderHandle.aspx";
 
     private final RestTemplate restTemplate;

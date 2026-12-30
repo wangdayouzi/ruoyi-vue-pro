@@ -34,7 +34,7 @@ public class AiWriteDO extends BaseDO {
     /**
      * 用户编号
      *
-     * 关联 AdminUserDO 的 userId 字段
+     * 关联 AdminUserDO 的 id 字段
      */
     private Long userId;
 

@@ -8,7 +8,7 @@ import com.baomidou.mybatisplus.annotation.KeySequence;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import cn.iocoder.yudao.module.pms.dal.typehandler.PmsJsonTypeHandler;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -40,16 +40,12 @@ public class PmsKnowledgeDocumentShareDO extends BaseDO {
      *
      * 关联 {@link AdminUserDO#getId()}
      */
-    @TableField(typeHandler = PmsJsonTypeHandler.class)
+    @TableField(typeHandler = JacksonTypeHandler.class)
     private List<Long> shareUserIds;
     /**
      * 外部查看令牌
      */
     private String token;
-    /** 公开分享失效时间，空表示永久有效 */
-    private LocalDateTime expireTime;
-    /** 访问码的 BCrypt 摘要，绝不返回前端 */
-    private String accessCodeHash;
     /**
      * 分享状态
      *

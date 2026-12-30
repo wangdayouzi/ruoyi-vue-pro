@@ -27,7 +27,7 @@ public class SiliconFlowImageModelTests {
     );
 
     @Test
-    @Disabled
+    @Disabled("需要可用的硅基流动 API 密钥并访问外网，会真实生成图片，手动执行")
     public void testCall() {
         // 准备参数
         SiliconFlowImageOptions imageOptions = SiliconFlowImageOptions.builder()
@@ -35,7 +35,7 @@ public class SiliconFlowImageModelTests {
                 .build();
         ImagePrompt prompt = new ImagePrompt("万里长城", imageOptions);
 
-        // 方法调用
+        // 调用
         ImageResponse response = imageModel.call(prompt);
         // 打印结果
         System.out.println(response);

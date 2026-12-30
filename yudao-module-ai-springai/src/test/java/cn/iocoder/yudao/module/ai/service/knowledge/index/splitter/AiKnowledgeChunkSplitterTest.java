@@ -10,14 +10,13 @@ import cn.iocoder.yudao.module.ai.service.knowledge.index.bo.AiKnowledgeChunkSpl
 import cn.iocoder.yudao.module.ai.service.model.AiModelService;
 import cn.iocoder.yudao.framework.common.exception.ErrorCode;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.test.core.ut.BaseMockitoUnitTest;
 import com.google.common.collect.ImmutableList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -38,9 +37,8 @@ import static org.mockito.Mockito.*;
  *
  * @author 芋道源码
  */
-@ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
-public class AiKnowledgeChunkSplitterTest {
+public class AiKnowledgeChunkSplitterTest extends BaseMockitoUnitTest {
 
     private static final Long MODEL_ID = 9L;
     private static final String CONTENT = "第一行\n第二行\n第三行\n第四行\n第五行";
@@ -64,8 +62,6 @@ public class AiKnowledgeChunkSplitterTest {
     private static AiKnowledgeDocumentDO rule(Integer strategy) {
         return new AiKnowledgeDocumentDO().setChunkStrategy(strategy).setChunkMaxTokens(800).setUrl("https://x/a.txt");
     }
-
-    // ========== 联动校验 ==========
 
     @Test
     public void testValidate_defaultAuto_clearsIrrelevantFields() {
@@ -126,8 +122,6 @@ public class AiKnowledgeChunkSplitterTest {
         assertNull(rule.getChunkRegex());
     }
 
-    // ========== 分段 ==========
-
     @Test
     public void testSplit_auto_recordsSplitter() {
         AiKnowledgeChunkSplitRespBO result = chunkSplitter.split(rule(1), "一段普通的文本。\n\n另一段文本。");
@@ -175,8 +169,6 @@ public class AiKnowledgeChunkSplitterTest {
     public void testSplit_blankContent() {
         assertTrue(chunkSplitter.split(rule(1), "  ").getChunks().isEmpty());
     }
-
-    // ========== 智能 ==========
 
     @Test
     public void testSplit_smart_callsModelWithoutSnapshot() {

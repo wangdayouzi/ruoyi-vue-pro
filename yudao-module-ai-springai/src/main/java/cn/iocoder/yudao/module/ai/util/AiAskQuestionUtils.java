@@ -18,7 +18,13 @@ import org.springframework.ai.chat.messages.part.StreamingParts;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolCallPart;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -51,6 +57,9 @@ public class AiAskQuestionUtils {
      * 工具调用确认：已允许的工具保存的结果上限，超出时截断
      */
     public static final int CONFIRM_RESULT_MAX_LENGTH = 20000;
+    /**
+     * 工具调用确认：保存的结果被截断时追加的后缀
+     */
     private static final String CONFIRM_RESULT_TRUNCATED_SUFFIX = "\n…（结果过长，已截断）";
 
     /**
@@ -224,8 +233,17 @@ public class AiAskQuestionUtils {
      * 输出项类型：reasoning、正文、工具调用、工具结果
      */
     public static final String RESPONSES_ITEM_REASONING = "reasoning";
+    /**
+     * Responses 条目类型：文本
+     */
     public static final String RESPONSES_ITEM_TEXT = "text";
+    /**
+     * Responses 条目类型：工具调用
+     */
     public static final String RESPONSES_ITEM_TOOL_CALL = "tool_call";
+    /**
+     * Responses 条目类型：工具结果
+     */
     public static final String RESPONSES_ITEM_TOOL_RESULT = "tool_result";
 
     /**

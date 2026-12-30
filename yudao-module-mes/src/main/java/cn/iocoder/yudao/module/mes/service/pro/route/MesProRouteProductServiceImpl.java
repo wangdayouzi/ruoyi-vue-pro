@@ -6,6 +6,7 @@ import cn.iocoder.yudao.module.mes.controller.admin.pro.route.vo.product.MesProR
 import cn.iocoder.yudao.module.mes.dal.dataobject.pro.route.MesProRouteProductDO;
 import cn.iocoder.yudao.module.mes.dal.mysql.pro.route.MesProRouteProductMapper;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,11 +51,13 @@ public class MesProRouteProductServiceImpl implements MesProRouteProductService 
 
     @Override
     public void updateRouteProduct(MesProRouteProductSaveReqVO updateReqVO) {
-        // 1.0 已启用的工艺路线，不允许操作
-        routeService.validateRouteNotEnable(updateReqVO.getRouteId());
         // 1.1 校验存在
-        validateRouteProductExists(updateReqVO.getId());
-        // 1.2 校验产品唯一性
+        MesProRouteProductDO routeProduct = routeProductMapper.selectById(updateReqVO.getId());
+        validateRouteProductExists(routeProduct);
+        // 1.2 已启用的工艺路线，不允许操作
+        updateReqVO.setRouteId(routeProduct.getRouteId()); // 不允许更换工艺路线
+        routeService.validateRouteNotEnable(updateReqVO.getRouteId());
+        // 1.3 校验产品唯一性
         validateItemUnique(updateReqVO.getId(), updateReqVO.getItemId());
 
         // 2. 更新
@@ -78,18 +81,10 @@ public class MesProRouteProductServiceImpl implements MesProRouteProductService 
     }
 
     /**
-     * 校验工艺路线产品存在
-     */
-    private void validateRouteProductExists(Long id) {
-        if (routeProductMapper.selectById(id) == null) {
-            throw exception(PRO_ROUTE_PRODUCT_NOT_EXISTS);
-        }
-    }
-
-    /**
      * 校验已查出的工艺路线产品不为空
      */
-    private void validateRouteProductExists(MesProRouteProductDO routeProduct) {
+    @VisibleForTesting
+    void validateRouteProductExists(MesProRouteProductDO routeProduct) {
         if (routeProduct == null) {
             throw exception(PRO_ROUTE_PRODUCT_NOT_EXISTS);
         }
@@ -98,7 +93,8 @@ public class MesProRouteProductServiceImpl implements MesProRouteProductService 
     /**
      * 校验产品唯一：一个产品只能关联一条工艺路线
      */
-    private void validateItemUnique(Long id, Long itemId) {
+    @VisibleForTesting
+    void validateItemUnique(Long id, Long itemId) {
         MesProRouteProductDO existing = routeProductMapper.selectByItemId(itemId);
         if (existing == null) {
             return;

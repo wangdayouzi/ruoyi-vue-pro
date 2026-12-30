@@ -119,7 +119,7 @@ public class TradeDeliveryPriceCalculator implements TradePriceCalculator {
                 deliveryExpressTemplateService.getExpressTemplateMapByIdsAndArea(deliveryTemplateIds, address.getAreaId());
         // 2.2 计算配送费用
         if (CollUtil.isEmpty(expressTemplateMap)) {
-            log.error("[calculateExpress][找不到商品 templateIds {} areaId{} 对应的运费模板]", deliveryTemplateIds, address.getAreaId());
+            log.error("[calculateExpress][找不到商品 templateIds({}) areaId({}) 对应的运费模板]", deliveryTemplateIds, address.getAreaId());
             throw exception(PRICE_CALCULATE_DELIVERY_PRICE_TEMPLATE_NOT_FOUND);
         }
         calculateDeliveryPrice(selectedItem, expressTemplateMap, result);
@@ -193,7 +193,7 @@ public class TradeDeliveryPriceCalculator implements TradePriceCalculator {
             deliveryPrice = templateCharge.getStartPrice();
         } else {
             double remainWeight = totalChargeValue - templateCharge.getStartCount();
-            // 剩余重量/ 续件 = 续件的次数. 向上取整
+            // 剩余重量 / 续件 = 续件的次数，向上取整
             int extraNum = (int) Math.ceil(remainWeight / templateCharge.getExtraCount());
             int extraPrice = templateCharge.getExtraPrice() * extraNum;
             deliveryPrice = templateCharge.getStartPrice() + extraPrice;

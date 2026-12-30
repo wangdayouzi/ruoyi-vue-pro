@@ -79,6 +79,8 @@ public interface ErpProductService {
     /**
      * 按条码查询产品 VO 列表
      *
+     * 按条码原值匹配。存量数据可能重复，同一条码会返回多个产品
+     *
      * @param barCodes 产品条码数组
      * @return 产品 VO 列表
      */
@@ -92,16 +94,6 @@ public interface ErpProductService {
      */
     default Map<Long, ErpProductRespVO> getProductVOMap(Collection<Long> ids) {
         return convertMap(getProductVOList(ids), ErpProductRespVO::getId);
-    }
-
-    /**
-     * 查询指定条码的产品 VO Map
-     *
-     * @param barCodes 产品条码数组
-     * @return 产品 VO Map，key 为产品条码
-     */
-    default Map<String, ErpProductRespVO> getProductVOMapByBarCodes(Collection<String> barCodes) {
-        return convertMap(getProductVOListByBarCodes(barCodes), ErpProductRespVO::getBarCode);
     }
 
     /**
@@ -131,10 +123,10 @@ public interface ErpProductService {
     /**
      * 导入产品
      *
-     * @param list           Excel 数据
+     * @param importProducts Excel 数据
      * @param updateSupport 是否支持更新已存在的产品
      * @return 导入结果
      */
-    ErpImportRespVO importProductList(List<ErpProductImportExcelVO> list, boolean updateSupport);
+    ErpImportRespVO importProductList(List<ErpProductImportExcelVO> importProducts, boolean updateSupport);
 
 }

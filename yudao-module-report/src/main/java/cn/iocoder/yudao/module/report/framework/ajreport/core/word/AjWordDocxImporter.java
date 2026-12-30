@@ -10,7 +10,12 @@ import lombok.Data;
 import org.apache.poi.ooxml.POIXMLDocumentPart;
 import org.apache.poi.openxml4j.opc.PackageRelationship;
 import org.apache.poi.poifs.filesystem.FileMagic;
-import org.apache.poi.xwpf.usermodel.*;
+import org.apache.poi.xwpf.usermodel.XWPFAbstractNum;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFHeaderFooter;
+import org.apache.poi.xwpf.usermodel.XWPFNum;
+import org.apache.poi.xwpf.usermodel.XWPFPictureData;
+import org.apache.poi.xwpf.usermodel.XWPFStyles;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
@@ -19,7 +24,17 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
-import java.util.*;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.report.enums.ErrorCodeConstants.AJ_WORD_IMPORT_FAILED;
@@ -58,14 +73,41 @@ public final class AjWordDocxImporter {
     // OOXML 的 XML 命名空间：W 为 WordprocessingML 主体，R 为关系（图片、超链接引用），WP、A 为 DrawingML（图片），
     // W14 为 Word 2010 扩展（复选框内容控件），VML、OFFICE、WPS、DGM、CHART 只用来识别不保留的形状、文本框、SmartArt、图表（进清单）
     private static final String W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    /**
+     * 关系的命名空间
+     */
     private static final String R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    /**
+     * 文字处理绘图的命名空间
+     */
     private static final String WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+    /**
+     * DrawingML 主命名空间
+     */
     private static final String A = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    /**
+     * Word 2010 的命名空间
+     */
     private static final String W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
+    /**
+     * VML 的命名空间
+     */
     private static final String VML = "urn:schemas-microsoft-com:vml";
+    /**
+     * Office 的命名空间
+     */
     private static final String OFFICE = "urn:schemas-microsoft-com:office:office";
+    /**
+     * Word 2010 形状的命名空间
+     */
     private static final String WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+    /**
+     * SmartArt 图示的命名空间
+     */
     private static final String DGM = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+    /**
+     * 图表的命名空间
+     */
     private static final String CHART = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 
     /**
@@ -312,9 +354,21 @@ public final class AjWordDocxImporter {
      */
     private static final class ParagraphContext {
 
+        /**
+         * 正在写入的正文
+         */
         final AjWordDocBody body;
+        /**
+         * 段落所在的部件，用于查图片、超链接的关系
+         */
         final POIXMLDocumentPart part;
+        /**
+         * 段落样式编号
+         */
         final String styleId;
+        /**
+         * 段落样式
+         */
         final JSONObject paragraphStyle;
         /**
          * 列表：只挂在拆出的第一段上
@@ -684,13 +738,25 @@ public final class AjWordDocxImporter {
      */
     private static final class GridCell {
 
+        /**
+         * 单元格元素 w:tc
+         */
         Element tc;
+        /**
+         * 起始列，从 0 开始
+         */
         int column;
+        /**
+         * 跨列数
+         */
         int span = 1;
         /**
          * vMerge：restart 起始、continue 续格、null 不合并
          */
         String vMerge;
+        /**
+         * 跨行数
+         */
         int rowSpan = 1;
 
     }

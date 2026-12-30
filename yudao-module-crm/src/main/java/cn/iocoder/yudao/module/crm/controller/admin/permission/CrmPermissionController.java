@@ -25,7 +25,14 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -56,7 +63,7 @@ public class CrmPermissionController {
 
     @PostMapping("/create")
     @Operation(summary = "新增数据权限")
-    public CommonResult<Boolean> create(@Valid @RequestBody CrmPermissionSaveReqVO reqVO) {
+    public CommonResult<Boolean> createPermission(@Valid @RequestBody CrmPermissionSaveReqVO reqVO) {
         permissionService.createPermission(reqVO, getLoginUserId());
         return success(true);
     }
@@ -70,10 +77,10 @@ public class CrmPermissionController {
         return success(true);
     }
 
-    @DeleteMapping("/delete")
+    @DeleteMapping("/delete-list")
     @Operation(summary = "批量删除数据权限")
     @Parameter(name = "ids", description = "数据权限编号数组", required = true, example = "1024,2048")
-    public CommonResult<Boolean> deletePermission(@RequestParam("ids") Collection<Long> ids) {
+    public CommonResult<Boolean> deletePermissionList(@RequestParam("ids") Collection<Long> ids) {
         permissionService.deletePermissionList(ids, getLoginUserId());
         return success(true);
     }

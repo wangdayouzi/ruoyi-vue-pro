@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.hrm.dal.dataobject.employee.info.HrmEmployeeDO;
 import cn.iocoder.yudao.module.hrm.dal.dataobject.employee.employment.HrmEmployeeSalaryCardDO;
 import cn.iocoder.yudao.module.hrm.dal.mysql.employee.employment.HrmEmployeeSalaryCardMapper;
 import jakarta.annotation.Resource;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -22,6 +23,7 @@ import static cn.iocoder.yudao.module.hrm.enums.ErrorCodeConstants.EMPLOYEE_RESO
 import static cn.iocoder.yudao.module.hrm.enums.ErrorCodeConstants.EMPLOYEE_SALARY_CARD_NOT_EXISTS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -55,7 +57,6 @@ public class HrmEmployeeSalaryCardServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         Long id = salaryCardService.saveSalaryCard(reqVO);
-
         // 断言
         assertNotNull(id);
         assertPojoEquals(reqVO, salaryCardMapper.selectById(id), "id");
@@ -77,7 +78,6 @@ public class HrmEmployeeSalaryCardServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         Long id = salaryCardService.saveSalaryCard(reqVO);
-
         // 断言
         assertEquals(dbSalaryCard.getId(), id);
         assertPojoEquals(reqVO, salaryCardMapper.selectById(id), "id");
@@ -101,7 +101,6 @@ public class HrmEmployeeSalaryCardServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         Long id = salaryCardService.saveSalaryCard(reqVO);
-
         // 断言
         assertEquals(latestSalaryCard.getId(), id);
         assertPojoEquals(reqVO, salaryCardMapper.selectById(id), "id");
@@ -142,15 +141,20 @@ public class HrmEmployeeSalaryCardServiceImplTest extends BaseDbUnitTest {
         Long employeeId = randomLongId();
         HrmEmployeeSalaryCardDO salaryCard = randomSalaryCardDO(employeeId);
         salaryCardMapper.insert(salaryCard);
+        // mock 数据：其他员工的工资卡，不应被删除
+        HrmEmployeeSalaryCardDO otherSalaryCard = randomSalaryCardDO(randomLongId());
+        salaryCardMapper.insert(otherSalaryCard);
         // mock 方法
         when(employeeService.validateEmployeeExists(employeeId))
                 .thenReturn(randomPojo(HrmEmployeeDO.class, o -> o.setId(employeeId)));
 
         // 调用
         salaryCardService.deleteSalaryCardByEmployeeId(employeeId);
-
-        // 断言
-        assertEquals(0L, salaryCardMapper.selectCount());
+        // 断言：只删除目标员工的工资卡
+        assertNull(salaryCardMapper.selectById(salaryCard.getId()));
+        HrmEmployeeSalaryCardDO dbOtherSalaryCard = salaryCardMapper.selectById(otherSalaryCard.getId());
+        assertNotNull(dbOtherSalaryCard);
+        assertPojoEquals(otherSalaryCard, dbOtherSalaryCard);
         verify(employeeService).validateEmployeeExists(employeeId);
     }
 
@@ -178,8 +182,7 @@ public class HrmEmployeeSalaryCardServiceImplTest extends BaseDbUnitTest {
 
         // 调用
         Map<Long, HrmEmployeeSalaryCardDO> result = salaryCardService.getSalaryCardMap(
-                java.util.Arrays.asList(firstSalaryCard.getEmployeeId(), secondSalaryCard.getEmployeeId()));
-
+                Arrays.asList(firstSalaryCard.getEmployeeId(), secondSalaryCard.getEmployeeId()));
         // 断言
         assertEquals(2, result.size());
         assertEquals(firstSalaryCard.getId(), result.get(firstSalaryCard.getEmployeeId()).getId());
@@ -199,7 +202,6 @@ public class HrmEmployeeSalaryCardServiceImplTest extends BaseDbUnitTest {
         // 调用
         Map<Long, HrmEmployeeSalaryCardDO> result = salaryCardService.getSalaryCardMap(
                 Collections.singletonList(employeeId));
-
         // 断言
         assertEquals(1, result.size());
         assertEquals(latestSalaryCard.getId(), result.get(employeeId).getId());

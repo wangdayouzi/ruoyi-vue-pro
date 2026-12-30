@@ -25,6 +25,7 @@ import cn.iocoder.yudao.module.im.service.websocket.notification.group.GroupRequ
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import jakarta.annotation.Resource;
+import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DuplicateKeyException;
@@ -33,7 +34,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.convertList;
@@ -76,7 +82,7 @@ public class ImGroupRequestServiceImpl implements ImGroupRequestService {
         ImGroupDO group = groupService.validateGroupExists(groupId);
         // 1.2 校验未在群中
         ImGroupMemberDO member = groupMemberService.getGroupMember(groupId, userId);
-        if (member != null && !CommonStatusEnum.isDisable(member.getStatus())) {
+        if (member != null && CommonStatusEnum.isEnable(member.getStatus())) {
             throw exception(GROUP_REQUEST_ALREADY_MEMBER);
         }
 
@@ -84,7 +90,7 @@ public class ImGroupRequestServiceImpl implements ImGroupRequestService {
         if (!Boolean.TRUE.equals(group.getJoinApproval())) {
             // 入群前校验人数上限
             groupService.validateMemberCountLimit(groupId, 1);
-            // 写群成员；addSource 来自前端入口（搜索 / 二维码 / 分享链接），inviterUserId=null（主动申请）
+            // 写群成员；addSource 来自前端入口（搜索 / 二维码 / 分享链接），inviterUserId = null（主动申请）
             groupMemberService.addGroupMember(groupId, userId,
                     ImGroupMemberRoleEnum.NORMAL.getRole(), reqVO.getAddSource(), null);
             // 推 1510 给全员；payload 含进群者 + 来源，前端按 entrantUserId 局部插入新成员
@@ -361,7 +367,8 @@ public class ImGroupRequestServiceImpl implements ImGroupRequestService {
     /**
      * 校验申请可被「当前用户」处理：申请存在 + 未处理 + 操作人是群主 / 管理员
      */
-    private ImGroupRequestDO validateRequestForHandle(Long userId, Long requestId) {
+    @VisibleForTesting
+    ImGroupRequestDO validateRequestForHandle(Long userId, Long requestId) {
         ImGroupRequestDO request = groupRequestMapper.selectById(requestId);
         if (request == null) {
             throw exception(GROUP_REQUEST_NOT_EXISTS);
