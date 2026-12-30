@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.system.dal.dataobject.permission.RoleDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.enums.logger.LoginLogTypeEnum;
 import cn.iocoder.yudao.module.system.enums.permission.MenuTypeEnum;
+import cn.iocoder.yudao.module.system.enums.permission.RoleCodeEnum;
 import cn.iocoder.yudao.module.system.service.auth.AdminAuthQrcodeService;
 import cn.iocoder.yudao.module.system.service.auth.AdminAuthService;
 import cn.iocoder.yudao.module.system.service.oauth2.DingTalkOAuthService;
@@ -279,9 +280,13 @@ public class AuthController {
      * @return 权限信息
      */
     private AuthPermissionInfoRespVO buildPermissionInfo(AdminUserDO user, List<RoleDO> roleList, List<MenuDO> menuList) {
+        Set<String> roleCodes = convertSet(roleList, RoleDO::getCode);
+        AuthPermissionInfoRespVO.UserVO userVO = BeanUtils.toBean(user, AuthPermissionInfoRespVO.UserVO.class);
+        userVO.setRequireEmailBinding(securityProperties.isRequireEmailBinding()
+                && !roleCodes.contains(RoleCodeEnum.SUPER_ADMIN.getCode()));
         return AuthPermissionInfoRespVO.builder()
-                .user(BeanUtils.toBean(user, AuthPermissionInfoRespVO.UserVO.class))
-                .roles(convertSet(roleList, RoleDO::getCode))
+                .user(userVO)
+                .roles(roleCodes)
                 // 权限标识信息
                 .permissions(convertSet(menuList, MenuDO::getPermission))
                 // 菜单树

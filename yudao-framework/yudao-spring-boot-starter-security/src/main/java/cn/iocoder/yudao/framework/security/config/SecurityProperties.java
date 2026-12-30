@@ -45,6 +45,11 @@ public class SecurityProperties {
     private List<String> permitAllUrls = Collections.emptyList();
 
     /**
+     * 管理后台是否要求非超级管理员绑定邮箱
+     */
+    private boolean requireEmailBinding = true;
+
+    /**
      * PasswordEncoder 加密复杂度，越高开销越大
      */
     private Integer passwordEncoderLength = 4;

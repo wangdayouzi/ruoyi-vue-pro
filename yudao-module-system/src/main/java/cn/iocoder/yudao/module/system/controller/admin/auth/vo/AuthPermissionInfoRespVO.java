@@ -53,6 +53,9 @@ public class AuthPermissionInfoRespVO {
         @Schema(description = "用户邮箱", example = "yudao@iocoder.cn")
         private String email;
 
+        @Schema(description = "当前账号是否必须绑定邮箱，与是否已填写邮箱无关", requiredMode = Schema.RequiredMode.REQUIRED)
+        private boolean requireEmailBinding;
+
     }
 
     @Schema(description = "管理后台 - 登录用户的菜单信息 Response VO")
