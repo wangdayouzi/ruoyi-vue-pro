@@ -20,6 +20,12 @@ public class MailLogRespVO {
     @Schema(description = "用户类型，参见 UserTypeEnum 枚举", example = "2")
     private Byte userType;
 
+    @Schema(description = "接收用户姓名", example = "张三")
+    private String userNickname;
+
+    @Schema(description = "接收用户工号", example = "XN001")
+    private String employeeNo;
+
     @Schema(description = "接收邮箱地址", requiredMode = Schema.RequiredMode.REQUIRED, example = "user1@example.com, user2@example.com")
     private List<String> toMails;
 
