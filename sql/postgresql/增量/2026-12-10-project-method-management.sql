@@ -521,7 +521,7 @@ BEGIN
                    || '<tr><th>BAS 项目号</th><td>{basNo}</td></tr>'
                    || '<tr><th>变更事项</th><td>{action}</td></tr></table>'
                    || '<p>请登录芋道，进入“项目方法管理 → 申请项目号”。已生效的变更可在“历史变更”中查看。</p>'
-                   || '<p>修改申办方项目号、变更涉盲状态或批量更换负责人时，请在“SOP 协调待办”中审批。通过后变更生效并更新任命书。</p>',
+                   || '<p>变更项目类型、申办方项目号、专题负责人（单条或批量）或涉盲状态时，请在“SOP 协调待办”中审批。通过后变更生效并更新任命书。</p>',
                    '["documentId","basNo","action","tenantName"]',0,
                    '项目方法管理内置模板；收件人按租户在 BAS 邮件通知设置中维护');
         END IF;
@@ -553,5 +553,12 @@ SET content = replace(replace(content,
     update_time = CURRENT_TIMESTAMP
 WHERE deleted = 0 AND code IN ('bas_project_change_sh', 'bas_project_change_nb', 'bas_project_change')
   AND content LIKE '%<p>请登录芋道，进入“项目方法管理 → 申请项目号 → SOP 协调待办”查看详情。</p><p>涉盲变更需先由协调员确认，通过后生效并更新任命书。</p>%';
+
+UPDATE system_mail_template
+SET content = replace(content, '修改申办方项目号、变更涉盲状态或批量更换负责人时',
+                               '变更项目类型、申办方项目号、专题负责人（单条或批量）或涉盲状态时'),
+    update_time = CURRENT_TIMESTAMP
+WHERE deleted = 0 AND code IN ('bas_project_change_sh', 'bas_project_change_nb', 'bas_project_change')
+  AND content LIKE '%修改申办方项目号、变更涉盲状态或批量更换负责人时%';
 
 COMMIT;

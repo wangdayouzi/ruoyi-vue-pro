@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.reagent.dal.mysql.BasApplicationMapper;
 import cn.iocoder.yudao.module.reagent.dal.mysql.BasCounterMapper;
 import cn.iocoder.yudao.module.reagent.dal.mysql.ProjectMethodRequestMapper;
 import cn.iocoder.yudao.module.system.api.notify.NotifyMessageSendApi;
+import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -68,8 +69,9 @@ class BasApplicationServiceTest {
         assertEquals("PENDING", change.getDecision());
         assertTrue(change.getRegenerate());
         assertTrue(change.getNotifyCoordinator());
+        String fields = from.equals(to) ? "申办方项目号" : "项目类型、申办方项目号";
         verify(events).publishEvent(new BasMailNotificationService.ChangeNotice(
-                TENANT, 1, "26BAS0001", "申办方项目号变更待审批"));
+                TENANT, 1, "26BAS0001", fields + "变更待审批"));
         assertEquals(before, row.getDetails());
         verify(applications, never()).updateApplication(any(), anyInt());
         assertThrows(ServiceException.class, () -> service.designation(TENANT, APPLICANT, ID));
@@ -130,11 +132,44 @@ class BasApplicationServiceTest {
         verify(changes, never()).handleChange(any());
     }
 
+    @ParameterizedTest
+    @CsvSource({"SA,MV,NA", "MV,SA,OLD-01"})
+    void typeOnlyRequiresApproval(String from, String to, String expected) throws IOException {
+        row.setDetails(JsonUtils.toJsonString(details(from, "OLD-01", false)));
+        var change = submitChange(details(to, "OLD-01", false));
+        assertEquals("PENDING", change.getDecision());
+        assertEquals(change.getBeforeDetails(), row.getDetails());
+        handle("APPROVE", null);
+        assertEquals(2, row.getDesignationVersion());
+        assertDesignation(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"新负责人,APPROVE", "测试负责人,APPROVE", "新负责人,REJECT"})
+    void singleDirectorChangeWaitsForDecision(String name, String action) {
+        var user = new AdminUserRespDTO();
+        user.setNickname(name);
+        when(users.requireActive(TENANT, 31L)).thenReturn(user);
+        var change = submitChange(new BasApplicationDetailsVO("C01", "宁波免疫平台", "FDA", "M01",
+                "OLD-01", "SA", "申办方", "分析物", "测试项目", name, true, "S01", "血清", false, false, null, 31L));
+        assertEquals("PENDING", change.getDecision());
+        assertEquals(change.getBeforeDetails(), row.getDetails());
+        verify(events).publishEvent(new BasMailNotificationService.ChangeNotice(
+                TENANT, 1, "26BAS0001", "专题负责人变更待审批"));
+        handle(action, "审批意见");
+        boolean approved = "APPROVE".equals(action);
+        assertEquals(approved ? change.getAfterDetails() : change.getBeforeDetails(), row.getDetails());
+        assertEquals(approved ? 2 : 1, row.getDesignationVersion());
+    }
+
     @Test
-    void immediateNotificationCannotBeApprovedOrRejected() {
-        var change = submitChange(details("MV", "OLD-01", false));
+    void ordinaryChangeIsAppliedWithoutApproval() {
+        row.setDetails(row.getDetails().replace("C01", "C02"));
+        var change = submitChange(details("SA", "OLD-01", false));
         assertEquals("APPLIED", change.getDecision());
-        assertTrue(change.getNotifyCoordinator());
+        assertFalse(change.getNotifyCoordinator());
+        assertEquals(1, row.getDesignationVersion());
+        verifyNoInteractions(events);
         assertThrows(ServiceException.class, () -> handle("APPROVE", null));
         assertThrows(ServiceException.class, () -> handle("REJECT", "test"));
         verify(changes, never()).handleChange(any());

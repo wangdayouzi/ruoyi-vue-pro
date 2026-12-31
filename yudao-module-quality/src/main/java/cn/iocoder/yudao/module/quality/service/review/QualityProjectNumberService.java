@@ -21,9 +21,18 @@ public class QualityProjectNumberService {
     private final QualityProjectNumberMapper counters;
     private final QualityAccess access;
 
-    record Counter(Project project, int lastNo, boolean issued, boolean created) {
+    record Counter(Project project, int lastNo, int maxIssuedNo, boolean created) {
         String baseId() {
             return project.baseId();
+        }
+
+        boolean issued() {
+            return maxIssuedNo > 0;
+        }
+
+        void checkLastNo(int value) {
+            check(value >= 0 && value <= MAX_SERIAL, "项目末号应在 0 至 999 之间");
+            check(value >= maxIssuedNo, "调整后末号不能小于已发最大序号 " + maxIssuedNo + "（含作废报告）");
         }
     }
 
@@ -53,10 +62,10 @@ public class QualityProjectNumberService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void update(Counter current, int lastNo) {
-        check(lastNo >= 0 && lastNo <= MAX_SERIAL && (!current.issued() || lastNo > current.lastNo()),
-                "项目已发号后，末号必须递增且不能超过 P999");
+    public Counter update(Counter current, int lastNo) {
+        current.checkLastNo(lastNo);
         writeCounter(current, lastNo);
+        return new Counter(current.project(), lastNo, current.maxIssuedNo(), current.created());
     }
 
     void checkShiftTargets(Counter current, List<String> targets) {
@@ -64,13 +73,15 @@ public class QualityProjectNumberService {
         check(conflict == null, "目标编号已占用，请核对 " + conflict);
     }
 
-    /** 仅供已锁定该项目、且整批报告改号完成后的事务调用。常规发号仍禁止回退。 */
+    /** 整批报告改号后，以新的已发最大序号校验项目末号。 */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void updateAfterShift(Counter current, int lastNo) {
+    public Counter updateAfterShift(Counter current, int lastNo) {
         check(current.issued() && lastNo > 0 && lastNo <= MAX_SERIAL && lastNo != current.lastNo(),
                 "调整后的项目末号无效");
-        check(checked(current.project(), lastNo, false).issued(), "项目已发号报告发生变化，请重新预览");
+        Counter shifted = checked(current.project(), lastNo, false);
+        check(shifted.issued(), "项目已发号报告发生变化，请重新预览");
         writeCounter(current, lastNo);
+        return shifted;
     }
 
     private void writeCounter(Counter current, int lastNo) {
@@ -86,11 +97,10 @@ public class QualityProjectNumberService {
 
     private Counter checked(Project project, int lastNo, boolean created) {
         String latest = counters.selectLatestReportNo(project);
-        if (latest != null) {
-            var number = QualityReportNumber.parse(latest);
-            check(number.baseId().equals(project.baseId()) && number.serial() <= lastNo,
-                    "项目末号与已发报告不一致，请核对项目编号及计数");
-        }
-        return new Counter(project, lastNo, latest != null, created);
+        if (latest == null) return new Counter(project, lastNo, 0, created);
+        var number = QualityReportNumber.parse(latest);
+        check(number.baseId().equals(project.baseId()) && number.serial() <= lastNo,
+                "项目末号与已发报告不一致，请核对项目编号及计数");
+        return new Counter(project, lastNo, number.serial(), created);
     }
 }

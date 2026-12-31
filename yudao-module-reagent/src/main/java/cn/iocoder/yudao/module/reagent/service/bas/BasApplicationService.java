@@ -219,20 +219,29 @@ public class BasApplicationService {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "请至少修改一项登记信息");
         }
         requireSamePlatform(before, details);
-        boolean blindChange = !before.blind().equals(details.blind());
-        boolean sponsorChange = !Objects.equals(before.sponsorStudyNo(), details.sponsorStudyNo());
-        boolean pending = blindChange || sponsorChange || batchDirectorChange;
+        List<String> approvalFields = new ArrayList<>();
+        if (!before.studyType().equals(details.studyType())) {
+            approvalFields.add("项目类型");
+        }
+        if (!Objects.equals(before.sponsorStudyNo(), details.sponsorStudyNo())) {
+            approvalFields.add("申办方项目号");
+        }
+        if (!before.blind().equals(details.blind())) {
+            approvalFields.add("涉盲状态");
+        }
         boolean directorChange = !before.studyDirector().equals(details.studyDirector())
                 || !Objects.equals(before.studyDirectorId(), details.studyDirectorId());
         if (directorChange && !batchDirectorChange) {
             validateDirector(tenant, details);
         }
-        boolean regenerate = pending || !before.studyType().equals(details.studyType()) || directorChange;
+        if (directorChange) {
+            approvalFields.add("专题负责人");
+        }
+        boolean pending = !approvalFields.isEmpty();
         String number = current.getBasNo().replaceFirst("-Blind$", "");
         if (details.blind()) {
             number += "-Blind";
         }
-        Integer version = regenerate && !pending ? current.getDesignationVersion() + 1 : null;
         BasApplicationChangeDO change = new BasApplicationChangeDO();
         change.setApplicationId(current.getId());
         change.setTenantId(tenant);
@@ -242,32 +251,21 @@ public class BasApplicationService {
         change.setBeforeDetails(current.getDetails());
         change.setAfterDetails(JsonUtils.toJsonString(details));
         change.setDecision(pending ? "PENDING" : "APPLIED");
-        change.setNotifyCoordinator(regenerate);
-        change.setRegenerate(regenerate);
-        change.setDesignationVersion(version);
+        change.setNotifyCoordinator(pending);
+        change.setRegenerate(pending);
         changes.insertChange(change);
-        String beforeNo = current.getBasNo();
         if (!pending) {
-            applyChange(current, number, details, version);
+            applyChange(current, number, details, null);
+            return;
         }
-        if (regenerate) {
-            String action = changeNotice(batchDirectorChange, blindChange, sponsorChange);
-            for (Long recipient : users.coordinatorIds(tenant)) {
-                notifications.sendSingleMessageToAdmin(new NotifySendSingleToUserReqDTO().setUserId(recipient)
-                        .setTemplateCode("bas-sop-change").setTemplateParams(Map.of("basNo", beforeNo, "action", action)));
-            }
-            events.publishEvent(new BasMailNotificationService.ChangeNotice(tenant, current.getDocumentNo(), beforeNo, action));
+        String beforeNo = current.getBasNo();
+        String action = batchDirectorChange ? "批量更换负责人待审批"
+                : String.join("、", approvalFields) + "变更待审批";
+        for (Long recipient : users.coordinatorIds(tenant)) {
+            notifications.sendSingleMessageToAdmin(new NotifySendSingleToUserReqDTO().setUserId(recipient)
+                    .setTemplateCode("bas-sop-change").setTemplateParams(Map.of("basNo", beforeNo, "action", action)));
         }
-    }
-
-    private static String changeNotice(boolean batchDirectorChange, boolean blindChange, boolean sponsorChange) {
-        if (batchDirectorChange) {
-            return "批量更换负责人待审批";
-        }
-        if (sponsorChange) {
-            return blindChange ? "申办方项目号及涉盲变更待审批" : "申办方项目号变更待审批";
-        }
-        return blindChange ? "涉盲变更待审批" : "BAS 登记信息已更新";
+        events.publishEvent(new BasMailNotificationService.ChangeNotice(tenant, current.getDocumentNo(), beforeNo, action));
     }
 
     private void applyChange(BasApplicationDO row, String number, BasApplicationDetailsVO details, Integer version) {

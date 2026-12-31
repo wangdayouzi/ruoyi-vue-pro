@@ -77,7 +77,7 @@ class QualityOpeningTest {
 
         String project = "001-" + "X".repeat(88);
         Project key = new Project(124L, project);
-        var state = new State(project, 5, false, project + "-QC-P006");
+        var state = new State(project, 5, 0, false, project + "-QC-P006");
         when(counters.lockCounter(key)).thenReturn(0);
         when(counters.updateLastNo(key, 0, 5)).thenReturn(1);
         assertEquals(state, service.save(command("\ufeff　" + project + " \u00a0", 5)));
@@ -300,7 +300,22 @@ class QualityOpeningTest {
                 assertThrows(ServiceException.class, () -> service.get(A));
                 assertThrows(ServiceException.class, () -> numbers.issue(A));
                 db.update("UPDATE quality_project_counter SET last_no=21 WHERE tenant_id=1 AND base_id=?", A);
-                assertEquals(new State(A, 21, true, "BAS91001-QC-P022"), service.get(" " + A));
+                assertEquals(new State(A, 21, 21, true, "BAS91001-QC-P022"), service.get(" " + A));
+
+                // 最大发号为已作废的 P022，误预留到 998 后仍可收回至 22，下一份接着发 P023。
+                String voidNo = numbers.issue(A);
+                db.update("INSERT INTO quality_review (tenant_id,owner_user_id,base_id,status,report_no) VALUES (1,1,?,'VOID',?)",
+                        A, voidNo);
+                var reserve = service.preview(adjustNext(A, 22, 998, null));
+                assertEquals(22, service.adjust(adjustNext(A, 22, 998, reserve.token())).maxIssuedNo());
+                assertEquals(new State(A, 998, 22, true, "BAS91001-QC-P999"), service.get(A));
+                assertThrows(ServiceException.class, () -> service.preview(adjustNext(A, 998, 21, null)));
+                var correct = service.preview(adjustNext(A, 998, 22, null));
+                assertTrue(correct.changes().isEmpty());
+                assertEquals("BAS91001-QC-P023", service.adjust(adjustNext(A, 998, 22, correct.token())).nextNo());
+                assertEquals(voidNo, db.queryForObject("SELECT report_no FROM quality_review WHERE tenant_id=1 AND base_id=? AND status='VOID'",
+                        String.class, A));
+                assertEquals("BAS91001-QC-P023", numbers.issue(A));
             });
             assertThrows(ServiceException.class, () -> tx.executeWithoutResult(status ->
                     service.save(new Command(A, BigDecimal.TEN, 2))));
@@ -308,5 +323,10 @@ class QualityOpeningTest {
         } finally {
             TenantContextHolder.clear();
         }
+    }
+
+    private static QualityOpeningService.Request adjustNext(String baseId, int current, int target, String token) {
+        return new QualityOpeningService.Request(baseId, current, BigDecimal.valueOf(target),
+                "ADVANCE", token, "调整预留号", false);
     }
 }

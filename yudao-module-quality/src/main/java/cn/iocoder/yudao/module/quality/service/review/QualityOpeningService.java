@@ -34,9 +34,10 @@ public class QualityOpeningService {
     private final QualityReviewMapper reviews;
     private final QualityFileMapper files;
 
-    public record State(String baseId, int lastNo, boolean issued, String nextNo) {
-        State(String baseId, int lastNo, boolean issued) {
-            this(baseId, lastNo, issued, next(baseId, lastNo));
+    public record State(String baseId, int lastNo, int maxIssuedNo, boolean issued, String nextNo) {
+        State(Counter counter) {
+            this(counter.baseId(), counter.lastNo(), counter.maxIssuedNo(), counter.issued(),
+                    next(counter.baseId(), counter.lastNo()));
         }
     }
     public record Command(String baseId, BigDecimal lastNo, Integer expectedLastNo) {}
@@ -54,8 +55,7 @@ public class QualityOpeningService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public State get(String baseId) {
         requireAdmin();
-        Counter current = numbers.read(baseId);
-        return new State(current.baseId(), current.lastNo(), current.issued());
+        return new State(numbers.read(baseId));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -66,15 +66,16 @@ public class QualityOpeningService {
         Counter current = numbers.lock(command.baseId());
         check(!current.issued(), "项目已发号，请重新选择项目并预览调整");
         String project = current.baseId();
+        Counter updated = current;
         if (lastNo != current.lastNo()) {
             check(Objects.equals(current.lastNo(), command.expectedLastNo()), "期初编号已被其他人修改，请重新选择项目核对");
-            numbers.update(current, lastNo);
+            updated = numbers.update(current, lastNo);
         }
         if (current.created() || lastNo != current.lastNo()) {
             String change = current.created() ? "设置为 " : "由 " + current.lastNo() + " 调整为 ";
             access.log("设置期初编号", project, null, null, project + " 历史最后序号" + change + lastNo);
         }
-        return new State(project, lastNo, false);
+        return new State(updated);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -99,18 +100,19 @@ public class QualityOpeningService {
         String reason = request.reason().strip();
         String project = current.baseId();
         String action = "调整下一号";
+        Counter updated;
         if (plan.changes().isEmpty()) {
-            numbers.update(current, plan.lastNo());
+            updated = numbers.update(current, plan.lastNo());
         } else {
             action = plan.offset() > 0 ? "整体顺延编号" : "整体前移编号";
             reason += "（已确认旧编号复用风险）";
             shift(project, plan, reason);
-            numbers.updateAfterShift(current, plan.lastNo());
+            updated = numbers.updateAfterShift(current, plan.lastNo());
         }
         access.log(action, project, null, null,
                 project + " 末号 " + current.lastNo() + " → " + plan.lastNo()
                         + "，改号 " + plan.changes().size() + " 份，" + reason);
-        return new State(project, plan.lastNo(), true, plan.nextNo());
+        return new State(updated);
     }
 
     private void shift(String project, Preview plan, String reason) {
@@ -166,11 +168,13 @@ public class QualityOpeningService {
             }
             numbers.checkShiftTargets(current, changes.stream().map(Change::newNo).toList());
         } else {
-            check(lastNo > current.lastNo(), "新末号必须大于当前末号");
+            // 仅修改计数时只能收回末尾未发出的预留号，作废报告仍占号。
+            current.checkLastNo(lastNo);
+            check(lastNo != current.lastNo(), "调整后末号与当前末号相同，无需调整");
         }
         // 提交时重算，项目、操作员、已发号报告的版本或状态变化均使改号预览失效。
         String inputState = JsonUtils.toJsonString(List.of(access.tenant(), access.actor(),
-                project, current.lastNo(), request.mode(), lastNo, rows));
+                project, current.lastNo(), current.maxIssuedNo(), request.mode(), lastNo, rows));
         String token = UUID.nameUUIDFromBytes(inputState.getBytes(StandardCharsets.UTF_8)).toString();
         return new Preview(request.mode(), lastNo, next(project, lastNo), offset, token, List.copyOf(changes));
     }

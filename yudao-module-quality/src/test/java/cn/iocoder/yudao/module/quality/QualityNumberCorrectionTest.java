@@ -52,6 +52,41 @@ class QualityNumberCorrectionTest {
     }
 
     @Test
+    void loweringOnlyTheCounterKeepsReportsAndCanReleaseAllOrPartOfTheReservation() {
+        issued(20, List.of(new NumberedReview(1L, "NB01-QC-P005", "VOID", 1L, 2, 3)));
+        assertEquals(5, service.get("NB01").maxIssuedNo());
+        for (int invalid : List.of(0, 4, 20, 999)) {
+            assertThrows(ServiceException.class, () -> service.preview(adjustNext(20, invalid, null)));
+        }
+        var partial = service.preview(adjustNext(20, 8, null));
+        assertEquals("NB01-QC-P009", partial.nextNo());
+        assertTrue(partial.changes().isEmpty());
+        var all = service.preview(adjustNext(20, 5, null));
+        when(counters.updateLastNo(PROJECT, 20, 5)).thenReturn(1);
+        var state = service.adjust(adjustNext(20, 5, all.token()));
+        assertEquals(5, state.lastNo());
+        assertEquals(5, state.maxIssuedNo());
+        assertEquals("NB01-QC-P006", state.nextNo());
+        verify(access).log(eq("调整下一号"), eq("NB01"), isNull(), isNull(), contains("末号 20 → 5"));
+        verifyNoInteractions(reviews, files);
+    }
+
+    @Test
+    void adjustmentRechecksTheIssuedMaximumAndTheCounterUnderLock() {
+        issued(20, List.of(new NumberedReview(1L, "NB01-QC-P005", "CONFIRMED", 1L, 1, 1)));
+        var preview = service.preview(adjustNext(20, 8, null));
+        var request = adjustNext(20, 8, preview.token());
+        // 回到相同的计数值，期间有报告发出，旧预览仍须失效。
+        when(counters.selectLatestReportNo(PROJECT)).thenReturn("NB01-QC-P006", "NB01-QC-P009", "NB01-QC-P021");
+        assertThrows(ServiceException.class, () -> service.adjust(request));
+        assertThrows(ServiceException.class, () -> service.adjust(request));
+        when(counters.lockCounter(PROJECT)).thenReturn(21);
+        assertThrows(ServiceException.class, () -> service.adjust(request));
+        verify(counters, never()).updateLastNo(any(), anyInt(), anyInt());
+        verifyNoInteractions(reviews, files);
+    }
+
+    @Test
     void movingEarlierRequiresAcknowledgementAndMovesLowestFirstIncludingVoidReports() {
         var first = new NumberedReview(1L, "NB01/QC/P010", "CONFIRMED", 10L, 3, 5);
         var second = new NumberedReview(2L, "NB01-QC-P011", "VOID", 13L, 1, 3);
@@ -70,6 +105,7 @@ class QualityNumberCorrectionTest {
         when(counters.selectLatestReportNo(PROJECT)).thenReturn(last.reportNo(), "NB01-QC-P012");
         var state = service.adjust(shift(15, 8, preview.token(), true));
         assertEquals(preview.nextNo(), state.nextNo());
+        assertEquals(12, state.maxIssuedNo());
         var order = inOrder(counters, reviews, files);
         order.verify(counters).lockCounter(PROJECT);
         order.verify(reviews).selectNumberedReviews(124L, "NB01", true);
@@ -113,6 +149,10 @@ class QualityNumberCorrectionTest {
         verify(reviews, never()).changeNumber(anyLong(), anyString(), anyLong(), anyString(), anyString());
         verify(counters, never()).updateLastNo(any(), anyInt(), anyInt());
         verifyNoInteractions(files);
+    }
+
+    private static Request adjustNext(int current, int target, String token) {
+        return new Request("NB01", current, BigDecimal.valueOf(target), "ADVANCE", token, "修正预留号", false);
     }
 
     private static Request shift(int current, int opening, String token, boolean confirmReuse) {
