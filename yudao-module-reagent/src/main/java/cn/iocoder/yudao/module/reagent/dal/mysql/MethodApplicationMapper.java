@@ -16,10 +16,10 @@ public interface MethodApplicationMapper extends BaseMapperX<MethodApplicationDO
     MethodApplicationDO selectByRequest(@Param("tenantId") long tenantId, @Param("applicantId") long applicantId, @Param("requestId") String requestId);
 
     @InterceptorIgnore(tenantLine = "true")
-    List<MethodApplicationDO> selectApplications(@Param("tenantId") long tenantId, @Param("ownerId") Long ownerId, @Param("filter") MethodApplicationPageReqVO filter, @Param("offset") Long offset, @Param("limit") Integer limit);
+    List<MethodApplicationDO> selectApplications(@Param("tenantId") long tenantId, @Param("filter") MethodApplicationPageReqVO filter, @Param("offset") Long offset, @Param("limit") Integer limit);
 
     @InterceptorIgnore(tenantLine = "true")
-    long countApplications(@Param("tenantId") long tenantId, @Param("ownerId") Long ownerId, @Param("filter") MethodApplicationPageReqVO filter);
+    long countApplications(@Param("tenantId") long tenantId, @Param("filter") MethodApplicationPageReqVO filter);
 
     @InterceptorIgnore(tenantLine = "true")
     int insertApplication(MethodApplicationDO row);

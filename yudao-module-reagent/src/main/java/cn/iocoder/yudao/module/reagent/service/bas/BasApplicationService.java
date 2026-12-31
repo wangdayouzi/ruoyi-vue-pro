@@ -19,14 +19,11 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.Year;
 import java.time.ZoneId;
 import java.util.*;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.reagent.enums.ErrorCodeConstants.*;
@@ -37,7 +34,6 @@ import static cn.iocoder.yudao.module.reagent.service.bas.ProjectMethodUsers.che
 @RequiredArgsConstructor
 public class BasApplicationService {
     private static final ZoneId TIME_ZONE = ZoneId.of("Asia/Shanghai");
-
     private final OfficeConverter converter;
     private final BasApplicationMapper applications;
     private final BasApplicationChangeMapper changes;
@@ -46,12 +42,17 @@ public class BasApplicationService {
     private final ProjectMethodUsers users;
     private final NotifyMessageSendApi notifications;
     private final ApplicationEventPublisher events;
+    private final BasDesignationTemplateService templates;
+
+    public BasApplicationOptionsRespVO options(long tenant) {
+        return BasTenantRules.forTenant(tenant).options(BasDesignationTemplateService.requiresSponsor(tenant));
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public BasApplicationRespVO submit(long tenant, long applicant, UUID requestId,
                                        @Valid BasApplicationDetailsVO details) {
         checkTenant(tenant);
-        validateDetails(details);
+        validateSponsorNumber(tenant, details);
         requests.lockRequest("bas:" + requestId);
         BasApplicationDO existing = applications.selectApplication(tenant, requestId.toString());
         if (existing != null) {
@@ -65,44 +66,43 @@ public class BasApplicationService {
             }
             return response(existing, users.names(tenant, List.of(applicant)));
         }
+        BasTenantRules.Platform platform = BasTenantRules.forTenant(tenant).requirePlatform(details.platform());
         validateDirector(tenant, details);
         BasApplicationDO row = new BasApplicationDO();
         row.setId(requestId.toString());
         row.setTenantId(tenant);
         row.setApplicantId(applicant);
-        row.setBasNo(issueNumber(tenant, details.platform()) + (details.blind() ? "-Blind" : ""));
+        row.setBasNo(issueNumber(tenant, platform) + (details.blind() ? "-Blind" : ""));
         row.setDetails(JsonUtils.toJsonString(details));
         applications.insertApplication(row);
-        return get(tenant, applicant, requestId);
+        return get(tenant, requestId);
     }
 
-    public PageResult<BasApplicationRespVO> page(long tenant, long user, @Valid BasApplicationPageReqVO filter) {
+    public PageResult<BasApplicationRespVO> page(long tenant, @Valid BasApplicationPageReqVO filter) {
         prepareFilter(tenant, filter);
-        Long owner = users.canCoordinate(user) ? null : user;
-        long total = applications.countApplications(tenant, owner, filter);
-        List<BasApplicationDO> rows = applications.selectApplications(tenant, owner, filter,
+        long total = applications.countApplications(tenant, filter);
+        List<BasApplicationDO> rows = applications.selectApplications(tenant, filter,
                 (long) (filter.getPageNo() - 1) * filter.getPageSize(), filter.getPageSize());
         return new PageResult<>(responses(tenant, rows), total);
     }
 
     @Transactional(readOnly = true)
-    public List<BasApplicationRespVO> export(long tenant, long user, @Valid BasApplicationPageReqVO filter) {
+    public List<BasApplicationRespVO> export(long tenant, @Valid BasApplicationPageReqVO filter) {
         prepareFilter(tenant, filter);
-        Long owner = users.canCoordinate(user) ? null : user;
-        return responses(tenant, applications.selectApplications(tenant, owner, filter, null, null));
+        return responses(tenant, applications.selectApplications(tenant, filter, null, null));
     }
 
-    public BasApplicationRespVO get(long tenant, long user, UUID id) {
-        BasApplicationDO row = requireVisible(tenant, user, id.toString());
-        return response(row, users.names(tenant, List.of(row.getApplicantId())));
+    public BasApplicationRespVO get(long tenant, UUID id) {
+        BasApplicationDO row = requireRecord(tenant, id.toString());
+        return responses(tenant, List.of(row)).get(0);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void change(long tenant, long actor, UUID id, int revision, @Valid BasApplicationDetailsVO details) {
         checkTenant(tenant);
-        validateDetails(details);
+        validateSponsorNumber(tenant, details);
         applications.lockApplication(tenant, id.toString());
-        changeLocked(tenant, actor, requireVisible(tenant, actor, id.toString()), revision, details, false);
+        changeLocked(tenant, actor, requireRecord(tenant, id.toString()), revision, details, false);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -117,8 +117,9 @@ public class BasApplicationService {
         for (BasApplicationSelectedReqVO item : selected.stream()
                 .sorted(Comparator.comparing(value -> value.id().toString())).toList()) {
             applications.lockApplication(tenant, item.id().toString());
-            BasApplicationDO current = requireVisible(tenant, actor, item.id().toString());
+            BasApplicationDO current = requireRecord(tenant, item.id().toString());
             BasApplicationDetailsVO before = readDetails(current.getDetails());
+            validateSponsorNumber(tenant, before);
             BasApplicationDetailsVO after = new BasApplicationDetailsVO(before.contractNo(), before.platform(),
                     before.authority(), before.methodNo(), before.sponsorStudyNo(), before.studyType(),
                     before.sponsor(), before.analyte(), before.studyTitle(), director, before.compliant(),
@@ -127,8 +128,8 @@ public class BasApplicationService {
         }
     }
 
-    public List<BasApplicationChangeRespVO> history(long tenant, long user, UUID id) {
-        requireVisible(tenant, user, id.toString());
+    public List<BasApplicationChangeRespVO> history(long tenant, UUID id) {
+        requireRecord(tenant, id.toString());
         return changeResponses(tenant, changes.selectHistory(tenant, id.toString()));
     }
 
@@ -156,7 +157,12 @@ public class BasApplicationService {
                 throw exception(PROJECT_METHOD_CONFLICT, "原单据已变化，请刷新后再处理");
             }
             BasApplicationDetailsVO after = readDetails(change.getAfterDetails());
-            requireSamePlatform(readDetails(current.getDetails()), after);
+            BasApplicationDetailsVO before = readDetails(current.getDetails());
+            validatePlatformChange(tenant, before, after);
+            validateSponsorNumber(tenant, after);
+            if (directorChanged(before, after)) {
+                validateDirector(tenant, after);
+            }
             change.setDesignationVersion(current.getDesignationVersion() + 1);
             applyChange(current, change.getAfterNo(), after, change.getDesignationVersion());
             change.setDecision("APPLIED");
@@ -176,37 +182,40 @@ public class BasApplicationService {
         }
     }
 
-    public record DesignationFile(String filename, byte[] content) {
+    public record DesignationFile(String filename, String contentType, byte[] content) {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public DesignationFile designation(long tenant, long user, UUID id) throws IOException {
+    public DesignationFile designation(long tenant, UUID id, String format, String reviewerName) throws IOException {
         checkTenant(tenant);
+        if (!"pdf".equals(format) && !"docx".equals(format)) {
+            throw exception(PROJECT_METHOD_INVALID_REQUEST, "请选择 PDF 或 Word 格式");
+        }
+        // 批注人是本次打印的管理层署名，不绑定账号，不写回项目或审批记录。
+        String reviewer = Objects.requireNonNullElse(reviewerName, "").strip();
+        if (reviewer.isEmpty() || reviewer.length() > 100 || reviewer.chars().anyMatch(Character::isISOControl)) {
+            throw exception(PROJECT_METHOD_INVALID_REQUEST, "请输入有效的批注人姓名（最多 100 字）");
+        }
         // 下载和变更使用同一把行锁，防止检查后又产生待审批变更。
         applications.lockApplication(tenant, id.toString());
-        BasApplicationDO row = requireVisible(tenant, user, id.toString());
+        BasApplicationDO row = requireRecord(tenant, id.toString());
         if (Boolean.TRUE.equals(row.getPendingChange())) {
             throw exception(PROJECT_METHOD_CONFLICT, "变更待审批，暂不能下载任命书");
         }
         // 旧版 SA 单独修改申办方项目号时未刷新任命书快照，下载统一读取已生效的登记信息。
         BasApplicationDetailsVO details = readDetails(row.getDetails());
-        String sponsorNo = "SA".equals(details.studyType()) ? details.sponsorStudyNo().strip() : "NA";
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            for (String manager : List.of("祝永琴", "胡国清")) {
-                String filename = row.getBasNo() + "-专题负责人的任命-" + manager;
-                byte[] word = BasDesignationTemplate.render(
-                        row.getBasNo(), sponsorNo, details.studyDirector().strip(), manager);
-                byte[] pdf = converter.toPdf(word, "docx");
-                zip.putNextEntry(new ZipEntry(filename + ".docx"));
-                zip.write(word);
-                zip.closeEntry();
-                zip.putNextEntry(new ZipEntry(filename + ".pdf"));
-                zip.write(pdf);
-                zip.closeEntry();
-            }
+        if (details.studyDirector() == null || details.studyDirector().isBlank()) {
+            throw exception(PROJECT_METHOD_INVALID_REQUEST, "请先补全专题负责人，再下载任命书");
         }
-        return new DesignationFile(row.getBasNo() + "-专题负责人的任命.zip", bytes.toByteArray());
+        String sponsorNo = validateSponsorNumber(tenant, details);
+        String filename = (row.getBasNo() + "-专题负责人的任命-" + reviewer)
+                .replaceAll("[\\\\/:*?\"<>|]", "_") + "." + format;
+        byte[] word = templates.render(tenant, row, details, sponsorNo, reviewer);
+        if ("pdf".equals(format)) {
+            return new DesignationFile(filename, "application/pdf", converter.toPdf(word, "docx"));
+        }
+        return new DesignationFile(filename,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", word);
     }
 
     private void changeLocked(long tenant, long actor, BasApplicationDO current, int revision,
@@ -218,19 +227,26 @@ public class BasApplicationService {
         if (before.equals(details)) {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "请至少修改一项登记信息");
         }
-        requireSamePlatform(before, details);
+        validatePlatformChange(tenant, before, details);
         List<String> approvalFields = new ArrayList<>();
-        if (!before.studyType().equals(details.studyType())) {
+        if (!Objects.equals(before.studyType(), details.studyType())) {
             approvalFields.add("项目类型");
+        }
+        if (!Objects.equals(before.sponsor(), details.sponsor())) {
+            approvalFields.add("申办方");
         }
         if (!Objects.equals(before.sponsorStudyNo(), details.sponsorStudyNo())) {
             approvalFields.add("申办方项目号");
         }
-        if (!before.blind().equals(details.blind())) {
+        String number = current.getBasNo();
+        if (!Objects.equals(before.blind(), details.blind())) {
             approvalFields.add("涉盲状态");
+            // 历史空值首次补录不改变原项目号。
+            if (before.blind() != null) {
+                number = number.replaceFirst("-Blind$", "") + (Boolean.TRUE.equals(details.blind()) ? "-Blind" : "");
+            }
         }
-        boolean directorChange = !before.studyDirector().equals(details.studyDirector())
-                || !Objects.equals(before.studyDirectorId(), details.studyDirectorId());
+        boolean directorChange = directorChanged(before, details);
         if (directorChange && !batchDirectorChange) {
             validateDirector(tenant, details);
         }
@@ -238,10 +254,6 @@ public class BasApplicationService {
             approvalFields.add("专题负责人");
         }
         boolean pending = !approvalFields.isEmpty();
-        String number = current.getBasNo().replaceFirst("-Blind$", "");
-        if (details.blind()) {
-            number += "-Blind";
-        }
         BasApplicationChangeDO change = new BasApplicationChangeDO();
         change.setApplicationId(current.getId());
         change.setTenantId(tenant);
@@ -283,14 +295,6 @@ public class BasApplicationService {
         }
     }
 
-    private BasApplicationDO requireVisible(long tenant, long user, String id) {
-        BasApplicationDO row = requireRecord(tenant, id);
-        if (!Long.valueOf(user).equals(row.getApplicantId()) && !users.canCoordinate(user)) {
-            throw exception(PROJECT_METHOD_NOT_EXISTS, "未找到 BAS 号申请记录");
-        }
-        return row;
-    }
-
     private BasApplicationDO requireRecord(long tenant, String id) {
         checkTenant(tenant);
         BasApplicationDO row = applications.selectApplication(tenant, id);
@@ -316,13 +320,15 @@ public class BasApplicationService {
     }
 
     private List<BasApplicationRespVO> responses(long tenant, List<BasApplicationDO> rows) {
-        var names = users.names(tenant, rows.stream().map(BasApplicationDO::getApplicantId).distinct().toList());
+        var ids = rows.stream().map(BasApplicationDO::getApplicantId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, AdminUserRespDTO> names = ids.isEmpty() ? Map.of() : users.names(tenant, ids);
         return rows.stream().map(row -> response(row, names)).toList();
     }
 
     private BasApplicationRespVO response(BasApplicationDO row, Map<Long, AdminUserRespDTO> names) {
         return new BasApplicationRespVO(UUID.fromString(row.getId()), row.getBasNo(), readDetails(row.getDetails()),
-                row.getCreatedAt().toInstant().toEpochMilli(), row.getRevision(), row.getDesignationVersion(),
+                row.getCreatedAt() == null ? null : row.getCreatedAt().toInstant().toEpochMilli(),
+                row.getRevision(), row.getDesignationVersion(),
                 Boolean.TRUE.equals(row.getPendingChange()), row.getApplicantId(),
                 ProjectMethodUsers.name(names, row.getApplicantId()), row.getDocumentNo().toString());
     }
@@ -352,6 +358,9 @@ public class BasApplicationService {
 
     private static void prepareFilter(long tenant, BasApplicationPageReqVO filter) {
         checkTenant(tenant);
+        if (filter.getStudyType() != null && !filter.getStudyType().isEmpty()) {
+            BasTenantRules.forTenant(tenant).requireStudyType(filter.getStudyType());
+        }
         if (filter.getCreatedFrom() != null && filter.getCreatedTo() != null
                 && filter.getCreatedFrom().isAfter(filter.getCreatedTo())) {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "申请时间的开始日期不能晚于结束日期");
@@ -360,47 +369,50 @@ public class BasApplicationService {
         filter.setDirector(filter.getDirector() == null ? null : filter.getDirector().strip());
     }
 
+    private static boolean directorChanged(BasApplicationDetailsVO before, BasApplicationDetailsVO after) {
+        return !Objects.equals(before.studyDirector(), after.studyDirector())
+                || !Objects.equals(before.studyDirectorId(), after.studyDirectorId());
+    }
+
     private void validateDirector(long tenant, BasApplicationDetailsVO details) {
-        if (details.studyDirectorId() != null
-                && !users.requireActive(tenant, details.studyDirectorId()).getNickname().equals(details.studyDirector())) {
+        if (details.studyDirectorId() == null) {
+            throw exception(PROJECT_METHOD_INVALID_REQUEST, "请选择当前租户的专题负责人");
+        }
+        String nickname = users.requireActive(tenant, details.studyDirectorId()).getNickname();
+        if (details.studyDirector() == null || !nickname.strip().equals(details.studyDirector().strip())) {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "专题负责人姓名已变化，请重新选择");
         }
     }
 
-    private static void validateDetails(BasApplicationDetailsVO details) {
-        platformNumber(details.platform(), 0, 1);
-        String sponsor = details.sponsorStudyNo() == null ? "" : details.sponsorStudyNo().strip();
-        if ("SA".equals(details.studyType()) && (sponsor.isEmpty() || "NA".equalsIgnoreCase(sponsor))) {
-            throw exception(PROJECT_METHOD_INVALID_REQUEST, "样品分析必须填写有效的申办方项目号");
+    private static String validateSponsorNumber(long tenant, BasApplicationDetailsVO details) {
+        BasStudyTypeRespVO type = BasTenantRules.forTenant(tenant).requireStudyType(details.studyType());
+        if (!type.useSponsorNumber()) {
+            return "NA";
         }
+        String sponsor = details.sponsorStudyNo() == null ? "" : details.sponsorStudyNo().strip();
+        if (sponsor.isEmpty() || "NA".equalsIgnoreCase(sponsor)) {
+            throw exception(PROJECT_METHOD_INVALID_REQUEST, type.name() + "必须填写有效的申办方项目号");
+        }
+        return sponsor;
     }
 
-    private static void requireSamePlatform(BasApplicationDetailsVO before, BasApplicationDetailsVO after) {
-        if (!Objects.equals(before.platform(), after.platform())) {
+    private static void validatePlatformChange(long tenant, BasApplicationDetailsVO before, BasApplicationDetailsVO after) {
+        if (Objects.equals(before.platform(), after.platform())) {
+            return;
+        }
+        if (before.platform() != null && !before.platform().isBlank()) {
             throw exception(PROJECT_METHOD_INVALID_REQUEST, "项目号已生成，所属平台不可修改");
         }
+        BasTenantRules.forTenant(tenant).requirePlatform(after.platform());
     }
 
-    private static String series(long tenant, String platform) {
-        return tenant == 124 && "生化免疫实验室".equals(platform.strip()) ? "BIL" : "BAS";
-    }
-
-    private String issueNumber(long tenant, String platform) {
+    private String issueNumber(long tenant, BasTenantRules.Platform platform) {
         int year = Year.now(TIME_ZONE).getValue();
-        String series = series(tenant, platform);
+        String series = platform.series();
         Integer sequence = counters.nextNumber(tenant, year, series);
         if (sequence == null) {
-            throw exception(PROJECT_METHOD_CONFLICT, "本年度 " + series + " 项目流水尚未初始化或已用完，请联系管理员");
+            throw exception(PROJECT_METHOD_CONFLICT, "本年度 " + series + " 项目流水已用完，请联系管理员");
         }
-        return platformNumber(platform, year, sequence);
-    }
-
-    private static String platformNumber(String platform, int year, int sequence) {
-        return switch (platform.strip()) {
-            case "宁波小分子平台" -> String.format(Locale.ROOT, "MS%02dBAS%04d", year % 100, sequence);
-            case "宁波免疫平台" -> String.format(Locale.ROOT, "%02dBAS%04d", year % 100, sequence);
-            case "生化免疫实验室" -> String.format(Locale.ROOT, "%02dBIL%04d", year % 100, sequence);
-            default -> throw exception(PROJECT_METHOD_INVALID_REQUEST, "请选择有效的所属平台");
-        };
+        return platform.number(year, sequence);
     }
 }

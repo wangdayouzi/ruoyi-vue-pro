@@ -11,6 +11,7 @@ DECLARE
     checks text[][] := ARRAY[]::text[];
     init_file constant text := '2026-12-29-quality-init.sql';
     mail_file constant text := '2026-12-30-quality-mail.sql';
+    notice_file constant text := '2026-12-31-quality-no-finding-mail.sql';
     menu_file constant text := '2026-12-30-quality-reply-menu.sql';
     rename_button boolean := false;
     old_scope boolean := to_regclass('public.infra_number_scope') IS NOT NULL;
@@ -20,6 +21,7 @@ DECLARE
     first_install boolean;
     missing_mail boolean := false;
     needs_project_no boolean := false;
+    needs_notice boolean := false;
     blocker text;
     action text;
     missing text;
@@ -40,7 +42,7 @@ BEGIN
     SELECT string_agg(obj, '、') INTO missing
     FROM unnest(ARRAY['system_tenant','system_tenant_package','system_role','system_role_menu',
         'system_menu','system_users','system_user_role','system_dict_type','system_dict_data',
-        'system_mail_template','system_mail_account','reagent_item','system_menu_seq','system_role_menu_seq',
+        'system_mail_template','system_mail_account','system_mail_log','reagent_item','system_menu_seq','system_role_menu_seq',
         'system_dict_type_seq','system_dict_data_seq','system_mail_template_seq']) obj
     WHERE to_regclass('public.' || obj) IS NULL;
     SELECT string_agg(col, '、') INTO cols
@@ -123,20 +125,35 @@ BEGIN
         FOR rec IN
             SELECT e.code,count(t.id) AS n,count(a.id) FILTER (WHERE t.status=0) AS active,
                    min(t.account_id) AS account_id,
-                   bool_and(strpos(t.content, '{projectNo}') > 0 AND t.params LIKE '%"projectNo"%') AS has_project_no
-            FROM (VALUES ('quality_review_reply'), ('quality_review_no_finding')) e(code)
+                   bool_and(NOT EXISTS (
+                       SELECT FROM unnest(e.required) p
+                       WHERE strpos(coalesce(t.content,''), '{' || p || '}') = 0
+                          OR strpos(coalesce(t.params,''), '"' || p || '"') = 0
+                   )) AS has_fields
+            FROM (VALUES ('quality_review_reply', ARRAY['projectNo']),
+                         ('quality_review_no_finding', ARRAY['projectNo','reportNo','qcName','reviewDate','reviewItems'])) e(code,required)
             LEFT JOIN system_mail_template t ON t.code=e.code AND t.deleted=0
             LEFT JOIN system_mail_account a ON a.id=t.account_id AND a.deleted=0 GROUP BY e.code ORDER BY e.code
         LOOP
             missing_mail := missing_mail OR rec.n=0;
-            needs_project_no := needs_project_no OR (rec.n=1 AND NOT rec.has_project_no);
+            IF rec.code='quality_review_no_finding' THEN
+                needs_notice := rec.n=0 OR (rec.n=1 AND NOT rec.has_fields);
+            ELSE
+                needs_project_no := rec.n=1 AND NOT rec.has_fields;
+            END IF;
             checks := checks || ARRAY[[rec.code,
-                CASE WHEN rec.n=0 THEN '缺项' WHEN rec.n<>1 OR rec.active<>1 THEN '需处理' WHEN NOT rec.has_project_no THEN '待更新' ELSE '通过' END,
+                CASE WHEN rec.n=0 THEN '缺项' WHEN rec.n<>1 OR rec.active<>1 THEN '需处理' WHEN NOT rec.has_fields THEN '待更新' ELSE '通过' END,
                 CASE WHEN rec.n=0 THEN '缺邮件模板' WHEN rec.n>1 THEN '同一编码有多条模板，请核对'
                      WHEN rec.active<>1 THEN '模板停用或账号无效，请到邮箱管理处理，补丁不会覆盖'
-                     WHEN NOT rec.has_project_no THEN '缺项目号正文或模板参数，先更新后端再执行邮件补丁'
-                     ELSE '已启用且含项目号，发件账号 ID ' || rec.account_id END]];
+                     WHEN NOT rec.has_fields AND rec.code='quality_review_no_finding' THEN '无发现项通知缺少项目信息或审核内容，请先更新后端再执行 SD 通知补丁'
+                     WHEN NOT rec.has_fields THEN '缺项目号正文或模板参数，先更新后端再执行邮件补丁'
+                     ELSE '已启用且包含所需参数，发件账号 ID ' || rec.account_id END]];
         END LOOP;
+        IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.system_mail_log'::regclass
+                   AND attname='template_params' AND atttypid='varchar'::regtype AND atttypmod>0 AND NOT attisdropped) THEN
+            needs_notice := true;
+            checks := checks || ARRAY[['邮件记录','待更新','模板参数有长度限制，较长的审核内容可能导致发信失败']];
+        END IF;
         IF missing_mail AND NOT EXISTS (SELECT FROM system_mail_account WHERE deleted=0) THEN
             blocker := '补邮件模板前请先配置发件账号';
         END IF;
@@ -264,8 +281,9 @@ BEGIN
     IF blocker IS NOT NULL THEN
         action := '先停止，' || blocker;
     ELSIF NOT needs_init THEN
-        action := CASE WHEN missing_mail OR needs_project_no OR rename_button THEN '执行 ' || concat_ws(' 和 ',
+        action := CASE WHEN missing_mail OR needs_project_no OR needs_notice OR rename_button THEN '依次执行 ' || concat_ws(' 和 ',
                            CASE WHEN missing_mail OR needs_project_no THEN mail_file END,
+                           CASE WHEN needs_notice THEN notice_file END,
                            CASE WHEN rename_button THEN menu_file END)
                        ELSE '未发现需补跑的 QC SQL，继续核对下方配置和人员授权' END;
     END IF;

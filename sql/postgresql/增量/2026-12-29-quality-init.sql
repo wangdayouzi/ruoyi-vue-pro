@@ -209,7 +209,7 @@ FOR rec IN SELECT * FROM (VALUES
 END LOOP;
 END $$;
 -- 补齐缺少的模板，已有模板补项目号。优先沿用已有 QC 邮件的发件账号，其次沿用宁波 BAS，再选使用最多的账号。
--- 已初始化的环境请先更新后端，再单独执行 2026-12-30-quality-mail.sql。
+-- 已初始化的环境按 QC上线核对.sql 的提示选择邮件补丁，避免覆盖其他模板。
 DO $qc_mail$
 DECLARE
     sender_id bigint;
@@ -217,6 +217,11 @@ DECLARE
     notice_code constant text := 'quality_review_no_finding';
     project_line constant text := '<p>项目号　<strong>{projectNo}</strong></p>';
 BEGIN
+    -- 邮件记录会保存整份 HTML 参数。只在原字段有长度上限时扩容，保留历史日志。
+    IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.system_mail_log'::regclass
+               AND attname = 'template_params' AND atttypid = 'varchar'::regtype AND atttypmod > 0 AND NOT attisdropped) THEN
+        ALTER TABLE public.system_mail_log ALTER COLUMN template_params TYPE text;
+    END IF;
     LOCK TABLE public.system_mail_template IN SHARE ROW EXCLUSIVE MODE;
     -- 已有模板只补项目号。完整 HTML 放到 body 内，片段直接前置，保留自定义正文和其他参数。
     UPDATE public.system_mail_template
@@ -265,10 +270,24 @@ BEGIN
 
     INSERT INTO public.system_mail_template (id, name, code, account_id, nickname, title, content, params, status)
     SELECT nextval('public.system_mail_template_seq'), 'QC 无发现项通知', notice_code, sender_id, '质量管理',
-        '【QC】{reportNo} 无发现项',
-        project_line || '<p>您负责的项目已完成本次 QC 审核，报告编号为 <strong>{reportNo}</strong>。</p>'
-        || '<p>本次审核无发现项，无需回复。</p>',
-        '["projectNo","reportNo"]', 0
+        '【QC】{reportNo} 审核完成（无发现项）',
+        $html$<div style="max-width: 640px; font-family: 'Microsoft YaHei', Arial, sans-serif; color: #253247; font-size: 14px; line-height: 1.6;">
+<p>您好，您负责的项目已完成本次 QC 审核。</p>
+<table width="100%" border="1" cellspacing="0" cellpadding="8" style="border-collapse: collapse; border-color: #cbd5e1; text-align: left; overflow-wrap: anywhere;">
+<thead><tr style="background-color: #f1f5f9;"><th width="25%">项目信息</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>项目编号</td><td><span style="color: #e03e2d; background-color: #ffff47;"><strong>{projectNo}</strong></span></td></tr>
+<tr><td>报告编号</td><td><span style="color: #e03e2d; background-color: #ffff47;"><strong>{reportNo}</strong></span></td></tr>
+<tr><td>QC 审查员</td><td>{qcName}</td></tr>
+<tr><td>审核日期</td><td>{reviewDate}</td></tr>
+</tbody></table>
+<p><strong>本次审核内容</strong></p>
+<div>{reviewItems}</div>
+<p><strong>审核结果</strong></p>
+<p>本次审核无发现项，无需回复。</p>
+<p style="border-top: 1px solid #cbd5e1; padding-top: 12px; color: #64748b; font-size: 13px;">此邮件由系统自动发送，请勿直接回复。</p>
+</div>$html$,
+        '["reportNo","projectNo","qcName","reviewDate","reviewItems"]', 0
     WHERE NOT EXISTS (SELECT FROM public.system_mail_template WHERE code = notice_code AND deleted = 0);
 END $qc_mail$;
 

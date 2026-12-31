@@ -19,7 +19,7 @@ public class BasApplicationPageReqVO extends PageParam {
 
     @Size(max = 200)
     private String keyword = "";
-    @Pattern(regexp = "SA|MV")
+    @Size(max = 32)
     private String studyType;
     private Boolean blind;
     private Boolean pending;

@@ -11,10 +11,9 @@
     </sql>
     <sql id="filter">
         WHERE a.tenant_id=#{tenantId}
-        <if test="ownerId != null">AND a.applicant_id=#{ownerId}</if>
         <if test="filter.applicantId != null">AND a.applicant_id=#{filter.applicantId}</if>
         <if test="filter.director != null and filter.director != ''">
-            AND a.details->>'studyDirector'=#{filter.director}
+            AND btrim(a.details->>'studyDirector')=#{filter.director}
         </if>
         <if test="filter.keyword != null and filter.keyword != ''">
             AND (strpos(a.document_no::text,#{filter.keyword})>0
@@ -52,7 +51,7 @@
     </select>
     <select id="selectApplications" resultMap="application">
         SELECT <include refid="columns"/> FROM form_bas_application a <include refid="filter"/>
-        ORDER BY a.created_at DESC,a.id DESC
+        ORDER BY a.created_at DESC NULLS LAST, a.document_no DESC
         <if test="limit != null">LIMIT #{limit} OFFSET #{offset}</if>
     </select>
     <select id="countApplications" resultType="long">

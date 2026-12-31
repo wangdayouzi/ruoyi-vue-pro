@@ -465,10 +465,12 @@ class QualityFlowTest {
             verifyNoInteractions(publisher);
             var a=create(form(1L,"2026-11-05","DTS","DTS","DTS","REPORT"));
             assertEquals("24BAS0001-QC-P001",a.reportNo());
-            var ready=create(form(1L,"2026-11-06"));
+            var readyForm = form(1L,"2026-11-06");
+            var ready=create(readyForm);
             assertEquals("24BAS0001-QC-P002",ready.reportNo());
             // create 会用同一个 requestId 重试确认。两种报告均只发一次。
-            verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(1L, ready.reviewId(), "24BAS0001", ready.reportNo(), 1L));
+            verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(1L, ready.reviewId(), "24BAS0001",
+                    ready.reportNo(), 1L, "模拟人员2", "2026-11-06", readyForm.items()));
             verify(publisher).publishEvent(new QualityReplyReminderEvent(
                     1L, a.reviewId(), "24BAS0001", a.reportNo(), ON_TIME_DUE, 4, List.of(1L)));
             verifyNoMoreInteractions(publisher);
@@ -1340,7 +1342,9 @@ class QualityFlowTest {
         var notice = cmd(exempt, null);
         assertEquals(exempt, write("remind", notice));
         assertEquals(exempt, write("remind", notice));
-        verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(1L, exempt.reviewId(), "24BAS0009", exempt.reportNo(), 1L));
+        var items = service.detail(exempt.reviewId(), null, null).version().snapshot().form().items();
+        verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(1L, exempt.reviewId(), "24BAS0009",
+                exempt.reportNo(), 1L, "模拟人员2", "2026-11-11", items));
         verifyNoMoreInteractions(publisher);
         clearInvocations(publisher);
         doReturn(false).when(access).can("review:confirm");
@@ -1492,7 +1496,7 @@ class QualityFlowTest {
 
         var removed = write("update-confirmed", cmd(answered, empty));
         verify(publisher).publishEvent(new QualityNoFindingNoticeEvent(
-                1L, removed.reviewId(), empty.baseId(), removed.reportNo(), 1L));
+                1L, removed.reviewId(), empty.baseId(), removed.reportNo(), 1L, "模拟人员2", empty.reviewDate(), empty.items()));
         verifyNoMoreInteractions(publisher);
     }
 

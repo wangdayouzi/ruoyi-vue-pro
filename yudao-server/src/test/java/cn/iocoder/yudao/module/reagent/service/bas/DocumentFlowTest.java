@@ -30,8 +30,13 @@ class DocumentFlowTest {
 
     @Test
     void designation() throws Exception {
-        byte[] word = BasDesignationTemplate.render("BAS123", "NA", "测试负责人", "测试经理");
-        assertTrue(OfficeConverter.pageCount(converter.toPdf(word, "docx")) > 0);
+        var values = java.util.Map.of("basNo", "BAS123", "sponsor", "测试申办者", "sponsorStudyNo", "SP-321",
+                "studyDirector", "测试负责人", "reviewerName", "测试经理");
+        for (long tenant : List.of(123L, 124L)) {
+            byte[] template = BasDesignationTemplateService.defaultContent(tenant);
+            byte[] word = BasDesignationTemplate.render(template, field -> values.get(field.key));
+            assertEquals(1, OfficeConverter.pageCount(converter.toPdf(word, "docx")));
+        }
     }
 
     @Test

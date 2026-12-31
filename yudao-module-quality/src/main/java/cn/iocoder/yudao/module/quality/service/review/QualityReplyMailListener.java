@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.Item;
 import cn.iocoder.yudao.module.system.api.mail.MailSendApi;
 import cn.iocoder.yudao.module.system.api.mail.dto.MailSendSingleToUserReqDTO;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
@@ -16,6 +17,8 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.util.HtmlUtils;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -57,8 +60,43 @@ public class QualityReplyMailListener {
                 return;
             }
             sendToUser(event.tenantId(), event.reviewId(), event.sdUserId(), NO_FINDING_TEMPLATE_CODE,
-                    Map.of("projectNo", escapeNumber(event.projectNo()), "reportNo", escapeNumber(event.reportNo())));
+                    noFindingParams(event));
         });
+    }
+
+    private static Map<String, Object> noFindingParams(QualityNoFindingNoticeEvent event) {
+        // 邮件服务逐个替换变量。先插入表格，避免项目号中的同名占位符被替换成 HTML。
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("reviewItems", reviewItemsTable(event.items()));
+        params.put("qcName", escapeText(event.qcName()));
+        params.put("reviewDate", event.reviewDate());
+        params.put("projectNo", escapeNumber(event.projectNo()));
+        params.put("reportNo", escapeNumber(event.reportNo()));
+        return params;
+    }
+
+    private static String reviewItemsTable(List<Item> items) {
+        var html = new StringBuilder("""
+                <table width="100%" border="1" cellspacing="0" cellpadding="8"
+                       style="border-collapse:collapse;border-color:#cbd5e1;text-align:left;overflow-wrap:anywhere">
+                <thead><tr style="background-color:#f1f5f9"><th width="25%">审核类别</th><th>审核内容</th></tr></thead>
+                <tbody>""");
+        for (Item item : items) {
+            String type = switch (item.itemType()) {
+                case "DTS" -> "DTS";
+                case "REPORT" -> "报告";
+                case "FOLDER" -> "研究记录本";
+                default -> "其他";
+            };
+            html.append("<tr><td>").append(type).append("</td><td>")
+                    .append(escapeText(item.content()).replace("\r\n", "\n").replace('\r', '\n').replace("\n", "<br>"))
+                    .append("</td></tr>");
+        }
+        return html.append("</tbody></table>").toString();
+    }
+
+    private static String escapeText(String text) {
+        return HtmlUtils.htmlEscape(text).replace("{", "&#123;").replace("}", "&#125;");
     }
 
     private void send(QualityReplyReminderEvent event) {

@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.quality;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.datapermission.core.aop.DataPermissionContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.quality.controller.admin.review.vo.ReviewForm.Item;
 import cn.iocoder.yudao.module.quality.service.review.QualityNoFindingNoticeEvent;
 import cn.iocoder.yudao.module.quality.service.review.QualityReplyMailListener;
 import cn.iocoder.yudao.module.quality.service.review.QualityReplyReminderEvent;
@@ -11,6 +12,8 @@ import cn.iocoder.yudao.module.system.api.mail.MailSendApi;
 import cn.iocoder.yudao.module.system.api.mail.dto.MailSendSingleToUserReqDTO;
 import cn.iocoder.yudao.module.system.api.user.AdminUserApi;
 import cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO;
+import cn.iocoder.yudao.module.system.service.mail.MailTemplateServiceImpl;
+import org.jsoup.Jsoup;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.MAIL_SEND_MAIL_NOT_EXISTS;
 import static org.junit.jupiter.api.Assertions.*;
@@ -44,7 +48,11 @@ class QualityReplyMailTest {
     private final QualityReplyReminderEvent event = new QualityReplyReminderEvent(
             124L, 31L, "24BAS0001", "24BAS0001-QC-P003", "2026-12-31", 4, List.of(5L, 5L, 6L));
     private final QualityNoFindingNoticeEvent notice = new QualityNoFindingNoticeEvent(
-            123L, 32L, "SH<&>", "SH<&>-QC-P001", 99L);
+            123L, 32L, "SH<&>", "SH<&>-QC-P001", 99L, "王<审查员>", "2026-12-30", List.of(
+                    new Item(UUID.randomUUID(), "DTS", "第 01 批\r\n第 02 批"),
+                    new Item(UUID.randomUUID(), "REPORT", "报告 & 附件 <img src=x>"),
+                    new Item(UUID.randomUUID(), "FOLDER", "第 01 册"),
+                    new Item(UUID.randomUUID(), "OTHER", "记录 {projectNo}")));
     private TransactionTemplate tx;
 
     @BeforeEach
@@ -162,7 +170,19 @@ class QualityReplyMailTest {
         var req = sent.get(0);
         assertEquals(notice.sdUserId(), req.getUserId());
         assertEquals("quality_review_no_finding", req.getTemplateCode());
-        assertEquals(Map.of("projectNo", "SH&lt;&amp;&gt;", "reportNo", "SH&lt;&amp;&gt;-QC-P001"), req.getTemplateParams());
+        var params = req.getTemplateParams();
+        assertEquals(Set.of("projectNo", "reportNo", "qcName", "reviewDate", "reviewItems"), params.keySet());
+        assertEquals("SH&lt;&amp;&gt;", params.get("projectNo"));
+        assertEquals("SH&lt;&amp;&gt;-QC-P001", params.get("reportNo"));
+        assertEquals("王&lt;审查员&gt;", params.get("qcName"));
+        assertEquals("2026-12-30", params.get("reviewDate"));
+        var content = new MailTemplateServiceImpl().formatMailTemplateContent("{reviewItems}", params);
+        var doc = Jsoup.parseBodyFragment(content);
+        assertEquals(List.of("审核类别", "审核内容"), doc.select("thead th").eachText());
+        assertEquals(List.of("DTS", "第 01 批 第 02 批", "报告", "报告 & 附件 <img src=x>",
+                "研究记录本", "第 01 册", "其他", "记录 {projectNo}"), doc.select("tbody td").eachText());
+        assertEquals(1, doc.select("tbody br").size());
+        assertTrue(doc.select("img").isEmpty());
         assertNull(req.getToMails());
         assertNull(req.getCcMails());
         assertNull(req.getBccMails());

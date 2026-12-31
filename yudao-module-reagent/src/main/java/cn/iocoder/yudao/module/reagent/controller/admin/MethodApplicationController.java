@@ -49,13 +49,13 @@ public class MethodApplicationController {
     @GetMapping("/history")
     @Operation(summary = "查看方法资料修改记录")
     public CommonResult<List<MethodApplicationHistoryRespVO>> history(@RequestParam @Min(1) long id) {
-        return success(service.history(getRequiredTenantId(), getLoginUserId(), id));
+        return success(service.history(getRequiredTenantId(), id));
     }
 
     @GetMapping("/page")
     @Operation(summary = "查询方法号申请")
     public CommonResult<PageResult<MethodApplicationRespVO>> page(@Valid MethodApplicationPageReqVO request) {
-        return success(service.page(getRequiredTenantId(), getLoginUserId(), request));
+        return success(service.page(getRequiredTenantId(), request));
     }
 
     @GetMapping("/export")
@@ -64,6 +64,6 @@ public class MethodApplicationController {
     public void export(@Valid MethodApplicationPageReqVO request,
                        @RequestParam(defaultValue = "TIME_DESC") ProjectMethodExporter.SortOrder sortOrder,
                        HttpServletResponse response) throws IOException {
-        exporter.methods(response, service.export(getRequiredTenantId(), getLoginUserId(), request), sortOrder);
+        exporter.methods(response, service.export(getRequiredTenantId(), request), sortOrder);
     }
 }

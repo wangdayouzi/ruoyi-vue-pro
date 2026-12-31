@@ -16,10 +16,10 @@ public interface BasApplicationMapper extends BaseMapperX<BasApplicationDO> {
     BasApplicationDO selectApplication(@Param("tenantId") long tenantId, @Param("id") String id);
 
     @InterceptorIgnore(tenantLine = "true")
-    List<BasApplicationDO> selectApplications(@Param("tenantId") long tenantId, @Param("ownerId") Long ownerId, @Param("filter") BasApplicationPageReqVO filter, @Param("offset") Long offset, @Param("limit") Integer limit);
+    List<BasApplicationDO> selectApplications(@Param("tenantId") long tenantId, @Param("filter") BasApplicationPageReqVO filter, @Param("offset") Long offset, @Param("limit") Integer limit);
 
     @InterceptorIgnore(tenantLine = "true")
-    long countApplications(@Param("tenantId") long tenantId, @Param("ownerId") Long ownerId, @Param("filter") BasApplicationPageReqVO filter);
+    long countApplications(@Param("tenantId") long tenantId, @Param("filter") BasApplicationPageReqVO filter);
 
     @InterceptorIgnore(tenantLine = "true")
     int insertApplication(BasApplicationDO row);

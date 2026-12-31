@@ -291,7 +291,7 @@ public class QualityReviewService {
                     && !assignment.userIds().isEmpty(), "报告未指定回复人");
             check(!responders.eligibleIds(assignment.userIds()).isEmpty(), "指定回复人均已停用或无回复权限，请先重新指定回复人");
         }
-        requestNotice(report.id(), report.reportNo(), form);
+        requestNotice(report.id(), report.reportNo(), version.snapshot());
         access.log("邮件提醒", report.baseId(), report.id(), version.id(),
                 form.hasFinding() ? "已提交对指定回复人的邮件提醒" : "已提交对 SD 的无发现项通知");
         return new Result(report.id(), null, report.lockVersion(), version.id(), version.number(), report.reportNo());
@@ -311,8 +311,9 @@ public class QualityReviewService {
         }
         var revision = FindingReplies.retain(data.form(), prior);
         check(!ReviewDiff.compare(prior, revision.form()).isEmpty(), "内容未修改");
-        Result result = publish(report, null, previous, data.withForm(revision.form()), command.reason());
-        if (revision.needsNotice()) requestNotice(report.id(), result.reportNo(), revision.form());
+        Snapshot revised = data.withForm(revision.form());
+        Result result = publish(report, null, previous, revised, command.reason());
+        if (revision.needsNotice()) requestNotice(report.id(), result.reportNo(), revised);
         return result;
     }
 
@@ -350,7 +351,7 @@ public class QualityReviewService {
         access.require("review:confirm");
         Snapshot data = snapshot(draft.snapshot().form(), draft.snapshot());
         Result result = publish(report, draft, null, data, command.reason());
-        requestNotice(report.id(), result.reportNo(), data.form());
+        requestNotice(report.id(), result.reportNo(), data);
         return result;
     }
 
@@ -377,12 +378,14 @@ public class QualityReviewService {
         return new Result(report.id(), row.getId(), report.lockVersion() + 1, report.current(), null, report.reportNo());
     }
 
-    private void requestNotice(long reviewId, String number, ReviewForm form) {
+    private void requestNotice(long reviewId, String number, Snapshot snapshot) {
+        ReviewForm form = snapshot.form();
         if (form.hasFinding()) {
             events.publishEvent(new QualityReplyReminderEvent(access.tenant(), reviewId, form.baseId(), number,
                     form.dueDate(), form.findings().size(), form.response().userIds()));
         } else {
-            events.publishEvent(new QualityNoFindingNoticeEvent(access.tenant(), reviewId, form.baseId(), number, form.sdUserId()));
+            events.publishEvent(new QualityNoFindingNoticeEvent(access.tenant(), reviewId, form.baseId(), number,
+                    form.sdUserId(), snapshot.qcName(), form.reviewDate(), form.items()));
         }
     }
 

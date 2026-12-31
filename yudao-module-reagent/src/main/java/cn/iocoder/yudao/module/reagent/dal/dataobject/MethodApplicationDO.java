@@ -19,6 +19,7 @@ public class MethodApplicationDO {
     private String methodTitle;
     private Long directorId;
     private String directorName;
+    private String remark;
     private String submittedDetails;
     private Integer revision;
     private OffsetDateTime createdAt;

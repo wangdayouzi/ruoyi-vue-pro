@@ -41,10 +41,16 @@ public class BasApplicationController {
         return success(service.submit(getRequiredTenantId(), getLoginUserId(), request.requestId(), request.details()));
     }
 
+    @GetMapping("/options")
+    @Operation(summary = "查询当前访问租户的项目类型及所属平台")
+    public CommonResult<BasApplicationOptionsRespVO> options() {
+        return success(service.options(getRequiredTenantId()));
+    }
+
     @GetMapping("/page")
     @Operation(summary = "查询项目申请")
     public CommonResult<PageResult<BasApplicationRespVO>> page(@Valid BasApplicationPageReqVO request) {
-        return success(service.page(getRequiredTenantId(), getLoginUserId(), request));
+        return success(service.page(getRequiredTenantId(), request));
     }
 
     @GetMapping("/export")
@@ -53,7 +59,7 @@ public class BasApplicationController {
     public void export(@Valid BasApplicationPageReqVO request,
                        @RequestParam(defaultValue = "TIME_DESC") ProjectMethodExporter.SortOrder sortOrder,
                        HttpServletResponse response) throws IOException {
-        exporter.projects(response, service.export(getRequiredTenantId(), getLoginUserId(), request), sortOrder);
+        exporter.projects(response, service.export(getRequiredTenantId(), request), sortOrder);
     }
 
     @PostMapping("/change")
@@ -75,7 +81,7 @@ public class BasApplicationController {
     @GetMapping("/history")
     @Operation(summary = "查询项目变更历史")
     public CommonResult<List<BasApplicationChangeRespVO>> history(@RequestParam UUID id) {
-        return success(service.history(getRequiredTenantId(), getLoginUserId(), id));
+        return success(service.history(getRequiredTenantId(), id));
     }
 
     @GetMapping("/coordination")
@@ -93,12 +99,13 @@ public class BasApplicationController {
         return success(true);
     }
 
-    @GetMapping("/designation")
+    @PostMapping("/designation")
     @PreAuthorize("@projectMethodUsers.hasPermissions('form:bas:apply', 'form:bas:download')")
-    @Operation(summary = "下载两份 Word 和两份 PDF 任命书")
-    public void designation(@RequestParam UUID id, HttpServletResponse response) throws IOException {
-        var file = service.designation(getRequiredTenantId(), getLoginUserId(), id);
-        ServletUtils.writeAttachment(response, file.filename(), "application/zip", file.content());
+    @Operation(summary = "按格式和批注人下载一份任命书")
+    public void designation(@Valid @RequestBody BasDesignationDownloadReqVO request,
+                            HttpServletResponse response) throws IOException {
+        var file = service.designation(getRequiredTenantId(), request.id(), request.format(), request.reviewerName());
+        ServletUtils.writeAttachment(response, file.filename(), file.contentType(), file.content());
     }
 
     @GetMapping("/mail-settings")

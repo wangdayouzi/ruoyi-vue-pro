@@ -21,4 +21,8 @@ public class MethodApplicationPageReqVO extends PageParam {
     private String keyword = "";
     @Min(1)
     private Long applicantId;
+    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    private LocalDate createdFrom;
+    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    private LocalDate createdTo;
 }
